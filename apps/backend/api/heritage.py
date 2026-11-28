@@ -75,6 +75,7 @@ def _heritage_out(heritage, voices, voice_length) -> HeritageOut:
         "transition_sfx_url",
         "exterior_model_url",
         "interior_model_url",
+        "metaverse_model_url",
     )
     for voice in out.voices:
         _resolve_urls(voice, policy, "headshot_url", "intro_video_url")
@@ -273,11 +274,13 @@ def _playback_map(content: HeritageContentOut) -> dict[str, ScenePlaybackOut]:
 
 
 def _model_url(content: HeritageContentOut) -> str | None:
-    """Default world GLB: authored exterior URL, else overview/first scene asset.
+    """Metaverse uses its own GLB; Story uses exterior or overview/scene assets.
 
     Scenes with `use_interior_model` use `heritage.interior_model_url` instead.
     A scene `models` entry still overrides that choice in the viewer.
     """
+    if content.heritage.experience_type == "metaverse":
+        return (content.heritage.metaverse_model_url or "").strip() or None
     exterior = (content.heritage.exterior_model_url or "").strip()
     if exterior:
         return exterior

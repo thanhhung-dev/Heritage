@@ -30,7 +30,7 @@ export function TourChatWidget() {
 
 function AreaTourChat() {
   const { payload, heritageSlug, currentSceneKey, currentScene, chatMode,
-    selectedHighlight, narrationStatus } = useHeritageTour();
+    selectedHighlight, narrationStatus, chatOpen, setChatOpen } = useHeritageTour();
   const area = resolveTourArea(heritageSlug);
   const hasIdentity = !!currentScene && currentScene.id > 0 && payload.heritage.id > 0;
   const chatContext = useMemo(() => ({
@@ -77,6 +77,7 @@ function AreaTourChat() {
   })), [chat.messages]);
 
   return <ChatOverlayWidget
+    open={chatOpen} onOpenChange={setChatOpen}
     messages={overlayMessages} input={chat.input} sending={chat.sending} disabled={!area || !hasIdentity}
     areaLabel={area?.title}
     sceneLabel={`${sceneSuggestions.contextLabel ?? area?.title ?? ""} · ${chatMode === "scene" ? "Theo cảnh" : chatMode === "walk" ? "Đi bộ 3D" : "Khám phá 3D"}`}

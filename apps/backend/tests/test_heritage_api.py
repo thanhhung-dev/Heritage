@@ -276,6 +276,47 @@ class HeritageApiTestBase(unittest.TestCase):
 # ── Homepage: GET /api/heritages ─────────────────────────────────────────────
 
 class HomepageTests(HeritageApiTestBase):
+    def test_existing_heritage_defaults_to_story(self) -> None:
+        self._install_service([make_row(make_heritage(), scenes=[])])
+        response = self.client.get("/api/heritages")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["experience_type"], "story")
+
+    def test_metaverse_without_scenes_keeps_its_type(self) -> None:
+        heritage = make_heritage(experience_type="metaverse")
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["payload"]["heritage"]["experience_type"], "metaverse")
+        self.assertEqual(body["payload"]["scenes"], [])
+        self.assertIsNone(body["modelUrl"])
+        self.assertIsNone(body["payload"]["heritage"]["metaverse_model_url"])
+
+    def test_metaverse_uses_its_own_model_url(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        heritage = make_heritage(
+            experience_type="metaverse",
+            metaverse_model_url="models/hue-cuisine.glb",
+            exterior_model_url="models/story.glb",
+        )
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        expected = "https://assets.heritage.vn/models/hue-cuisine.glb"
+        self.assertEqual(body["modelUrl"], expected)
+        self.assertEqual(body["payload"]["heritage"]["metaverse_model_url"], expected)
+
+    def test_metaverse_does_not_fall_back_to_story_model(self) -> None:
+        heritage = make_heritage(
+            experience_type="metaverse", exterior_model_url="models/story.glb",
+        )
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["modelUrl"])
+
     def test_homepage_lists_published_heritages(self) -> None:
         heritage = make_heritage(card_image_url="https://cdn.example.com/card.jpg")
         voice = make_voice(headshot_url="https://cdn.example.com/voice.jpg")

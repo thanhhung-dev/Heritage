@@ -10,7 +10,7 @@ Contracts (mirrors CyArk Tapestry single-load model):
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from apps.backend.api.public.chat.schemas import GuideStory
@@ -183,6 +183,9 @@ class HeritageOut(BaseModel):
     id: int
     slug: str
     title: str
+    experience_type: Literal["story", "metaverse"] = Field(
+        default="story", description="Story playback or independent Metaverse space.",
+    )
     tagline: str | None = None
     description: str | None = None
     region: str | None = None
@@ -205,6 +208,9 @@ class HeritageOut(BaseModel):
     transition_sfx_url: str | None = None
     exterior_model_url: str | None = None
     interior_model_url: str | None = None
+    metaverse_model_url: str | None = Field(
+        default=None, description="Independent Metaverse GLB URL or R2 object key; null until supplied.",
+    )
 
     language1: LanguageOut | None = None
     language2: LanguageOut | None = None

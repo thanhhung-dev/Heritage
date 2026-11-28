@@ -10,6 +10,8 @@ import styles from "@/features/chat/chat-overlay.module.css";
 import { useOverlayDrag } from "@/features/chat/useOverlayDrag";
 
 interface ChatOverlayWidgetProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   messages: ChatOverlayMessage[];
   input: string;
   sending: boolean;
@@ -57,7 +59,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
   const [mode, setMode] = useState<ChatOverlayWidgetState["mode"]>("closed");
   const [justClosed, setJustClosed] = useState(false);
   const [openCount, setOpenCount] = useState(0);
-  const isOpen = mode !== "closed";
+  const isOpen = props.open ?? (mode !== "closed");
   const hasConversation = props.messages.some((message) => message.role === "user");
   const panelDrag = useOverlayDrag(panel, { enabled: isOpen, ignoreInteractive: true, layoutKey: mode });
   const online = useSyncExternalStore(subscribeToNetwork, () => navigator.onLine, () => true);
@@ -85,19 +87,21 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
   const close = () => {
     setJustClosed(true);
     setMode("closed");
+    props.onOpenChange?.(false);
     requestAnimationFrame(() => trigger.current?.focus());
   };
   const open = () => {
     setJustClosed(false);
     setOpenCount((c) => c + 1);
     setMode("open");
+    props.onOpenChange?.(true);
   };
 
   return (
     <div className={styles.dock} data-chat-overlay onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()} onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape" && mode !== "closed") { event.preventDefault(); close(); }
+        if (event.key === "Escape" && isOpen) { event.preventDefault(); close(); }
       }}>
       <span id={`${panelId}-drag-help`} className={styles.dragHint}>
         Kéo thanh tiêu đề để di chuyển cửa sổ chat. Dùng phím mũi tên khi được chọn; giữ Shift để di chuyển nhanh hơn.
@@ -154,6 +158,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
           ) : (
             <div className={styles.chatListFade}>
               <ChatMessageList messages={props.messages} sending={props.sending} onSend={props.onSend}
+                fallbackSuggestions={props.disabled ? undefined : props.suggestions}
                 hideWelcome />
             </div>
           )}
