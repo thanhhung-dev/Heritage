@@ -1,7 +1,7 @@
 # Local: OpenSearch trong Docker, backend và LLM native
 
-`docker-compose.yml` chỉ chạy OpenSearch 3.3.0 single-node. Không còn service
-PostgreSQL, backend, frontend, LLM, Langfuse/ClickHouse hay profile observability.
+`docker-compose.yml` chạy OpenSearch, PostgreSQL, Redis, llama.cpp, backend và
+stack Grafana/Prometheus/Loki/Alloy. Không còn Langfuse, ClickHouse hay MinIO.
 OpenSearch Dashboards chưa được chạy trong giai đoạn này.
 
 ```bash

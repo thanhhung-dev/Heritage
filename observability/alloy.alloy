@@ -1,0 +1,61 @@
+// Ship Compose logs to Loki. Promtail LTS ended 2026-02-28; do not add it back.
+// correlation_id stays in the JSON line. Do not promote it to a label.
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "heritage" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "heritagegraph"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "heritage" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.heritage.output
+  forward_to = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  forward_to = [loki.write.local.receiver]
+
+  // Loki rejects a whole batch when any line is older than 168h.
+  stage.drop {
+    older_than          = "167h"
+    drop_counter_reason = "older_than_loki_window"
+  }
+
+  stage.json {
+    expressions = {
+      service     = "service",
+      environment = "environment",
+      severity    = "severity",
+    }
+  }
+
+  stage.labels {
+    values = {
+      service     = "",
+      environment = "",
+      severity    = "",
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
