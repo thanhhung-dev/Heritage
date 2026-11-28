@@ -165,10 +165,13 @@ export interface HeritageScene {
 }
 
 
+export type ExperienceType = "story" | "metaverse";
+
 export interface HeritageSummary {
   id: number;
   slug: string;
   title: string;
+  experience_type?: ExperienceType;
   tagline: string | null;
   description: string | null;
   region: string | null;
@@ -186,6 +189,7 @@ export interface HeritageSummary {
   transition_sfx_url?: string | null;
   exterior_model_url?: string | null;
   interior_model_url?: string | null;
+  metaverse_model_url?: string | null;
   community_made: boolean;
   presented_by_logo_url: string | null;
   display_map: boolean;

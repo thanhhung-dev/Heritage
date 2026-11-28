@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { useHeritageTour } from "@/context/heritage-tour";
 import styles from "../styles.module.css";
 
 const ICONS = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/icons";
@@ -13,11 +14,17 @@ export default function ExploreInfoPanel({ title, description }: {
   title: string | null;
   description: string | null;
 }) {
+  const { chatOpen, setChatOpen } = useHeritageTour();
   const panelRef = useRef<HTMLElement>(null);
   const [nudge, setNudge] = useState(false);
   const [collapsed, setCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
   );
+  const isCollapsed = collapsed || chatOpen;
+
+  useEffect(() => {
+    if (chatOpen) setCollapsed(true);
+  }, [chatOpen]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -49,27 +56,30 @@ export default function ExploreInfoPanel({ title, description }: {
     <aside
       id="exploreInfoPanel"
       ref={panelRef}
-      className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${styles.exploreInfoPanel} ${collapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
-      data-collapsed={collapsed}
+      className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${styles.exploreInfoPanel} ${isCollapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
+      data-collapsed={isCollapsed}
       aria-labelledby="exploreInfoTitle"
     >
       <button
         id="playpenInfoCollapse"
         className={styles.infoCollapse}
         type="button"
-        aria-label={collapsed ? "Expand info panel" : "Collapse info panel"}
-        aria-expanded={!collapsed}
+        aria-label={isCollapsed ? "Expand info panel" : "Collapse info panel"}
+        aria-expanded={!isCollapsed}
         aria-controls="exploreInfoInner"
-        onClick={() => setCollapsed((value) => !value)}
+        onClick={() => {
+          if (isCollapsed) setChatOpen(false);
+          setCollapsed(!isCollapsed);
+        }}
       >
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseIn}`} src={`${ICONS}/icon_collapse_in.svg`} alt="" width={40} height={40} unoptimized />
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseOut}`} src={`${ICONS}/icon_collapse_out.svg`} alt="" width={40} height={40} unoptimized />
       </button>
       {title && (
-        <h2 id="exploreInfoTitle" className={styles["playpenInfo-Title"]} hidden={collapsed}>{title}</h2>
+        <h2 id="exploreInfoTitle" className={styles["playpenInfo-Title"]} hidden={isCollapsed}>{title}</h2>
       )}
       {description && (
-        <div id="exploreInfoInner" className={styles.infoInner} hidden={collapsed}>
+        <div id="exploreInfoInner" className={styles.infoInner} hidden={isCollapsed}>
           <p id="exploreInfoDesc" className={styles["playpenInfo-Desc"]}>{description}</p>
         </div>
       )}

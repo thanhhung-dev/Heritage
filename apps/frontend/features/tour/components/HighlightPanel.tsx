@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useHeritageTour } from "@/context/heritage-tour";
 import type { HeritageInteractiveHighlight } from "@/types/heritage";
 import styles from "../styles.module.css";
 
@@ -32,6 +33,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   muted?: boolean;
   onClose: () => void;
 }) {
+  const { chatOpen, setChatOpen } = useHeritageTour();
   const closeRef = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -39,6 +41,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   const descriptionRef = useRef<HTMLParagraphElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const isCollapsed = collapsed || chatOpen;
   const [nudge, setNudge] = useState(false);
   const [expandedImage, setExpandedImage] = useState(false);
   const [readMore, setReadMore] = useState(false);
@@ -49,7 +52,14 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   const [visited, setVisited] = useState<number[]>([]);
   const highlightId = highlight?.id;
   useEffect(() => {
+    if (!chatOpen) return;
+    setCollapsed(true);
+    videoRef.current?.pause();
+    audioRef.current?.pause();
+  }, [chatOpen]);
+  useEffect(() => {
     if (highlightId === undefined) return;
+    setChatOpen(false);
     setCollapsed(false);
     setExpandedImage(false);
     setReadMore(false);
@@ -70,7 +80,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
       video?.pause();
       audio?.pause();
     };
-  }, [highlightId]);
+  }, [highlightId, setChatOpen]);
   useEffect(() => {
     if (!collapsed) { setNudge(false); return; }
     const id = window.setInterval(() => {
@@ -126,20 +136,22 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   const showVideo = !!mediaUrl && !mediaFailed && mediaType === "video";
   const showAudio = !!audioUrl && failedAudioUrl !== audioUrl;
   return (
-    <aside id="hotspot-popup" className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${collapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
-      data-collapsed={collapsed} aria-labelledby="hotspot-popup-title"
+    <aside id="hotspot-popup" className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${isCollapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
+      data-collapsed={isCollapsed} aria-labelledby="hotspot-popup-title"
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
       <button id="playpenInfoCollapse" className={styles.infoCollapse} type="button"
-        aria-label={collapsed ? "Expand info panel" : "Collapse info panel"}
-        aria-expanded={!collapsed} aria-controls="playpenInfoInner" onClick={() => {
-          videoRef.current?.pause(); audioRef.current?.pause(); setCollapsed(!collapsed);
+        aria-label={isCollapsed ? "Expand info panel" : "Collapse info panel"}
+        aria-expanded={!isCollapsed} aria-controls="playpenInfoInner" onClick={() => {
+          videoRef.current?.pause(); audioRef.current?.pause();
+          if (isCollapsed) setChatOpen(false);
+          setCollapsed(!isCollapsed);
         }}>
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseIn}`} src={`${ICONS}/icon_collapse_in.svg`} alt="" width={40} height={40} unoptimized />
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseOut}`} src={`${ICONS}/icon_collapse_out.svg`} alt="" width={40} height={40} unoptimized />
       </button>
       
-      <h2 id="hotspot-popup-title" className={styles["playpenInfo-Title"]} hidden={collapsed}>{title}</h2>
-      <div id="playpenInfoInner" className={styles.infoInner} hidden={collapsed}>
+      <h2 id="hotspot-popup-title" className={styles["playpenInfo-Title"]} hidden={isCollapsed}>{title}</h2>
+      <div id="playpenInfoInner" className={styles.infoInner} hidden={isCollapsed}>
         {mediaUrl && !mediaFailed && mediaType === "image" && (
           <div id="playpenInfo-ImgGroup" className={styles.infoImgGroup}>
             <button className={styles.infoImageButton} type="button" aria-label="Expand image" onClick={() => setExpandedImage(true)}>

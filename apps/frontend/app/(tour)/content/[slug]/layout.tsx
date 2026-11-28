@@ -15,6 +15,7 @@ import { TEST_TOUR } from "@/features/tour/tour-data";
 import { ApiError } from "@/config/api";
 import { fetchTourContent, resolveSceneByKey, sceneKeys, type TourPlayback } from "@/lib/heritage";
 import { isInteractivePath } from "@/lib/tour-routes";
+import { resolveContentExperience } from "@/lib/content-experience";
 import type { HeritagePayload } from "@/types/heritage";
 import editorStyles from "@/features/tour/dev/scene-editor.module.css";
 import styles from "./content-shell.module.css";
@@ -23,6 +24,11 @@ const TourChatWidget = dynamic(
   () => import("@/features/chat/TourChatWidget").then((module) => module.TourChatWidget),
   { ssr: false, loading: () => null },
 );
+
+const MetaverseViewer = dynamic(() => import("@/features/metaverse/MetaverseViewer"), {
+  ssr: false,
+  loading: () => <ContentLoading label="Đang mở không gian 3D…" />,
+});
 
 type TourState = {
   /** `null` = payload thật chưa về (đang tải hoặc lỗi). Không còn payload demo. */
@@ -47,7 +53,8 @@ const NOT_FOUND_MESSAGE =
  * Navigating between `/s0..sN` never refetches.
  */
 export default function HeritageContentLayout({ children }: { children: ReactNode }) {
-  return <Suspense fallback={null}><HeritageContentWorkspace>{children}</HeritageContentWorkspace></Suspense>;
+  const { slug } = useParams<{ slug: string }>();
+  return <Suspense fallback={null}><HeritageContentWorkspace key={slug}>{children}</HeritageContentWorkspace></Suspense>;
 }
 
 function HeritageContentWorkspace({ children }: { children: ReactNode }) {
@@ -132,16 +139,20 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
       .then((tour) => {
         if (cancelled) return;
         const next = tour?.payload;
-        const hasContent = !!next && (!!next.overview || next.scenes.length > 0);
-        if (!next || !hasContent) {
+        if (!next) {
           setState({ payload: null, error: NOT_FOUND_MESSAGE, modelUrl: null });
+          return;
+        }
+        const experience = resolveContentExperience(tour);
+        if (experience.kind === "empty") {
+          setState({ payload: null, error: "Nội dung tham quan đang được chuẩn bị.", modelUrl: null });
           return;
         }
         setState({
           payload: next,
           error: null,
           playback: tour.playback,
-          modelUrl: tour.modelUrl ?? null,
+          modelUrl: experience.modelUrl,
         });
       })
       .catch((err) => {
@@ -189,6 +200,10 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
         />
       </div>
     );
+  }
+
+  if (payload.heritage.experience_type === "metaverse") {
+    return <MetaverseViewer heritage={payload.heritage} modelUrl={state.modelUrl} />;
   }
 
   return (

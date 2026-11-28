@@ -31,6 +31,8 @@ export interface HeritageTourContextValue {
   selectedHighlight: HeritageInteractiveHighlight | null;
   setSelectedHighlight: (point: HeritageInteractiveHighlight | null) => void;
   chatMode: TourMode;
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
   narrationStatus: NarrationStatus;
   reportNarration: (sceneKey: string, status: NarrationStatus) => void;
 }
@@ -71,6 +73,7 @@ export function HeritageTourProvider({
     [payload, currentSceneKey]
   );
   const [selection, setSelection] = useState<{ key: string; id: number } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const setSelectedHighlight = useCallback((point: HeritageInteractiveHighlight | null) => {
     setSelection(point ? { key: currentSceneKey, id: point.id } : null);
   }, [currentSceneKey]);
@@ -101,7 +104,7 @@ export function HeritageTourProvider({
       hasModel,
       engine,
       scenePlayback: playback?.[currentSceneKey] ?? null,
-      selectedHighlight, setSelectedHighlight, chatMode, narrationStatus, reportNarration,
+      selectedHighlight, setSelectedHighlight, chatMode, chatOpen, setChatOpen, narrationStatus, reportNarration,
     }),
     [
       payload,
@@ -114,7 +117,7 @@ export function HeritageTourProvider({
       modelProgress,
       hasModel,
       playback,
-      selectedHighlight, setSelectedHighlight, chatMode, narrationStatus, reportNarration,
+      selectedHighlight, setSelectedHighlight, chatMode, chatOpen, narrationStatus, reportNarration,
     ]
   );
 

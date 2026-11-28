@@ -5,7 +5,7 @@ import { ChatMarkdown } from "@/features/chat/components/ChatMarkdown";
 import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
 import type { Source } from "@/features/chat/types";
-import type { ChatOverlayMessage } from "@/features/chat/types/chatOverlay";
+import type { ChatOverlayMessage, ChatOverlaySuggestion } from "@/features/chat/types/chatOverlay";
 import { safeSourceUrl } from "@/lib/safe-source-url";
 import styles from "@/features/chat/chat-overlay.module.css";
 
@@ -14,6 +14,7 @@ interface ChatMessageListProps {
   sending: boolean;
   onSend: (text?: string) => void;
   hideWelcome: boolean;
+  fallbackSuggestions?: readonly ChatOverlaySuggestion[];
 }
 
 function SourceLink({ url, source }: { url: string; source: Source }) {
@@ -69,9 +70,13 @@ function SourceLinks({ sources }: { sources: Source[] }) {
   );
 }
 
-export function ChatMessageList({ messages, sending, onSend, hideWelcome }: ChatMessageListProps) {
+export function ChatMessageList({ messages, sending, onSend, hideWelcome, fallbackSuggestions = [] }: ChatMessageListProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const latestMessage = messages[messages.length - 1];
+  const followUpSuggestions = latestMessage?.suggestions?.length
+    ? latestMessage.suggestions
+    : fallbackSuggestions;
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [messages, sending]);
@@ -104,9 +109,9 @@ export function ChatMessageList({ messages, sending, onSend, hideWelcome }: Chat
               <ChatActions content={message.content} />
             )}
             {message.role === "assistant" && messageIndex === messages.length - 1
-              && !sending && message.suggestions?.length ? (
+              && !sending && followUpSuggestions.length ? (
               <div className={styles.inlineFollowUp} role="group" aria-label="Khám phá tiếp">
-                {message.suggestions.slice(0, 2).map((item) => (
+                {followUpSuggestions.slice(0, 2).map((item) => (
                     <button
                       key={item.value}
                       type="button"
