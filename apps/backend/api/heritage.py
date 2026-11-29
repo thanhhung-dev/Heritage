@@ -79,6 +79,9 @@ def _heritage_out(heritage, voices, voice_length) -> HeritageOut:
     )
     for voice in out.voices:
         _resolve_urls(voice, policy, "headshot_url", "intro_video_url")
+    if out.metaverse_config:
+        for point in out.metaverse_config.highlights:
+            _resolve_urls(point, policy, "media_url", "audio_url")
     return out
 
 

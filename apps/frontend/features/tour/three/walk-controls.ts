@@ -1,9 +1,8 @@
 /**
  * Điều khiển đi bộ kiểu phòng trưng bày (Galerio): WASD đi, chuột nhìn.
  *
- * Chuột không còn là cần gạt (kéo dọc = đi). Kéo hoặc pointer-lock: movementX
- * quay ngang, movementY ngẩng/cúi. Cần gạt ảo trên mobile giữ quy ước cũ
- * (dọc = tiến/lùi, ngang = quay) vì ngón tay không có pointer-lock.
+ * Giữ chuột trái và kéo để nhìn, luôn giữ con trỏ hiển thị.
+ * Cần gạt ảo trên mobile giữ quy ước cũ (dọc = tiến/lùi, ngang = quay).
  */
 
 /** Vùng chết cho cần gạt ảo (gốc `qT`). */
@@ -52,11 +51,6 @@ const isEditable = (target: EventTarget | null) => {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
 
-const lockTarget = (canvas: HTMLElement) => {
-  const doc = canvas.ownerDocument as Document & { pointerLockElement?: Element | null };
-  return doc.pointerLockElement ?? null;
-};
-
 export function createWalkInput(canvas: HTMLElement): WalkInputSource {
   const keys = new Set<string>();
   /**
@@ -87,27 +81,27 @@ export function createWalkInput(canvas: HTMLElement): WalkInputSource {
   };
 
   // Mất focus giữa chừng (đổi tab, mở hộp thoại) sẽ nuốt luôn keyup ⇒ kẹt phím.
-  const onBlur = () => keys.clear();
+  const onBlur = () => {
+    keys.clear();
+    pointerId = null;
+    look.x = 0;
+    look.y = 0;
+  };
 
   const onPointerDown = (event: PointerEvent) => {
-    if (pointerId !== null) return;
+    if (pointerId !== null || event.button !== 0) return;
     pointerId = event.pointerId;
     lastX = event.clientX;
     lastY = event.clientY;
-    const el = canvas as HTMLElement & { requestPointerLock?: () => void };
-    el.requestPointerLock?.();
-    canvas.setPointerCapture?.(event.pointerId);
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    const locked = lockTarget(canvas) === canvas;
-    // Pointer-lock bắn cùng event lên canvas và window. Chỉ lấy một nguồn.
-    if (locked) {
-      if (event.currentTarget !== window) return;
-      addLook(event.movementX, event.movementY);
+    if (event.pointerId !== pointerId) return;
+    // Khôi phục nếu pointerup xảy ra ngoài cửa sổ và không được gửi về trang.
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      pointerId = null;
       return;
     }
-    if (event.currentTarget === window || event.pointerId !== pointerId) return;
     addLook(event.clientX - lastX, event.clientY - lastY);
     lastX = event.clientX;
     lastY = event.clientY;
@@ -116,7 +110,6 @@ export function createWalkInput(canvas: HTMLElement): WalkInputSource {
   const release = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
     pointerId = null;
-    canvas.releasePointerCapture?.(event.pointerId);
   };
 
   return {
@@ -127,10 +120,10 @@ export function createWalkInput(canvas: HTMLElement): WalkInputSource {
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onBlur);
       canvas.addEventListener("pointerdown", onPointerDown);
-      canvas.addEventListener("pointermove", onPointerMove);
+      // Window nhận cả khi kéo ra ngoài canvas, không cần pointer capture/lock.
       window.addEventListener("pointermove", onPointerMove);
-      canvas.addEventListener("pointerup", release);
-      canvas.addEventListener("pointercancel", release);
+      window.addEventListener("pointerup", release);
+      window.addEventListener("pointercancel", release);
     },
 
     detach() {
@@ -140,10 +133,9 @@ export function createWalkInput(canvas: HTMLElement): WalkInputSource {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", release);
-      canvas.removeEventListener("pointercancel", release);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
       keys.clear();
       look.x = 0;
       look.y = 0;

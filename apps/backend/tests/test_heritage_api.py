@@ -276,6 +276,30 @@ class HeritageApiTestBase(unittest.TestCase):
 # ── Homepage: GET /api/heritages ─────────────────────────────────────────────
 
 class HomepageTests(HeritageApiTestBase):
+    def test_metaverse_config_is_independent_and_resolves_media(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        for slug, x in [("room-one", 2), ("room-two", 20)]:
+            config = {
+                "spawn": {"position": [x, 1.8, 3], "target": [x, 1.8, 2]},
+                "highlights": [{
+                    "id": 1, "popup_title": slug, "sort_order": 0,
+                    "lens_pos": [x, 1, 0], "media_url": "media/exhibit.jpg",
+                    "audio_url": "media/exhibit.mp3", "media_type": "image",
+                }],
+            }
+            with self.subTest(slug=slug):
+                self._install_service([make_row(make_heritage(
+                    slug=slug, experience_type="metaverse", metaverse_config=config,
+                ), scenes=[])])
+                response = self.client.get(f"/api/heritages/{slug}/tour")
+                self.assertEqual(response.status_code, 200)
+                actual = response.json()["payload"]["heritage"]["metaverse_config"]
+                self.assertEqual(actual["spawn"]["position"], [x, 1.8, 3])
+                self.assertEqual(actual["highlights"][0]["lens_pos"], [x, 1, 0])
+                self.assertEqual(actual["highlights"][0]["popup_title"], slug)
+                self.assertEqual(actual["highlights"][0]["media_url"], "https://assets.heritage.vn/media/exhibit.jpg")
+                self.assertEqual(actual["highlights"][0]["audio_url"], "https://assets.heritage.vn/media/exhibit.mp3")
+
     def test_existing_heritage_defaults_to_story(self) -> None:
         self._install_service([make_row(make_heritage(), scenes=[])])
         response = self.client.get("/api/heritages")
@@ -292,6 +316,7 @@ class HomepageTests(HeritageApiTestBase):
         self.assertEqual(body["payload"]["scenes"], [])
         self.assertIsNone(body["modelUrl"])
         self.assertIsNone(body["payload"]["heritage"]["metaverse_model_url"])
+        self.assertIsNone(body["payload"]["heritage"]["metaverse_config"])
 
     def test_metaverse_uses_its_own_model_url(self) -> None:
         configure_asset_policy(base_url="https://assets.heritage.vn")

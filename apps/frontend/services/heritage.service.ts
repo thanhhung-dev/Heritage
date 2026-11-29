@@ -1,5 +1,5 @@
 import { apiClient } from "@/config/api";
-import type { ExperienceType } from "@/types/heritage";
+import type { ExperienceType, MetaverseConfig } from "@/types/heritage";
 
 export interface Voice {
   id: number;
@@ -15,6 +15,7 @@ export interface HeritageItem {
   title: string;
   experience_type?: ExperienceType;
   metaverse_model_url?: string | null;
+  metaverse_config?: MetaverseConfig | null;
   tagline?: string;
   description: string;
   region: string;

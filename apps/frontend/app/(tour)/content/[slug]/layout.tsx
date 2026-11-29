@@ -203,7 +203,7 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
   }
 
   if (payload.heritage.experience_type === "metaverse") {
-    return <MetaverseViewer heritage={payload.heritage} modelUrl={state.modelUrl} />;
+    return <MetaverseViewer payload={payload} modelUrl={state.modelUrl} />;
   }
 
   return (

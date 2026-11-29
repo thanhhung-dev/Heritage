@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, Integer, BigInteger, Text, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
 
 from apps.backend.db.base import Base
 
@@ -108,6 +110,7 @@ class Heritage(Base):
     exterior_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     interior_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     metaverse_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metaverse_config: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
 
     language1_id: Mapped[int | None] = mapped_column(

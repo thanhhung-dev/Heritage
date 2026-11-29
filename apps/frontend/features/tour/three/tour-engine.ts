@@ -181,7 +181,8 @@ export function createTourEngine(
   const highlights = createInteractiveHighlights(
     scene,
     renderer.domElement,
-    (target) => cameraController.setDollyTarget(target),
+    // Walking keeps the eye position under the visitor's control.
+    (target) => cameraController.setDollyTarget(explore.isWalking() ? null : target),
   );
   const detachPointerState = cameraController.attachPointerListeners(renderer.domElement);
 
