@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
@@ -30,18 +31,25 @@ class TourChatError(RuntimeError):
 log = logging.getLogger(__name__)
 
 
-async def answer_in_area(request, repository, generate, generation_details, *, reply_context=None) -> dict:
+async def answer_in_area(
+    request, repository, generate, generation_details, *, reply_context=None,
+    on_status: Callable[[str], None] | None = None,
+) -> dict:
     timeout = chat_timeout_seconds()
     try:
         return await asyncio.wait_for(
-            _answer_in_area(request, repository, generate, generation_details, reply_context=reply_context),
+            _answer_in_area(request, repository, generate, generation_details,
+                            reply_context=reply_context, on_status=on_status),
             timeout=timeout,
         )
     except TimeoutError as error:
         raise TourChatError(504, f"AI phản hồi quá thời gian chờ {timeout:g} giây. Vui lòng thử lại.") from error
 
 
-async def _answer_in_area(request, repository, generate, generation_details, *, reply_context=None) -> dict:
+async def _answer_in_area(
+    request, repository, generate, generation_details, *, reply_context=None,
+    on_status: Callable[[str], None] | None = None,
+) -> dict:
     suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
     area = resolve_area(request.active_area_id)
     question = request.message.strip()
@@ -115,6 +123,8 @@ async def _answer_in_area(request, repository, generate, generation_details, *, 
             search_options = {"active_area_id": area.id}
             if links is not None:
                 search_options["passage_links"] = links
+            if on_status is not None:
+                search_options["on_status"] = on_status
             result = await repository.search_evidence(search_question, **search_options)
         except Exception as error:
             # Never replace unavailable area evidence with unscoped/model-memory facts.
@@ -128,10 +138,12 @@ async def _answer_in_area(request, repository, generate, generation_details, *, 
 
     web_evidence = ()
     if not social and destination is None and not is_dialogue_question(question):
+        research_options = {"on_status": on_status} if on_status is not None else {}
         research = await research_heritage(
             question, area.title, area.names, area_id=area.id,
             context="\n\n".join(item.text for item in evidence)[:4800],
             focus=focus.title if focus else "", generate=generate, generation_details=generation_details,
+            **research_options,
         )
         web_evidence = research.evidence
     if unmapped_marker and not web_evidence:
@@ -207,6 +219,8 @@ async def _answer_in_area(request, repository, generate, generation_details, *, 
         return ConversationAnswer.model_validate_json(raw)
 
     try:
+        if on_status:
+            on_status("synthesizing")
         answer = parse(*await asyncio.to_thread(infer))
     except Exception:
         return abstain("generation_or_contract_failed")
@@ -229,6 +243,8 @@ async def _answer_in_area(request, repository, generate, generation_details, *, 
 
     if not is_dialogue_question(question) and answer.answer_type == "conversation":
         try:
+            if on_status:
+                on_status("synthesizing")
             answer = parse(*await asyncio.to_thread(lambda: infer(
                 "Câu này hỏi tư liệu của địa điểm đang xem, không hỏi lại hội thoại. "
                 "answer_type phải là answered hoặc insufficient_evidence. Không chép câu trả lời trước."

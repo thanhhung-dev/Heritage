@@ -78,7 +78,7 @@ function AreaTourChat() {
 
   return <ChatOverlayWidget
     open={chatOpen} onOpenChange={setChatOpen}
-    messages={overlayMessages} input={chat.input} sending={chat.sending} disabled={!area || !hasIdentity}
+    messages={overlayMessages} input={chat.input} sending={chat.sending} progress={chat.progress} disabled={!area || !hasIdentity}
     areaLabel={area?.title}
     sceneLabel={`${sceneSuggestions.contextLabel ?? area?.title ?? ""} · ${chatMode === "scene" ? "Theo cảnh" : chatMode === "walk" ? "Đi bộ 3D" : "Khám phá 3D"}`}
     suggestions={sceneSuggestions.suggestions}

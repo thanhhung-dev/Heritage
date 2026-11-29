@@ -28,7 +28,7 @@ export function ChatExperience() {
 
 function AccountChatExperience() {
   const chat = useConversationSession({ scope: "standalone", initialMessages: initialStandaloneMessages });
-  const { messages, input, sending: loading, setInput, send } = chat;
+  const { messages, input, sending: loading, progress, setInput, send } = chat;
   const theme = useHeritageTheme();
   const hasMessages = messages.length > 0;
 
@@ -65,6 +65,7 @@ function AccountChatExperience() {
             messages={messages}
             input={input}
             loading={loading}
+            progress={progress}
             onInputChange={setInput}
             onSend={() => send()}
           />

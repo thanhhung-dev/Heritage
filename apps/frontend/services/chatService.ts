@@ -1,6 +1,6 @@
 import { API_BASE_URL } from "@/config/api";
 import { getAccessToken } from "@/lib/auth";
-import { parseApiResponse, ApiError } from "@/lib/api";
+import { apiFetch, parseApiResponse, ApiError } from "@/lib/api";
 import { isConversationId, requestConversationHistory } from "@/lib/conversation-storage";
 import { requestSceneChat } from "@/lib/scene-chat-request";
 import { safeSourceUrl } from "@/lib/safe-source-url";
@@ -35,6 +35,13 @@ export interface ChatReply {
   abstained: boolean;
   replyContext?: TourReplyContext;
 }
+
+export type ChatProgressStage =
+  | "analyzing"
+  | "searching"
+  | "graph_search"
+  | "web_search"
+  | "synthesizing";
 
 export interface ConversationSummary {
   id: string;
@@ -112,6 +119,10 @@ export async function sendChatMessage(request: ChatMessageRequest, signal?: Abor
   const response = await requestSceneChat(API_BASE_URL, request, { accessToken: getAccessToken(), signal });
   const data = await parseApiResponse<Record<string, unknown>>(response);
 
+  return chatReplyFrom(data, request);
+}
+
+function chatReplyFrom(data: unknown, request: ChatMessageRequest): ChatReply {
   if (!isRecord(data) || typeof data.answer !== "string") {
     throw new ChatApiError("Phản hồi chat không đúng định dạng.", 502);
   }
@@ -146,6 +157,79 @@ export async function sendChatMessage(request: ChatMessageRequest, signal?: Abor
     followUpQuestions,
     ...outcome,
   };
+}
+
+interface ChatStreamEvent {
+  type: "status" | "result" | "error";
+  stage?: ChatProgressStage;
+  data?: unknown;
+  message?: string;
+  status?: number;
+}
+
+function parseChatStreamEvent(frame: string): ChatStreamEvent | null {
+  const data = frame.split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  if (!data) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    throw new ChatApiError("Trạng thái xử lý từ máy chủ không đúng định dạng.", 502);
+  }
+  if (!isRecord(value) || !["status", "result", "error"].includes(String(value.type))) {
+    throw new ChatApiError("Sự kiện xử lý từ máy chủ không hợp lệ.", 502);
+  }
+  if (value.type === "status" && !["analyzing", "searching", "graph_search", "web_search", "synthesizing"].includes(String(value.stage))) {
+    throw new ChatApiError("Trạng thái xử lý từ máy chủ không hợp lệ.", 502);
+  }
+  return value as unknown as ChatStreamEvent;
+}
+
+export async function sendChatMessageWithProgress(
+  request: ChatMessageRequest,
+  onProgress: (stage: ChatProgressStage) => void,
+  signal?: AbortSignal,
+): Promise<ChatReply> {
+  const response = await apiFetch("/chat/stream", {
+    method: "POST",
+    body: JSON.stringify(request),
+    headers: { Accept: "text/event-stream" },
+  }, { accessToken: getAccessToken(), signal }, API_BASE_URL);
+  if (!response.ok) await parseApiResponse(response);
+  if (!response.body) throw new ChatApiError("Máy chủ không mở luồng trạng thái xử lý.", 502);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: unknown;
+  const consume = (frame: string) => {
+    const event = parseChatStreamEvent(frame);
+    if (!event) return;
+    if (event.type === "status" && event.stage) onProgress(event.stage);
+    if (event.type === "result") result = event.data;
+    if (event.type === "error") {
+      const status = typeof event.status === "number" && Number.isInteger(event.status) ? event.status : 500;
+      throw new ChatApiError(typeof event.message === "string" ? event.message : "AI hiện không thể trả lời. Vui lòng thử lại.", status);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) consume(frame);
+      if (done) break;
+    }
+    if (buffer.trim()) consume(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+  return chatReplyFrom(result, request);
 }
 
 export async function listConversations(signal?: AbortSignal): Promise<ConversationSummary[]> {

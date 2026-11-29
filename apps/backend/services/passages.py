@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from apps.backend.core.embedding import embed_texts
@@ -59,6 +60,7 @@ class PassageRepository:
     async def search_evidence(
         self, question: str, limit: int = 6, *, active_area_id: str | None = None,
         artifact_key: str | None = None, passage_links: dict[str, dict[str, str]] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> PassageSearch:
         question = question.strip()
         intent = frozenset({'relation'} if re.search(r'\b(lien quan|quan he|so sanh|khac nhau)\b',
@@ -78,6 +80,8 @@ class PassageRepository:
             )
 
         with rag_observation('retrieval', as_type='retriever', input={'query': question}) as observation:
+            if on_status:
+                on_status('searching')
             with rag_observation('query.embedding', as_type='embedding'):
                 try:
                     vectors = await asyncio.to_thread(self.embedder, [retrieval_text])
@@ -96,6 +100,8 @@ class PassageRepository:
             graph_context = []
             methods = {row['id']: ('opensearch_hybrid',) for row in rows}
             if graphrag_enabled():
+                if on_status:
+                    on_status('graph_search')
                 with rag_observation('retrieval.microsoft_graphrag') as graph_observation:
                     try:
                         graph_options = {'active_area_id': area.id} if area else {}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { ChatApiError, sendChatMessage, getConversationHistory, listConversations, deleteConversation } from "../services/chatService";
+import { ChatApiError, sendChatMessage, sendChatMessageWithProgress, getConversationHistory, listConversations, deleteConversation } from "../services/chatService";
 
 const conversationId = "11111111-1111-4111-8111-111111111111";
 const messageId = "22222222-2222-4222-8222-222222222222";
@@ -74,6 +74,41 @@ test("expired authentication, wrong scope and malformed replies fail safely", as
   await assert.rejects(sendChatMessage({ message: "test", active_area_id: "khiem-lang" }), /đúng khu vực/);
   globalThis.fetch = async () => new Response(JSON.stringify({ answer: "old server" }));
   await assert.rejects(sendChatMessage({ message: "test" }), /không đúng định dạng/);
+});
+
+test("chat stream forwards backend stages in order and returns its final reply", async (t) => {
+  const values = browser(t);
+  const progress: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /\/chat\/stream$/);
+    assert.equal((init?.headers as Record<string, string>).Accept, "text/event-stream");
+    const events = [
+      { type: "status", stage: "analyzing" },
+      { type: "status", stage: "searching" },
+      { type: "status", stage: "graph_search" },
+      { type: "status", stage: "synthesizing" },
+      { type: "result", data: reply },
+    ];
+    return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+  const result = await sendChatMessageWithProgress({ message: "Câu hỏi" }, (stage) => progress.push(stage));
+  assert.deepEqual(progress, ["analyzing", "searching", "graph_search", "synthesizing"]);
+  assert.equal(result.answer, reply.answer);
+  assert.equal(values.get("heritage_access_token"), "test-access-token");
+});
+
+test("chat stream surfaces backend errors and rejects unknown progress stages", async (t) => {
+  browser(t);
+  globalThis.fetch = async () => new Response('data: {"type":"error","message":"Tạm thời lỗi"}\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+  await assert.rejects(sendChatMessageWithProgress({ message: "Câu hỏi" }, () => {}), /Tạm thời lỗi/);
+  globalThis.fetch = async () => new Response('data: {"type":"status","stage":"invented"}\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+  await assert.rejects(sendChatMessageWithProgress({ message: "Câu hỏi" }, () => {}), /không hợp lệ/);
 });
 
 test("list, restore and delete use account-owned API data without losing outcome fields", async (t) => {

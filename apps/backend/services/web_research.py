@@ -9,6 +9,7 @@ import os
 import re
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
@@ -153,6 +154,7 @@ async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> Resear
 async def research_heritage(
     question: str, area_title: str, aliases: tuple[str, ...], *, area_id: str,
     context: str, focus: str, generate, generation_details,
+    on_status: Callable[[str], None] | None = None,
 ) -> ResearchResult:
     """Grade + plan once, then search at most three queries within one deadline."""
     if not research_enabled():
@@ -170,7 +172,6 @@ async def research_heritage(
     if cached and cached[0] > now:
         _CACHE.move_to_end(key)
         return ResearchResult(cached[1], "cached")
-
     async def run():
         def grade():
             raw = generate(
@@ -202,6 +203,8 @@ async def research_heritage(
         ))[:3]
         if not queries:
             queries = [f"{area_title} {focus_name} {question}"[:400]]
+        if on_status:
+            on_status("web_search")
         result = await _lookup(queries, area_id=area_id, names=(area_title, *aliases), focus=focus_name,
                                domains=domains, api_key=os.environ["TAVILY_API_KEY"].strip())
         if result.evidence:
@@ -212,6 +215,8 @@ async def research_heritage(
         return result
 
     try:
+        if on_status:
+            on_status("analyzing")
         return await asyncio.wait_for(run(), timeout=20.0)
     except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError):
         log.warning("Web research unavailable")

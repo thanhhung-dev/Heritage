@@ -8,6 +8,7 @@ import os
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, evidence_cite_id, grounded_source_ids,
@@ -70,12 +71,64 @@ async def chat(req: ChatRequest, request: Request, repository: PassageRepository
         return response
 
 
-async def _chat(req: ChatRequest, repository: PassageRepository):
+@router.post("/chat/stream", responses={
+    200: {"description": "Server-sent events: status, result hoặc error."},
+})
+async def chat_stream(req: ChatRequest, request: Request, repository: PassageRepository = Depends(get_repository)):
+    """Stream real processing stages while preserving the established JSON endpoint."""
+    async def events():
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        task = None
+        timeout = chat_timeout_seconds()
+
+        def report(stage: str):
+            queue.put_nowait(stage)
+
+        def encode(event: dict) -> str:
+            return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        try:
+            async with abort_llama_on_disconnect(request):
+                yield encode({"type": "status", "stage": "analyzing"})
+                task = asyncio.create_task(asyncio.wait_for(
+                    _chat(req, repository, on_status=report), timeout=timeout,
+                ))
+                while not task.done() or not queue.empty():
+                    try:
+                        stage = await asyncio.wait_for(queue.get(), timeout=0.1)
+                    except TimeoutError:
+                        continue
+                    yield encode({"type": "status", "stage": stage})
+                result = await task
+                yield encode({"type": "result", "data": result.model_dump()})
+        except HTTPException as error:
+            detail = error.detail
+            message = detail.get("message", "AI hiện không thể trả lời. Vui lòng thử lại.") if isinstance(detail, dict) else str(detail)
+            yield encode({"type": "error", "message": message, "status": error.status_code})
+        except TimeoutError:
+            yield encode({
+                "type": "error", "message": f"AI phản hồi quá thời gian chờ {timeout:g} giây.", "status": 504,
+            })
+        except asyncio.CancelledError:
+            if task and not task.done():
+                task.cancel()
+            raise
+        except Exception:
+            log.exception("Chat stream failed")
+            yield encode({"type": "error", "message": "AI hiện không thể trả lời. Vui lòng thử lại."})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+    })
+
+
+async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=None):
     if req.active_area_id:
         context = await validated_tour_context(req)
         try:
             return ChatResponse(**await answer_in_area(
                 req, repository, generate_response, get_generation_details, reply_context=context,
+                on_status=on_status,
             ))
         except TourChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None
@@ -99,7 +152,9 @@ async def _chat(req: ChatRequest, repository: PassageRepository):
     # Retrieval remains unchanged; only factual answers require its evidence.
     result = PassageSearch(RetrievalQuery(asked), [])
     try:
-        result = await repository.search_evidence(search_text)
+        result = await repository.search_evidence(
+            search_text, **({"on_status": on_status} if on_status is not None else {}),
+        )
     except EmbeddingError:
         log.exception("Query embedding lỗi")
         raise HTTPException(status_code=503, detail={
@@ -158,6 +213,8 @@ async def _chat(req: ChatRequest, repository: PassageRepository):
         return raw, get_generation_details()
 
     try:
+        if on_status:
+            on_status("synthesizing")
         raw, details = await asyncio.to_thread(generate)
         if details.truncated is True:
             raise ValueError("Incomplete model answer")

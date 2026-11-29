@@ -7,6 +7,7 @@ import type { Message } from "@/features/chat/types";
 import ChatInput from "./ChatInput";
 import { ChatActions } from "./ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
+import type { ChatProgressStage } from "@/services/chatService";
 import { MilaAvatar } from "@/features/chat/components/ChatToggleButton";
 import styles from "../chat.module.css";
 
@@ -14,6 +15,7 @@ interface ChatViewProps {
   messages: Message[];
   input: string;
   loading: boolean;
+  progress: ChatProgressStage | null;
   onInputChange: (value: string) => void;
   onSend: (text?: string) => void;
   compact?: boolean;
@@ -23,6 +25,7 @@ export function ChatView({
   messages,
   input,
   loading,
+  progress,
   onInputChange,
   onSend,
   compact = false,
@@ -64,7 +67,8 @@ export function ChatView({
             role: "ai",
             avatar: null,
             content: (
-              <ChatProcessing question={[...messages].reverse().find((message) => message.role === "user")?.content ?? ""} />
+              <ChatProcessing question={[...messages].reverse().find((message) => message.role === "user")?.content ?? ""}
+                stage={progress ?? "analyzing"} />
             ),
           },
         ]

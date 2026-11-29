@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAccessToken, getUser } from "@/lib/auth";
 import { createConversationContext } from "@/lib/scene-chat-request";
 import {
-  sendChatMessage,
+  sendChatMessageWithProgress,
+  type ChatProgressStage,
   type ChatMessageRequest,
 } from "@/services/chatService";
 import type { Message } from "@/features/chat/types";
@@ -30,6 +31,7 @@ export function useConversationSession({
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState<ChatProgressStage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [completedStoryIds, setCompletedStoryIds] = useState<string[]>([]);
   const owner = useRef(getConversationAccountId()).current;
@@ -41,6 +43,7 @@ export function useConversationSession({
     setMessages(initialMessages());
     setInput("");
     setSending(false);
+    setProgress(null);
     setError(null);
     setCompletedStoryIds([]);
   }, [initialMessages]);
@@ -69,13 +72,14 @@ export function useConversationSession({
       ]);
       setInput("");
       setSending(true);
+      setProgress("analyzing");
       setError(null);
       const isCurrent = () =>
         !controller.signal.aborted &&
         pending.current === controller &&
         getConversationAccountId() === owner;
       try {
-        const response = await sendChatMessage(
+        const response = await sendChatMessageWithProgress(
           {
             ...context,
             ...(context.tour_context ? { tour_context: {
@@ -91,6 +95,7 @@ export function useConversationSession({
               messages.filter((message) => message.id !== "mila-welcome"),
             ),
           },
+          setProgress,
           controller.signal,
         );
         if (!isCurrent()) return;
@@ -127,11 +132,12 @@ export function useConversationSession({
         if (pending.current === controller) {
           pending.current = null;
           setSending(false);
+          setProgress(null);
         }
       }
     },
     [context, disabled, input, messages, owner, completedStoryIds],
   );
 
-  return { messages, input, setInput, sending, error, send, startNewConversation, completedStoryIds };
+  return { messages, input, setInput, sending, progress, error, send, startNewConversation, completedStoryIds };
 }

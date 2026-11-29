@@ -6,12 +6,14 @@ import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
 import type { Source } from "@/features/chat/types";
 import type { ChatOverlayMessage, ChatOverlaySuggestion } from "@/features/chat/types/chatOverlay";
+import type { ChatProgressStage } from "@/services/chatService";
 import { safeSourceUrl } from "@/lib/safe-source-url";
 import styles from "@/features/chat/chat-overlay.module.css";
 
 interface ChatMessageListProps {
   messages: ChatOverlayMessage[];
   sending: boolean;
+  progress: ChatProgressStage | null;
   onSend: (text?: string) => void;
   hideWelcome: boolean;
   fallbackSuggestions?: readonly ChatOverlaySuggestion[];
@@ -70,7 +72,7 @@ function SourceLinks({ sources }: { sources: Source[] }) {
   );
 }
 
-export function ChatMessageList({ messages, sending, onSend, hideWelcome, fallbackSuggestions = [] }: ChatMessageListProps) {
+export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [] }: ChatMessageListProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const latestMessage = messages[messages.length - 1];
@@ -130,7 +132,8 @@ export function ChatMessageList({ messages, sending, onSend, hideWelcome, fallba
       {sending && (
         <div className={styles.message}>
           <div className={styles.messageBody}>
-            <ChatProcessing question={[...messages].reverse().find((message) => message.role === "user")?.content ?? ""} />
+            <ChatProcessing question={[...messages].reverse().find((message) => message.role === "user")?.content ?? ""}
+              stage={progress ?? "analyzing"} />
           </div>
         </div>
       )}

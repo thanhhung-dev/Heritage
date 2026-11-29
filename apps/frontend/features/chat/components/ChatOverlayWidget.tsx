@@ -6,6 +6,7 @@ import { ChatInputBar } from "@/features/chat/components/ChatInputBar";
 import { ChatMessageList } from "@/features/chat/components/ChatMessageList";
 import { ChatToggleButton } from "@/features/chat/components/ChatToggleButton";
 import type { ChatOverlayMessage, ChatOverlayWidgetState } from "@/features/chat/types/chatOverlay";
+import type { ChatProgressStage } from "@/services/chatService";
 import styles from "@/features/chat/chat-overlay.module.css";
 import { useOverlayDrag } from "@/features/chat/useOverlayDrag";
 
@@ -15,6 +16,7 @@ interface ChatOverlayWidgetProps {
   messages: ChatOverlayMessage[];
   input: string;
   sending: boolean;
+  progress: ChatProgressStage | null;
   disabled?: boolean;
   areaLabel?: string;
   sceneLabel?: string;
@@ -157,7 +159,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
             </div>
           ) : (
             <div className={styles.chatListFade}>
-              <ChatMessageList messages={props.messages} sending={props.sending} onSend={props.onSend}
+              <ChatMessageList messages={props.messages} sending={props.sending} progress={props.progress} onSend={props.onSend}
                 fallbackSuggestions={props.disabled ? undefined : props.suggestions}
                 hideWelcome />
             </div>

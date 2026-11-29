@@ -8,6 +8,7 @@ legacy and refactored router paths mount `api/conversations.py`.
 
 | Method and route | Authentication | Success |
 | --- | --- | --- |
+| `POST /api/chat/stream` | None (same transient chat access as `/api/chat`) | 200, server-sent `status` events followed by `result` or `error` |
 | `POST /api/chat/message` | Optional access JWT | 201, committed user/assistant pair |
 | `GET /api/chat/conversations?limit=50&offset=0` | Required access JWT | 200, own conversations ordered by latest update |
 | `GET /api/chat/conversations/{id}/messages?limit=100&offset=0` | Required access JWT | 200, chronological messages and `total_messages` |
@@ -18,7 +19,17 @@ legacy and refactored router paths mount `api/conversations.py`.
 
 List limits are 1–100; history limits are 1–500. Offset must be nonnegative.
 `POST /api/chat` remains available as the legacy transient contract; it does not
-save history. New clients use `/api/chat/message`.
+save history. Persisted conversation clients use `/api/chat/message`; the live
+chat UI uses `/api/chat/stream` to show backend processing stages. The stream
+endpoint does not save history and returns the same final chat payload in its
+`result` event.
+
+The stream emits JSON in SSE `data` frames. `status.stage` values are:
+`analyzing`, `searching`, `graph_search`, `web_search`, and `synthesizing`.
+Search stages are emitted only when that retrieval step runs; `web_search` is
+emitted only when external source lookup starts. A successful request ends with
+`{"type":"result","data":<normal chat response>}`. An unsuccessful request
+ends with `{"type":"error","message":"...","status":<HTTP status>}`.
 
 ## Request and response
 

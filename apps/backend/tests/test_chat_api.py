@@ -73,6 +73,23 @@ class ChatApiTests(unittest.TestCase):
         self.assertEqual(observation["prompt"], "Câu hỏi")
         self.assertEqual(observation["evidence"], self.evidence.text)
 
+    def test_chat_stream_reports_executed_steps_then_returns_the_normal_reply(self):
+        async def search(*args, **kwargs):
+            kwargs["on_status"]("searching")
+            return SimpleNamespace(query=self.query, evidence=[self.evidence], graph_context=[])
+
+        self.search.side_effect = search
+        with patch.object(chat_api, "generate_response", return_value=model_answer("Câu trả lời")):
+            response = self.client.post("/api/chat/stream", json={"message": "Câu hỏi"})
+
+        self.assertEqual(response.status_code, 200)
+        events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line.startswith("data: ")]
+        self.assertEqual([event["stage"] for event in events if event["type"] == "status"], [
+            "analyzing", "searching", "synthesizing",
+        ])
+        self.assertEqual(events[-1]["type"], "result")
+        self.assertEqual(events[-1]["data"]["answer"], "Câu trả lời")
+
     def test_conversation_has_no_citations_even_when_retrieval_returns_passages(self):
         for question in ("hi", "Bạn là ai?", "Cảm ơn"):
             for has_evidence in (True, False):
