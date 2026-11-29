@@ -19,7 +19,7 @@ export function HeroTile({
   eyebrow,
   title,
   description = "Explore real places in 3D and discover the people and stories that bring them to life.",
-  subDescription = "From ancient wonders to national parks and historic homes, step into a new kind of virtual experience with Tapestry.",
+  subDescription = "From ancient wonders to national parks and historic homes, step into a new kind of virtual experience with Heritages.",
   className,
 }: HeroTileProps) {
   const renderedTitle = title ?? (
@@ -60,6 +60,7 @@ export const herotile = HeroTile;
 
 export interface HeroSectionProps {
   items?: TriptychCardData[];
+  loading?: boolean;
   title?: React.ReactNode;
   description?: string;
   subDescription?: string;
@@ -71,23 +72,18 @@ export interface HeroSectionProps {
 }
 
 const LOCAL_FALLBACK_IMAGE = "/images/cung-an-dinh.jpg";
-
-/**
- * Ba di sản được ưu tiên lên hero, theo thứ tự. Chỉ là *thứ tự chọn* trong danh
- * sách lấy từ API — không kèm dữ liệu nào, để hero luôn phản ánh DB.
- */
 export const FEATURED_HERO_SLUGS = [
   ["lang-tu-duc", "tu-duc-tomb"],
   ["cung-an-dinh", "an-dinh-palace"],
   ["ngu-hanh-son", "marble-mountains"],
 ] as const;
 
-function getCardImageUrl(item?: TriptychCardData): string {
+export function getCardImageUrl(item?: TriptychCardData): string {
   if (!item) return LOCAL_FALLBACK_IMAGE;
   return item.splash_image_url || item.card_image_url || LOCAL_FALLBACK_IMAGE;
 }
 
-function selectFeaturedTriptychItems(
+export function selectFeaturedTriptychItems(
   sourceItems: TriptychCardData[]
 ): TriptychCardData[] {
   if (sourceItems.length === 0) {
@@ -117,6 +113,7 @@ function selectFeaturedTriptychItems(
 
 export function HeroSection({
   items,
+  loading = false,
   title,
   description,
   subDescription,
@@ -163,7 +160,6 @@ export function HeroSection({
         .join(" ")}
       aria-label="Heritage Hero"
     >
-      {/* 1. Các lớp ảnh nền mờ (.hp_hero_bg_layer) chuyển mượt bằng opacity */}
       {displayItems.map((item, idx) => {
         const bgUrl = getCardImageUrl(item);
         const isCurrentBg = activeBgIndex === idx;
@@ -185,10 +181,8 @@ export function HeroSection({
         );
       })}
 
-      {/* 2. Lớp gradient phủ tối để làm nổi bật chữ */}
       <div className={styles.heroOverlayGradient} aria-hidden="true" />
 
-      {/* Container nội dung (.hp_hero_content) */}
       <div
         className={[
           styles.heroLayout,
@@ -198,7 +192,7 @@ export function HeroSection({
           .filter(Boolean)
           .join(" ")}
       >
-        {/* Cột bên trái: HeroTile (.hp_hero_left) */}
+        {/* Cột bên trái: HeroTile (.hp_hero_left) luôn hiển thị ngay lập tức */}
         <HeroTile
           eyebrow={eyebrow}
           title={title}
@@ -206,9 +200,36 @@ export function HeroSection({
           subDescription={subDescription}
         />
 
-        {/* Cột bên phải: Triptych Section (.hp_triptych). Ẩn khi chưa có dữ liệu
-            để layout `--hp-tt-n: 0` không tạo ra khung rỗng. */}
-        {displayItems.length > 0 ? (
+        {/* Cột bên phải: Triptych Section (.hp_triptych). Khi đang tải thì hiển thị
+            sẵn khung 3 thẻ; khi tải xong mà rỗng thì ẩn để không tạo khung trống. */}
+        {loading ? (
+          <section
+            className={`${triptychStyles.hp_triptych} ${styles.heroTriptych}`}
+            id="hp_triptych"
+            aria-label="Featured Experiences"
+            aria-busy="true"
+            style={{ "--hp-tt-n": 3 } as CSSProperties}
+          >
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={`hero-skeleton-${idx}`}
+                className={`${triptychStyles.hp_triptych_card} ${triptychStyles.hp_triptych_card_skeleton}`}
+                data-index={idx}
+                aria-hidden="true"
+              >
+                <div className={triptychStyles.hp_triptych_card_overlay} />
+                <div className={triptychStyles.hp_triptych_card_content}>
+                  <div className={triptychStyles.hp_triptych_card_text}>
+                    <div className={triptychStyles.hp_triptych_card_heading}>
+                      <span className={triptychStyles.hp_triptych_skeleton_title} />
+                      <span className={triptychStyles.hp_triptych_skeleton_sub} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </section>
+        ) : displayItems.length > 0 ? (
           <section
             className={`${triptychStyles.hp_triptych} ${styles.heroTriptych}`}
             id="hp_triptych"

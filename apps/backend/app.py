@@ -1,6 +1,8 @@
 """FastAPI app chính cho chatbot văn hóa Đà Nẵng - Huế."""
 
+import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,6 +58,10 @@ async def lifespan(app: FastAPI):
     tracing = setup_tracing(app, settings, engine)
     app.state.settings = settings
     try:
+        started = time.perf_counter()
+        log.info("Warming up query embedding model before accepting requests")
+        await asyncio.to_thread(embedding.embed_texts, ["Di sản văn hóa"])
+        log.info("Query embedding model ready in %.2f seconds", time.perf_counter() - started)
         yield
     finally:
         shutdown_tracing(tracing)
@@ -89,6 +95,7 @@ app.include_router(admin_knowledge.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(heritage.router, prefix="/api")
+app.include_router(admin_highlights.router, prefix="/api")
 app.include_router(profile.router)
 
 

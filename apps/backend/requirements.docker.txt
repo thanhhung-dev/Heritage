@@ -15,12 +15,20 @@ PyJWT==2.10.1
 argon2-cffi==25.1.0
 email-validator==2.3.0
 
+
+# Graph processing
+networkx==3.6.1
+
 # BGE-M3 document/query embeddings
 sentence-transformers==6.1.0
 
 # Database
+alembic==1.18.4
 SQLAlchemy==2.0.54
 psycopg[binary]==3.3.6
+
+# Bounded chat-context queue
+redis==8.1.0
 
 # Observability
 langfuse==4.15.6

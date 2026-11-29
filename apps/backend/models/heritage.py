@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, BigInteger, Text, ForeignKey
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, Integer, BigInteger, Text, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
 
 from apps.backend.db.base import Base
 
 class Heritage(Base):
     __tablename__ = "heritage"
+    __table_args__ = (
+        CheckConstraint("experience_type IN ('story', 'metaverse')", name="ck_heritage_experience_type"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     slug: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    experience_type: Mapped[str] = mapped_column(
+        Text, nullable=False, default="story", server_default="story",
+    )
 
     tagline: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -95,6 +103,15 @@ class Heritage(Base):
         Text,
         nullable=True,
     )
+
+    ambient_audio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ambient_audio_alt_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transition_sfx_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exterior_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interior_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metaverse_model_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metaverse_config: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
 
     language1_id: Mapped[int | None] = mapped_column(
         BigInteger,

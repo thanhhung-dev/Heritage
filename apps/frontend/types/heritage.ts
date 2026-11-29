@@ -1,17 +1,3 @@
-/**
- * Shared types for the Heritage 3D tour.
- *
- * Mirrors 1:1 the backend response schemas in
- * `apps/backend/schemas/heritage.py` (HeritageContentOut).
- *
- * Contract — `GET /api/heritages/{slug}` returns:
- *   { heritage, overview, scenes[] }
- *   - overview  : the intro scene (sequence -1), slug "s0"
- *   - scenes    : regular scenes (sequence 0..N-1), slug "s1".."sN"
- */
-
-// ── Leaf types (no forward refs) ─────────────────────────────────────────────
-
 export interface HeritageLanguage {
   code: string;
   name: string;
@@ -84,6 +70,7 @@ export interface HeritageVoiceClip {
   id: number;
   video_url: string | null;
   audio_url: string | null;
+  captions_url?: string | null;
   bubble_text: string | null;
   sort_order: number;
   voice: HeritageVoice;
@@ -100,10 +87,18 @@ export interface HeritageMediaItem {
   sort_order: number;
 }
 
+export interface GuideStory {
+  id: string;
+  label: string;
+  question: string;
+  source_ids: string[];
+}
+
 export interface HeritageInteractiveHighlight {
   id: number;
   popup_title: string | null;
   popup_text: string | null;
+  guide_stories?: GuideStory[];
   /** Thumbnail từ tour nguồn; API backend hiện chưa trả trường này. */
   thumb_url?: string | null;
   media_url: string | null;
@@ -154,7 +149,12 @@ export interface HeritageScene {
   slug: string;
   title: string;
   description: string | null;
+  guide_stories?: GuideStory[];
   sequence: number;
+  /** Track phụ (ví dụ nội thất/ban đêm); thiếu URL thì im lặng. */
+  use_ambient_audio_alt?: boolean;
+  /** Chọn `heritage.interior_model_url` thay cho file thế giới mặc định. */
+  use_interior_model?: boolean;
   sky: HeritageSkyPreset | null;
   camera: HeritageCamera;
   voice_clips: HeritageVoiceClip[];
@@ -165,10 +165,21 @@ export interface HeritageScene {
 }
 
 
+export type ExperienceType = "story" | "metaverse";
+
+export interface MetaverseConfig {
+  spawn: {
+    position: [number, number, number];
+    target: [number, number, number];
+  } | null;
+  highlights: HeritageInteractiveHighlight[];
+}
+
 export interface HeritageSummary {
   id: number;
   slug: string;
   title: string;
+  experience_type?: ExperienceType;
   tagline: string | null;
   description: string | null;
   region: string | null;
@@ -181,6 +192,13 @@ export interface HeritageSummary {
   headline: string | null;
   map_zoom: number | null;
   hover_video_url: string | null;
+  ambient_audio_url?: string | null;
+  ambient_audio_alt_url?: string | null;
+  transition_sfx_url?: string | null;
+  exterior_model_url?: string | null;
+  interior_model_url?: string | null;
+  metaverse_model_url?: string | null;
+  metaverse_config?: MetaverseConfig | null;
   community_made: boolean;
   presented_by_logo_url: string | null;
   display_map: boolean;

@@ -1,20 +1,20 @@
 /**
- * Điều khiển đi bộ: bàn phím WASD + "cần gạt ảo" bằng cách kéo trên canvas.
+ * Điều khiển đi bộ kiểu phòng trưng bày (Galerio): WASD đi, chuột nhìn.
  *
- * Bản gốc Tapestry chuẩn hoá độ dịch chuyển kéo về `[-1, 1]` TRƯỚC khi dùng:
- * phép quay là `-x * 90°/giây * dt`, nếu `x` là số pixel thô thì một cú kéo 5px
- * đã quay hơn 400°/giây — vô lý. Nên đây là cần gat neo tại điểm bấm (kéo càng
- * xa càng nhanh, tối đa ở `DRAG_RADIUS`), không phải cộng dồn delta từng frame.
+ * Giữ chuột trái và kéo để nhìn, luôn giữ con trỏ hiển thị.
+ * Cần gạt ảo trên mobile giữ quy ước cũ (dọc = tiến/lùi, ngang = quay).
  */
 
-/** Vùng chết cho cả hai trục (gốc `qT`). */
+/** Vùng chết cho cần gạt ảo (gốc `qT`). */
 export const INPUT_DEAD_ZONE = 0.15;
-/** Kéo đủ xa này thì cần gạt đạt biên độ tối đa (px). */
-export const DRAG_RADIUS = 110;
 /** Tốc độ quay khi cần gạt ở biên (gốc `KR`). */
 export const TURN_SPEED_DEG_PER_SECOND = 90;
 /** Tốc độ đi (gốc `jR`). */
 export const WALK_SPEED = 5;
+/** Radian mỗi pixel chuột. Galerio dùng 0.002 × movement × camMoveSpeed. */
+export const LOOK_RAD_PER_PIXEL = 0.002;
+/** Trần ngẩng/cúi, đủ thấy trần và sàn, không lật camera. */
+export const MAX_LOOK_PITCH = 1.2;
 
 const MOVE_KEYS = new Set(["w", "a", "s", "d"]);
 
@@ -23,8 +23,26 @@ export interface WalkInput {
   forward: number;
   /** Sang ngang, dương là sang phải. */
   strafe: number;
-  /** Quay, dương là quay sang phải. Đã áp vùng chết, trong `[-1, 1]`. */
+  /** Quay từ cần gạt, dương là quay sang phải. Đã áp vùng chết, trong `[-1, 1]`. */
   turn: number;
+}
+
+export interface WalkLook {
+  /** Dương = quay phải (radian đã nhân độ nhạy). */
+  x: number;
+  /** Dương = cúi xuống (radian đã nhân độ nhạy). */
+  y: number;
+}
+
+export interface WalkInputSource {
+  attach(): void;
+  detach(): void;
+  clear(): void;
+  setStick(x: number, y: number): void;
+  releaseStick(): void;
+  read(): WalkInput;
+  /** Lấy và xoá delta nhìn đã tích từ lần gọi trước. */
+  takeLook(): WalkLook;
 }
 
 const isEditable = (target: EventTarget | null) => {
@@ -33,18 +51,24 @@ const isEditable = (target: EventTarget | null) => {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
 
-export function createWalkInput(canvas: HTMLElement) {
+export function createWalkInput(canvas: HTMLElement): WalkInputSource {
   const keys = new Set<string>();
-  const drag = { x: 0, y: 0 };
   /**
    * Cần gạt ảo trên màn hình (mobile). Không phải pointer event trên canvas nên
-   * không đi qua `drag`; React đẩy giá trị đã chuẩn hoá `[-1, 1]` vào đây.
+   * không đi qua chuột; React đẩy giá trị đã chuẩn hoá `[-1, 1]` vào đây.
    */
   const stick = { x: 0, y: 0, active: false };
+  const look = { x: 0, y: 0 };
   let pointerId: number | null = null;
-  let originX = 0;
-  let originY = 0;
+  let lastX = 0;
+  let lastY = 0;
   let attached = false;
+
+  const addLook = (dx: number, dy: number) => {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    look.x += dx * LOOK_RAD_PER_PIXEL;
+    look.y += dy * LOOK_RAD_PER_PIXEL;
+  };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || isEditable(event.target)) return;
@@ -57,31 +81,35 @@ export function createWalkInput(canvas: HTMLElement) {
   };
 
   // Mất focus giữa chừng (đổi tab, mở hộp thoại) sẽ nuốt luôn keyup ⇒ kẹt phím.
-  const onBlur = () => keys.clear();
+  const onBlur = () => {
+    keys.clear();
+    pointerId = null;
+    look.x = 0;
+    look.y = 0;
+  };
 
   const onPointerDown = (event: PointerEvent) => {
-    if (pointerId !== null) return;
+    if (pointerId !== null || event.button !== 0) return;
     pointerId = event.pointerId;
-    originX = event.clientX;
-    originY = event.clientY;
-    drag.x = 0;
-    drag.y = 0;
-    // Giữ được cần gạt cả khi con trỏ kéo ra ngoài canvas.
-    canvas.setPointerCapture?.(event.pointerId);
+    lastX = event.clientX;
+    lastY = event.clientY;
   };
 
   const onPointerMove = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
-    drag.x = Math.max(-1, Math.min(1, (event.clientX - originX) / DRAG_RADIUS));
-    drag.y = Math.max(-1, Math.min(1, (event.clientY - originY) / DRAG_RADIUS));
+    // Khôi phục nếu pointerup xảy ra ngoài cửa sổ và không được gửi về trang.
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      pointerId = null;
+      return;
+    }
+    addLook(event.clientX - lastX, event.clientY - lastY);
+    lastX = event.clientX;
+    lastY = event.clientY;
   };
 
   const release = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
     pointerId = null;
-    drag.x = 0;
-    drag.y = 0;
-    canvas.releasePointerCapture?.(event.pointerId);
   };
 
   return {
@@ -92,9 +120,10 @@ export function createWalkInput(canvas: HTMLElement) {
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onBlur);
       canvas.addEventListener("pointerdown", onPointerDown);
-      canvas.addEventListener("pointermove", onPointerMove);
-      canvas.addEventListener("pointerup", release);
-      canvas.addEventListener("pointercancel", release);
+      // Window nhận cả khi kéo ra ngoài canvas, không cần pointer capture/lock.
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", release);
+      window.addEventListener("pointercancel", release);
     },
 
     detach() {
@@ -104,20 +133,19 @@ export function createWalkInput(canvas: HTMLElement) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", release);
-      canvas.removeEventListener("pointercancel", release);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
       keys.clear();
-      drag.x = 0;
-      drag.y = 0;
+      look.x = 0;
+      look.y = 0;
       pointerId = null;
     },
 
-    /** Xoá sạch input — gọi khi vào/ra chế độ để không giữ lại phím cũ. */
     clear() {
       keys.clear();
-      drag.x = 0;
-      drag.y = 0;
+      look.x = 0;
+      look.y = 0;
       stick.x = 0;
       stick.y = 0;
       stick.active = false;
@@ -125,7 +153,7 @@ export function createWalkInput(canvas: HTMLElement) {
 
     /**
      * Cần gạt ảo: toạ độ đã chuẩn hoá `[-1, 1]`, gốc ở tâm, y dương là kéo XUỐNG
-     * (lùi) — cùng quy ước với `drag`.
+     * (lùi).
      */
     setStick(x: number, y: number) {
       stick.x = Math.max(-1, Math.min(1, x));
@@ -133,7 +161,6 @@ export function createWalkInput(canvas: HTMLElement) {
       stick.active = true;
     },
 
-    /** Nhả cần gạt: dừng di chuyển ngay, không giữ quán tính. */
     releaseStick() {
       stick.x = 0;
       stick.y = 0;
@@ -149,22 +176,20 @@ export function createWalkInput(canvas: HTMLElement) {
       if (keys.has("d")) strafe += 1;
       if (keys.has("a")) strafe -= 1;
 
-      // Trục dọc của cần gạt đẩy tiến/lui. Kéo XUỐNG là lùi, giống bản gốc
-      // (`gs.add(Wt * -t.y)`).
-      if (Math.abs(drag.y) >= INPUT_DEAD_ZONE) forward -= drag.y;
-
-      // Cần gạt ảo (mobile): dọc = tiến/lùi, ngang = QUAY camera. Trục ngang
-      // cộng dồn với cú kéo trên canvas rồi kẹp `[-1, 1]` để hai nguồn cùng
-      // đẩy một hướng không thành quay gấp đôi.
       if (stick.active && Math.abs(stick.y) >= INPUT_DEAD_ZONE) forward -= stick.y;
 
-      let turn = Math.abs(drag.x) >= INPUT_DEAD_ZONE ? drag.x : 0;
+      let turn = 0;
       if (stick.active && Math.abs(stick.x) >= INPUT_DEAD_ZONE) turn += stick.x;
       turn = Math.max(-1, Math.min(1, turn));
 
       return { forward, strafe, turn };
     },
+
+    takeLook(): WalkLook {
+      const next = { x: look.x, y: look.y };
+      look.x = 0;
+      look.y = 0;
+      return next;
+    },
   };
 }
-
-export type WalkInputSource = ReturnType<typeof createWalkInput>;

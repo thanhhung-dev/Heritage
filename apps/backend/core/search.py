@@ -10,6 +10,42 @@ from urllib.parse import urlsplit
 import httpx
 
 from apps.backend.core.embedding import EMBEDDING_DIMENSION, EMBEDDING_ID
+from apps.backend.core.textutil import strip_accents
+
+_TOKEN = re.compile(r'[a-z0-9]+')
+_STOP = frozenset({
+    'la', 'cua', 'va', 'cho', 'voi', 'trong', 'ngoai', 'nao', 'gi', 'ai', 'dau',
+    'the', 'bao', 'nhieu', 'co', 'khong', 'duoc', 'mot', 'cac', 'nhung', 'nay',
+    'hom', 'toi', 'ban', 'hay', 'den', 'nam', 'nhat', 'nhu', 'khi', 'de', 'bi',
+    'tai', 'tren', 'duoi', 'sau', 'truoc', 'van', 'con', 'rat', 'hon', 'cung',
+    'neu', 'thi', 'ma', 'ra', 'vao', 'len', 'lam', 'anh', 'em', 'minh',
+})
+
+
+def _cosine(left, right) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    return float(sum(x * y for x, y in zip(left, right)))
+
+
+def _strong_lexical(question: str, *texts: str) -> bool:
+    tokens = {
+        token for token in _TOKEN.findall(strip_accents(question))
+        if len(token) >= 4 and token not in _STOP
+    }
+    if not tokens:
+        return False
+    blob = strip_accents(' '.join(texts))
+    matched = [token for token in tokens if token in blob]
+    return len(matched) >= 2 or any(len(token) >= 6 for token in matched)
+
+
+def _keep_hit(question, vector, source, threshold) -> bool:
+    embedding = source.get('embedding')
+    if isinstance(embedding, list) and _cosine(vector, embedding) >= threshold:
+        return True
+    return _strong_lexical(question, source.get('text') or '', source.get('location_note') or '')
+
 
 
 class SearchError(RuntimeError):
@@ -52,6 +88,13 @@ class PassageStore:
 
     async def ensure_index(self):
         """Explicit ingestion setup, never executed on the question-answer path."""
+        tour_properties = {
+            **{name: {'type': 'keyword'} for name in (
+                'active_area_id', 'content_type', 'heritage_slug', 'scene_key', 'language',
+                'artifact_keys',
+            )},
+            'scene_id': {'type': 'long'},
+        }
         mapping = {
             'settings': {
                 'index.knn': True, 'number_of_shards': 1, 'number_of_replicas': 0,
@@ -68,6 +111,7 @@ class PassageStore:
                     'id', 'document_key', 'source_url', 'object_key', 'bucket',
                     'content_hash', 'embedding_model',
                 )},
+                **tour_properties,
                 'text': {'type': 'text', 'analyzer': 'vietnamese_folded'},
                 'location_note': {'type': 'text', 'analyzer': 'vietnamese_folded'},
                 'passage_index': {'type': 'integer'},
@@ -82,6 +126,10 @@ class PassageStore:
                       response.json().get('error', {}).get('type') == 'resource_already_exists_exception')
             if not exists:
                 response.raise_for_status()
+            else:
+                await self._request('PUT', f'/{self.index}/_mapping', json={
+                    'properties': tour_properties,
+                })
         except (httpx.HTTPError, ValueError):
             raise SearchError('Không tạo được passage index trong OpenSearch.') from None
         await self._request('PUT', f'/_search/pipeline/{self.index}-hybrid', json={
@@ -120,17 +168,25 @@ class PassageStore:
         if not math.isfinite(threshold) or not 0 <= threshold <= 1:
             raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')
         model_filter = {'term': {'embedding_model': EMBEDDING_ID}}
+        filters = [model_filter]
+        if active_area_id is not None:
+            filters.append({'term': {'active_area_id': active_area_id}})
+        if artifact_key is not None:
+            filters.append({'term': {'artifact_keys': artifact_key}})
+        if passage_ids is not None:
+            filters.append({'ids': {'values': list(passage_ids)}})
+        vector_filter = {'bool': {'filter': filters}} if len(filters) > 1 else model_filter
         result = await self._request('POST', f'/{self.index}/_search',
             params={'search_pipeline': f'{self.index}-hybrid'}, json={
-                'size': limit, '_source': {'excludes': ['embedding']},
+                'size': limit,
                 'query': {'hybrid': {'queries': [
-                    {'bool': {'filter': [model_filter], 'must': [{'multi_match': {
+                    {'bool': {'filter': filters, 'must': [{'multi_match': {
                         'query': question, 'fields': ['text', 'location_note^2'],
                         'minimum_should_match': '50%',
                     }}]}},
                     {'function_score': {
                         'query': {'knn': {'embedding': {
-                            'vector': vector, 'filter': model_filter, 'k': limit,
+                            'vector': vector, 'filter': vector_filter, 'k': limit,
                         }}},
                         # Faiss cosine score = (1 + cosine) / 2. Gate returned
                         # scores: 3.3's filtered exact radial fallback converts
@@ -139,10 +195,22 @@ class PassageStore:
                     }},
                 ]}},
             })
-        return [{**hit['_source'], 'id': hit['_id'], 'score': hit['_score']}
-                for hit in result['hits']['hits']]
+        rows = []
+        for hit in result['hits']['hits']:
+            source = hit['_source']
+            if active_area_id is not None and source.get('active_area_id') != active_area_id:
+                continue
+            if artifact_key is not None and artifact_key not in source.get('artifact_keys', []):
+                continue
+            if passage_ids is not None and hit['_id'] not in passage_ids:
+                continue
+            if not _keep_hit(question, vector, source, threshold):
+                continue
+            source.pop('embedding', None)
+            rows.append({**source, 'id': hit['_id'], 'score': hit['_score']})
+        return rows
 
-    async def get_passages(self, ids):
+    async def get_passages(self, ids, *, active_area_id=None, artifact_key=None):
         if not ids:
             return []
         result = await self._request('POST', f'/{self.index}/_mget', json={
@@ -151,7 +219,9 @@ class PassageStore:
         if any('error' in hit for hit in result['docs']):
             raise SearchError('Không đọc được passage từ OpenSearch.')
         return [{**hit['_source'], 'id': hit['_id']} for hit in result['docs']
-                if hit.get('found') and hit['_source']['embedding_model'] == EMBEDDING_ID]
+                if hit.get('found') and hit['_source']['embedding_model'] == EMBEDDING_ID
+                and (active_area_id is None or hit['_source'].get('active_area_id') == active_area_id)
+                and (artifact_key is None or artifact_key in hit['_source'].get('artifact_keys', []))]
 
     async def document_chunks(self, object_key, bucket, *, limit=50, after=None):
         """Admin view of one source's chunks; never expose embedding vectors."""
@@ -183,11 +253,13 @@ class PassageStore:
         })
         return result['count'] > 0
 
-    async def export_passages(self, limit, ids=()):
+    async def export_passages(self, limit, ids=(), *, active_area_id=None):
         """Read bounded pages for offline GraphRAG exports, not runtime inventory scans."""
         rows = []
         after = None
         filters = [{'term': {'embedding_model': EMBEDDING_ID}}]
+        if active_area_id is not None:
+            filters.append({'term': {'active_area_id': active_area_id}})
         if ids:
             filters.append({'ids': {'values': [str(i) for i in ids]}})
         while len(rows) < limit:
@@ -201,4 +273,4 @@ class PassageStore:
                 break
             rows.extend({**h['_source'], 'id': h['_id']} for h in hits)
             after = hits[-1]['sort']
-        return rows
+        return [row for row in rows if active_area_id is None or row.get('active_area_id') == active_area_id]

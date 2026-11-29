@@ -17,12 +17,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from apps.backend.ai.ingestion.metadata import resolve_metadata
 from apps.backend.core.corpus import chunk_text_spans
 from apps.backend.core.document_text import IngestionError, extract_text
 from pipelines.ingestion.package import PackageValidationError, validate_package
 
 MAX_BYTES = 16 * 1024 * 1024
-PROCESSOR_VERSION = "r2-text-v1"
+PROCESSOR_VERSION = "r2-text-v2-tour-metadata"
 
 
 def _json_bytes(value: object) -> bytes:
@@ -142,6 +143,7 @@ def run_ingestion(
             )}
             doc.update(key=doc_key, raw_text=text, content_hash=content_hash,
                        object_key=spec["object_key"], license=spec.get("license"))
+            doc.update(metadata)
             package["documents"].append(doc)
             raw_path = f"raw/{doc_key}/{_hash(data)}.{kind}"
             artifact(raw_path, data, spec["object_key"])

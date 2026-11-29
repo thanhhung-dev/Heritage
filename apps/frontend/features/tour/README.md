@@ -6,6 +6,49 @@
 
 Three.js và types đã cài. Model Tự Đức load trực tiếp từ R2 (`https://pub-2fc54e5237344dc9b845f2ff2c9309f8.r2.dev/TuDuc/TuDuckt.glb`, lưu trong `model_asset.file_url`) — bucket đã bật CORS cho origin của app nên không cần rewrite qua Next nữa. Nếu đổi sang custom domain thì nhớ thêm host đó vào `R2_ALLOWED_ASSET_HOSTS`. Decoder KTX2/Basis ở `public/three/basis/`, Draco glTF ở `public/three/draco/` (kèm license).
 
+## Chat tạm thời trong tour và trang chat
+
+- Hai giao diện dùng chung `useConversationSession` và gửi `POST /api/chat`, không dùng `/api/chat/message`.
+- Mỗi lượt gửi lại tối đa 6 tin nhắn gần nhất, tổng 6.000 ký tự; vẫn truyền phạm vi di sản, cảnh và điểm đang chọn. Đổi cảnh trong cùng tour giữ lịch sử, cập nhật context cho lượt gửi tiếp theo.
+- Không tạo/lưu `conversation_id`, không tự đọc lịch sử server. Hội thoại chỉ nằm trong bộ nhớ giao diện; tải lại trang, mở phiên mới hoặc đổi phạm vi sẽ bắt đầu lại. Dữ liệu hội thoại đã lưu trước đây không bị xóa.
+- Chuyển endpoint không bỏ retrieval của backend và không thêm fallback trả lời khi model/kho dữ liệu lỗi.
+- Kiểm tra cutover: 4 targeted tests và TypeScript đã qua; smoke trình duyệt dùng hook thật với response giả lập xác nhận lượt thứ hai của tài khoản đăng nhập giữ history, cập nhật cảnh, reset phiên và không khôi phục khi reload. Trang Next local không phản hồi trong lần kiểm tra; chưa xác minh giao diện tích hợp hoặc model thật.
+
+## Audio môi trường, chuyển cảnh và highlight
+
+API `/api/heritages/{slug}/tour` và fixture `tour.json` dùng cùng contract:
+
+- `payload.heritage.ambient_audio_url`: ambience chính (ví dụ ngoại thất), phát lặp trong player, không dừng khi Pause narration.
+- `payload.heritage.ambient_audio_alt_url`: ambience phụ (ví dụ nội thất). Scene có `use_ambient_audio_alt: true` chọn track này; overview cũng hỗ trợ cờ đó. Tapestry Petra dùng hai track ngày/đêm, không phải hai track ngoại thất/nội thất.
+- `payload.heritage.transition_sfx_url`: URL whoosh riêng của di sản, nếu có thì ưu tiên hơn SFX chung. Thiếu/rỗng thì frontend dùng whoosh mặc định trong `player/audio-config.ts`; không cần gán URL cho từng di sản. Phát khi camera bay giữa scene/góc nhìn/điểm tương tác, âm lượng 20%; không phát lúc mở s0 lần đầu hoặc chuyển scene tức thì.
+- `scene.interactive[].highlights[].audio_url`: tự phát khi mở popup; dừng khi đóng, đổi highlight/scene hoặc thu gọn panel. Nếu trình duyệt chặn autoplay, người xem vẫn bấm Play trong popup được.
+
+SFX giao diện dùng chung ở `player/audio-config.ts`: `new_whoosh.mp3` cho chuyển camera và `explore_more.mp3` báo nút Dive Deeper/Explore in 3D xuất hiện. Cue xuất hiện trễ 700 ms, âm lượng 20%, chỉ phát một lần mỗi lần CTA được mở khóa (dùng chung cho desktop/mobile). Pause narration không mở CTA và không phát cue; kết thúc/Skip mới mở. Đổi scene, Replay, vào 3D hoặc rời player sẽ hủy timer và dừng cue cũ. Mute/unmute không phát lại cue. Hai SFX không phát chồng nhau, không dừng ambience. Chưa thêm âm thanh bước chân/orb. Hai URL mặc định vẫn tải từ host Tapestry bên ngoài; khi có asset được phép sử dụng trên R2 của dự án thì thay tại cấu hình chung, không cần thêm bảng/migration.
+
+Mute chung áp dụng cho narration, ambience, SFX và media trong popup. Đổi scene cùng track không tua ambience về đầu; đổi track dừng track cũ. Ẩn tab dừng ambience/SFX và popup media; quay lại chỉ ambience tự tiếp tục. Tháo player giải phóng audio và listeners. Ambience bị chặn autoplay sẽ thử lại ở thao tác tiếp theo.
+
+URL ambience/highlight chưa có vẫn giữ `null`: không tải audio nội dung, không lấy track ambience kia thay thế và không mượn audio Petra cho Tự Đức. Chỉ hai SFX giao diện có mặc định dùng chung như trên. Trường mới optional ở frontend để đọc được API cũ. Backend chuẩn hóa URL riêng trong DB qua `AssetUrlPolicy`; có thể lưu R2 object key hoặc URL thuộc host được cho phép. URL SFX mặc định thuộc cấu hình frontend, không đi qua AssetUrlPolicy của backend.
+
+Migration mới: `apps/backend/migrations/2026-11-07_tour_audio.sql` (chưa chạy). Cần áp dụng migration sau khi được duyệt **trước khi chạy backend với models mới trên DB cũ**: initializer hiện có khả năng tự thêm cột nhưng không giữ default/nullability của ORM. Migration không điền URL hay sửa liên kết audio hiện có.
+
+## Hai file thế giới (ngoài / trong)
+
+Tapestry đổi set theo cảnh. Với GLB, cùng ý đó nằm trên di sản:
+
+- `heritage.exterior_model_url` là file mặc định. Tour trả nó ở `modelUrl`. Thiếu thì vẫn lấy `model_asset` của overview hoặc scene đầu.
+- `heritage.interior_model_url` là file trong. Scene có `use_interior_model: true` mới dùng file này. Không có URL thì cảnh đó ở lại file mặc định, không mượn file kia.
+- `scene.models` nếu có GLB thì thắng cả hai URL trên. Nhiều GLB thì `lod_level` nhỏ nhất là file đầy đủ, mức cao nhất là bản thô: hiện bản thô trước, file đầy đủ thay khi tải xong và không che màn hình. Chỉ một GLB, hoặc chỉ `interior_model_url`, thì không có bản thô.
+- Đổi cảnh sang URL khác thì ẩn file đang xem, hiện file kia (cache trong phiên engine, không tải lại). Nâng từ bản thô lên file đầy đủ thì giữ bản thô cho tới khi file kia sẵn sàng. Lỗi file kia không hạ model của cả tour.
+- Chỉ cảnh `use_interior_model`: màn Loading giữa chờ khung mesh, rồi tắt. Thanh trên cùng tải texture và tắt khi texture đã gắn. Model ngoài vẫn chờ file đầy đủ ở splash.
+- Không dùng `use_ambient_audio_alt` để chọn file.
+
+
+## Mây động
+
+Mây trong tour dùng `scene.sky.cloudCoverage` và `cloudDensity` hiện có; một trong hai bằng 0 hoặc thiếu thì giữ trời quang. `three/clouds.ts` dựng lớp mây trôi chậm, đổi sắc theo độ cao mặt trời, nằm sau model và không dịch chuyển theo vị trí camera. Mây vẫn trôi khi Pause narration.
+
+Nền trời tiếp tục được nướng thành cubemap; PMREM/ánh sáng chỉ cập nhật khi đổi preset, không nướng lại theo chuyển động mây. Noise texture được tạo một lần, không tải thêm asset hay thư viện. Khi cảnh đứng yên, mây yêu cầu tối đa 24 frame/giây trên desktop và 15 trên mobile. Ẩn tab hoặc bật `prefers-reduced-motion` sẽ dừng chuyển động; tháo engine giải phóng geometry, material và texture.
+
 ## Dev Scene Editor
 
 Chỉ có khi chạy `npm run dev`. Trong scene, bấm **DEV · Scene Editor**, hoặc mở
@@ -57,13 +100,14 @@ Xem thử không cần model: mở `preview/explore-walk-preview.html` — bản
 
 - **Dữ liệu.** `explore_area` là một **OBB xoay**: `center` (tâm hộp), `extents` (**NỬA cạnh**, không phải cạnh — bộ kẹp dùng `±extents`, hiểu nhầm là cạnh đầy đủ sẽ ra hộp to gấp đôi), `rotation` (quaternion `[x, y, z, w]`). Bản gốc lưu cả object này dưới dạng **chuỗi JSON**; cột `interactive.explore_area` của backend là JSONB nên trả **object đã tách sẵn** — `parseExploreArea()` nhận cả hai. Có `explore_title` / `explore_description` (cột TEXT mới) để panel giới thiệu có nội dung.
 - **Độ cao mắt.** Khoá ở `cam_pos[1]` của điểm tương tác (Petra s6: **4,775**). Player truyền con số này vào `enterExplore("walk", eyeHeight)` **trước** chuyến bay vào chế độ, vì lúc gọi camera còn ở pose cuối cảnh chứ chưa hạ xuống điểm xuất phát. `reset()` đưa mắt về `walkEntryEyeHeight` (độ cao GỐC), **không** lấy `entry.position.y` — pose trước khi vào ở trên cao, lấy nó làm độ cao mắt sẽ nhấc người đi bộ lên khỏi mặt đất. Có test hồi quy.
-- **Vòng lặp một frame** (`updateWalk`, port từ `JT` của bản gốc): quay (`rotateOnWorldAxis`, `−turn × 90°/giây`) → bước đi (`forward.y = 0`, đi chéo chuẩn hoá, tốc độ 5) → kẹp vào OBB → **rồi mới** ép `position.y = eyeHeight` → cập nhật tường biên → `controls.target = position + hướng nhìn × 1`. Quay trước đi sau để hướng đi bám hướng nhìn MỚI trong cùng frame; kẹp trước ép cao độ sau để mép hộp không bị cao độ ghi đè.
+- **Vòng lặp một frame** (`updateWalk`): chuột ngẩng/cúi (kẹp `±MAX_LOOK_PITCH`) và cần gạt quay (`rotateOnWorldAxis`) → bước đi (`forward.y = 0`, tốc độ 5) → trượt trên mesh thế giới (`walk-collision`, bán kính 0.35) → kẹp OBB → **rồi mới** ép `position.y = eyeHeight` → cập nhật tường biên → `controls.target = position + hướng nhìn × 1` (hướng này còn pitch, nên nhìn lên/xuống thật). Đi vẫn nằm ngang: ngẩng không bay.
 - **KHÔNG gọi `controls.update()` khi đang đi bộ.** `fit()` đặt `minDistance = bán kính model × 0.05` (Petra: ≈ 1,23) trong khi điểm neo chỉ cách **1** đơn vị ⇒ OrbitControls sẽ kéo camera mỗi frame. Vì vậy `tour-engine` bỏ hẳn `controls.update()` khi `explore.isWalking()`, và `updateWalk` tự ghi pose. Hệ quả: `walkMoved` **bắt buộc** phải có trong điều kiện vẽ của vòng lặp render (nó chỉ vẽ khi có gì đó đổi) — thiếu nó thì bấm W mà hình đứng im.
 - **Nhường quyền khi đang bay vào chế độ.** Chuyến bay 1,2 giây tới `cam_pos` chạy sau khi đã vào chế độ. `updateWalk` trả `false` ngay khi `cameraController.isFlying()`, nên camera hạ xuống mượt thay vì nhảy phóc về độ cao mắt rồi trượt ngang. Bản gốc cũng vậy: `Qs(...StartFreeExplore...)` là **callback** của chuyến bay `We(...)`.
 - **Tường biên** (`createExploreBoundary`): mỗi frame chỉ có **đúng một** tấm, đặt ở mặt đứng gần người dùng nhất, nghiêng theo hộp, đẩy ra ngoài mặt kẹp `0.15`. Alpha `1 − khoảng_cách / (cạnh_ngắn_nhất × 0.25)` ⇒ chỉ hiện khi tới gần. Texture là lưới **chấm trắng ấm** `rgb(255,249,237)` (không phải mảng cam đặc — quầng cam `vec3(1.0, 0.5, 0.08)` chỉ là biến thể dự phòng khi không nạp được texture), dựng tại chỗ bằng canvas thay vì tải `dot_grid.png` từ CDN. Tường trạng thái **lật** (hiện/ẩn) cũng phải báo lên engine để vẽ thêm một frame xoá vết cũ.
 - **UI khi vào chế độ:** gợi ý điều khiển giữa màn hình (`ExploreTooltip` — WASD + kéo chuột, tự ẩn ở `pointerdown` đầu tiên) và panel giới thiệu bên phải (`ExploreInfoPanel`) dùng **chính** surface kính `playpenInfoParent` của panel điểm tương tác, đúng như hàm `Gs` của bản gốc bơm `explore_title`/`explore_description` vào đó rồi ẩn nhóm ảnh/video/credit. Panel **tự thu gọn** khi bấm ra ngoài hoặc bấm W/A/S/D — chỉ để đọc một lần rồi nhường màn hình (và trả chỗ cho nút Exit 3D Mode, vốn bị panel che). Dưới 769px panel mở ở trạng thái thu gọn.
 - **Backend:** `interactive` thêm `explore_title`/`explore_description`. Vì `create_all(checkfirst=True)` **không bao giờ** sửa bảng đã có, `db/init_db.py` có thêm bước `_add_missing_columns()` chạy `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` cho những cột có trong ORM mà DB còn thiếu — chỉ THÊM, không xoá/đổi kiểu/siết ràng buộc.
-- **Còn treo:** chưa có va chạm với model (chỉ kẹp theo hộp), chưa có joystick ảo riêng cho cảm ứng, và chưa port `exploreMobileTooltip`.
+- **Va chạm mesh.** Không dùng Rapier. `showWorld` gắn gốc GLB vào `setCollisionRoot`. Hai tia ngang (mắt và gối) dừng trước mặt `WALK_BODY_RADIUS + WALK_SKIN` rồi trượt dọc tường; xét cả mặt úp vì GLB nội thất thường úp normal ra ngoài. Không có model thì chỉ còn kẹp hộp, như trước.
+- **Còn treo:** chưa có joystick ảo riêng cho cảm ứng, và chưa port `exploreMobileTooltip`.
 
 ## Nơi phát triển tiếp
 
@@ -87,7 +131,7 @@ Xem thử không cần model: mở `preview/explore-walk-preview.html` — bản
     - Đo được trong 60 frame bay: `updateProjectionMatrix = 0`, `controls.update = 0` (do `drivingPose`), `lookAt = 60`.
 - `three/explore-controller.ts`: ba chế độ — `standard` (orbit chặn ở mặt phẳng ngang), `free` (orbit tự do), `walk` (đi bộ dưới đất, xem mục **Chế độ đi bộ**). Reset về góc lúc vào và exit trả lại góc trước đó.
 - `three/explore-area.ts`: OBB `explore_area` — `parseExploreArea` (nhận cả chuỗi JSON của bản gốc lẫn object của cột JSONB), `clampPointToExploreArea` (kẹp vào hộp xoay, `±extents` = **nửa cạnh**), `createExploreBoundary` (tấm tường chấm chỉ hiện khi tới gần). Hằng số port nguyên từ bundle gốc: `WALL_OFFSET = 0.15`, `WALL_FADE_RATIO = 0.25`, `WALL_TILE_SCALE = 2`.
-- `three/walk-controls.ts`: input của chế độ đi bộ — WASD + "cần gạt ảo" kéo chuột. Cần gạt neo tại điểm bấm, chuẩn hoá về `[-1, 1]` theo `DRAG_RADIUS = 110` **trước** khi dùng, và có vùng chết `INPUT_DEAD_ZONE = 0.15` (không có vùng chết thì rung tay vài pixel đã quay). Kéo dọc = tiến/lùi (kéo xuống là lùi), kéo ngang = quay. `blur` xoá phím để không kẹt khi đổi tab.
+- `three/walk-controls.ts`: WASD đi. Chuột (kéo hoặc pointer-lock) chỉ nhìn: `movementX` quay, `movementY` ngẩng/cúi, `LOOK_RAD_PER_PIXEL = 0.002`. Cần gạt mobile vẫn dọc = tiến/lùi, ngang = quay, vùng chết `INPUT_DEAD_ZONE = 0.15`. `blur` xoá phím để không kẹt khi đổi tab.
 - `three/interactive-highlights.ts`: Group tại `lens_pos`, mesh `lens_badge` ở local zero; quad 0.1 × 0.1 gồm glow (vòng chính đường kính khoảng 0.05), nhân `lens_scale`. Số theo `sort_order`, MeshBasicMaterial không chịu ánh sáng, NormalBlending, depthTest/depthWrite=false. Billboard mỗi frame; raycast bỏ góc quad trong suốt, chọn đúng ID và callback. Texture/material được dispose khi thay điểm; geometry chung được dispose cùng engine. Khi focus sau orbit, controller xóa quán tính damping nhưng giữ đúng pose đích JSON.
   - **Panel mở ⇒ ẨN TOÀN BỘ lens badge (không chỉ badge vừa bấm):** `select(id)` ghi `selectedId` rồi gọi `refreshTargets()` — hàm này là **nguồn duy nhất** ghi `targetScales`: `selectedId !== null` ⇒ **mọi** badge về `0`, ngược lại thì badge đang hover ⇒ `HOVER_SCALE = 1.12`, còn lại ⇒ tỉ lệ gốc. Vì `update()` đã lerp `marker.scale` về `targetScales` mỗi frame, việc thu nhỏ/phình lại tự động thành animation, không cần code riêng. `hitTest` **chặn raycast hẳn** khi panel đang mở (mọi badge đều đang teo), và `hover()` **bỏ qua** luôn thay vì gọi `setHovered(null)`: nhả hover lúc này sẽ đẩy `onHoverTarget(null)` và camera bay ngược về pose cũ ngay sau cú bấm. `select()` ở nhánh chọn **cố ý không** gọi `setHovered(null)` vì cùng lý do; ở nhánh bỏ chọn thì xoá `hoveredId` + trả texture thường qua `applyHoverTextures(null)` (không đụng camera) — nếu không, badge vừa bấm sẽ mọc lại quá khổ `1.12` kèm texture hover trong khi con trỏ đã ở chỗ khác.
   - **`update()` trả về `boolean` — còn animation thì vòng render phải vẽ tiếp:** vòng lặp trong `tour-engine` chỉ vẽ khi có gì đó đổi (`cameraDriven || cameraChanged || highlightsChanged || needsRender`), nên animation thu nhỏ sẽ đứng hình sau frame đầu nếu không báo lại. `update()` trả `true` khi còn badge có `scale` cách đích > `SCALE_EPSILON_SQ = 1e-6`, và `tour-engine` đưa cờ này vào điều kiện vẽ. Vì `update()` phải chạy mỗi frame mới biết được, nó được gọi **ngoài** khối `if` (rẻ: chỉ vài marker).

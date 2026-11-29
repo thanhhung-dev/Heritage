@@ -8,6 +8,7 @@ import type {
 } from "@/types/heritage";
 import { createEnvironment } from "./environment";
 import { createModelLoader, type ModelProgress } from "./model-loader";
+import { tickTextureSharpen, textureSharpenActive } from "./progressive-ktx2";
 import { createCameraController } from "./camera-controller";
 import { createCameraPath, type CameraPath } from "./camera-path";
 import { createExploreBoundary } from "./explore-area";
@@ -118,6 +119,22 @@ export function pickGLBCamera(names: string[], sequence: number, sceneCount: num
   return -1;
 }
 
+/**
+ * Kiểm tra trình duyệt có hỗ trợ WebGL hay không trước khi khởi tạo WebGLRenderer.
+ * Ở môi trường SSR/Node test (không có `window`/`document` hoặc canvas thật), trả `true`.
+ */
+export function isWebGLAvailable(): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined") return true;
+  if (!("WebGLRenderingContext" in window)) return false;
+  try {
+    const canvas = document.createElement("canvas");
+    if (typeof canvas.getContext !== "function") return true;
+    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
+  } catch {
+    return false;
+  }
+}
+
 export function createTourEngine(
   host: HTMLDivElement,
   modelUrl: string,
@@ -146,7 +163,8 @@ export function createTourEngine(
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.maxPolarAngle = Math.PI / 2;
+  // Tapestry: damping 0.08, giữ miền xoay dọc mặc định 0 → π của OrbitControls.
+  controls.dampingFactor = 0.08;
   // Scene view chỉ "kéo để nhìn quanh": không zoom, không pan. Chế độ 3D
   // (`enterExplore`) tự bật lại zoom — xem `explore-controller`.
   controls.enableZoom = false;
@@ -163,7 +181,8 @@ export function createTourEngine(
   const highlights = createInteractiveHighlights(
     scene,
     renderer.domElement,
-    (target) => cameraController.setDollyTarget(target),
+    // Walking keeps the eye position under the visitor's control.
+    (target) => cameraController.setDollyTarget(explore.isWalking() ? null : target),
   );
   const detachPointerState = cameraController.attachPointerListeners(renderer.domElement);
 
@@ -178,6 +197,8 @@ export function createTourEngine(
   let playbackClock = 0;
   let playbackSynced = 0;
   let playbackPlaying = false;
+  let sceneLookAround = false;
+  let sceneLookAroundAllowed = false;
 
   const syncPlayback = () => {
     playbackClock = playbackTime;
@@ -187,6 +208,11 @@ export function createTourEngine(
   let glbCameras: THREE.Camera[] = [];
   /** Gốc model đã nạp — cần để tìm node đích và bắn tia khi đọc camera từ GLB. */
   let glbRoot: THREE.Object3D | null = null;
+  /** Mỗi URL một gốc. Đổi cảnh cùng file thì không tải lại — giống đổi set Tapestry. */
+  const worlds = new Map<string, { root: THREE.Object3D; cameras: THREE.Camera[] }>();
+  let activeWorldUrl: string | null = null;
+  let worldToken = 0;
+
   let disposed = false;
 
   /**
@@ -263,36 +289,60 @@ export function createTourEngine(
   const observer = new ResizeObserver(resize);
   observer.observe(host);
 
+  function rememberWorld(url: string, gltf: { scene: THREE.Object3D; cameras: THREE.Camera[] }) {
+    let entry = worlds.get(url);
+    if (!entry) {
+      gltf.scene.visible = false;
+      entry = { root: gltf.scene, cameras: gltf.cameras };
+      worlds.set(url, entry);
+    }
+    return entry;
+  }
+
+  function showWorld(
+    url: string,
+    entry: { root: THREE.Object3D; cameras: THREE.Camera[] },
+    placeCamera: boolean,
+  ) {
+    if (glbRoot && glbRoot !== entry.root) glbRoot.visible = false;
+    if (!entry.root.parent) scene.add(entry.root);
+    entry.root.visible = true;
+    glbRoot = entry.root;
+    explore.setCollisionRoot(entry.root);
+    glbCameras = entry.cameras;
+    activeWorldUrl = url;
+    if (placeCamera) {
+      cameraController.fit(entry.root);
+      cameraPathTime = Number.NaN;
+      cameraPathNeedsSync = false;
+    } else {
+      cameraController.adoptBounds(entry.root);
+    }
+    invalidate();
+  }
+
   async function load() {
+    // Splash chỉ chờ khung mesh. Texture tiếp tục sau, thanh trên cùng báo.
+    notifyRefining(true);
     try {
       const gltf = await loader.load(
         modelUrl,
-        () => onStatus("Đang giải mã model và texture…"),
+        () => onStatus("Đang giải mã khung model…"),
         onProgress,
+        () => notifyRefining(false),
+        true,
       );
       if (disposed) return;
-      scene.add(gltf.scene);
-      glbRoot = gltf.scene;
-      glbCameras = gltf.cameras;
-      cameraController.fit(gltf.scene);
-      // `fit()` vừa ghi đè camera. Nếu quỹ đạo path đã áp pose trước đó (path nạp
-      // xong trước model) thì `cameraPathTime` vẫn bằng `playbackClock` và vòng
-      // lặp sẽ bỏ qua — camera kẹt ở góc `fit()` cho tới khi audio đổi thời điểm.
-      // Hạ mốc thời gian để frame sau áp lại pose của path.
-      cameraPathTime = Number.NaN;
-    cameraPathNeedsSync = false;
-      invalidate();
+      showWorld(modelUrl, rememberWorld(modelUrl, gltf), true);
       onStatus(null);
-      // Biên dịch shader của model song song (KHR_parallel_shader_compile) thay vì
-      // để frame đầu tiên vừa vẽ vừa compile — cú khựng đó rơi đúng lúc người dùng
-      // vừa vào cảnh và dễ bị hiểu là "cảnh này lag".
       void renderer.compileAsync(scene, camera).catch(() => undefined);
     } catch (error) {
+      notifyRefining(false);
       if (!disposed) onError(error);
     }
   }
 
-  void load();
+
 
   const clock = new THREE.Clock();
   let lastDebugAt = 0;
@@ -321,9 +371,12 @@ export function createTourEngine(
     const pathMoved = updateCameraPath(playbackClock);
     const cameraDriven = cameraFlying || dollyMoved || timelineMoved || pathMoved;
 
- 
     const walking = explore.isWalking();
     const walkMoved = walking ? explore.updateWalk(delta) : false;
+    const looking = sceneLookAround && sceneLookAroundAllowed && !playbackPlaying && !cameraDriven && !walking;
+    cameraController.setLookAround(looking);
+    // Chỉ mở xoay khi scene cho hiện gợi ý nhìn quanh, không phải mỗi khi Pause.
+    if (sceneLookAround) controls.enableRotate = looking;
     const cameraChanged = cameraDriven || walking ? false : controls.update();
     // Ăn pose mà OrbitControls vừa tính (damping, quay tay) để frame sau không giật
     // về pose cũ khi camera đang/đã dí gần badge.
@@ -357,13 +410,16 @@ export function createTourEngine(
     // badge đang thu nhỏ/phình ra phải kéo theo việc vẽ tiếp, nếu không nó đứng
     // hình sau frame đầu vì vòng lặp này chỉ vẽ khi có gì đó thay đổi.
     const badgesAnimating = highlights.update(camera, delta);
+    const cloudsMoved = environment.update(delta);
 
     // `walkMoved` phải có mặt ở đây: khi đi bộ ta đã BỎ `controls.update()` nên
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
-    if (cameraDriven || cameraChanged || walkMoved || highlightsChanged || needsRender || badgesAnimating) {
+    const sharpening = textureSharpenActive();
+    if (cameraDriven || cameraChanged || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || sharpening) {
       renderer.render(scene, camera);
-      needsRender = false;
+      tickTextureSharpen(renderer);
+      needsRender = textureSharpenActive();
       trackFrame(delta);
     }
   });
@@ -422,6 +478,62 @@ export function createTourEngine(
   renderer.domElement.addEventListener("pointermove", onPointerMove);
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   renderer.domElement.addEventListener("pointerup", onPointerUp);
+
+  let contextLost = false;
+  const contextListeners = new Set<(lost: boolean) => void>();
+  const notifyContextLost = (lost: boolean) => {
+    contextLost = lost;
+    for (const listener of contextListeners) listener(lost);
+  };
+  const onContextLost = (event: Event) => {
+    if (disposed) return;
+    event.preventDefault();
+    renderer.setAnimationLoop(null);
+    notifyContextLost(true);
+  };
+  const onContextRestored = () => {
+    if (disposed) return;
+    notifyContextLost(false);
+    invalidate();
+  };
+  renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+  renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
+
+  let pendingSubLoads = 0;
+  const loadingListeners = new Set<(loading: boolean) => void>();
+  let worldLoading = false;
+  let refining = false;
+  const refiningListeners = new Set<(loading: boolean) => void>();
+  const notifyRefining = (loading: boolean) => {
+    if (refining === loading) return;
+    refining = loading;
+    for (const listener of refiningListeners) listener(loading);
+  };
+  void load();
+  const worldLoadingListeners = new Set<(loading: boolean) => void>();
+  const worldProgressListeners = new Set<(ratio: number) => void>();
+  const notifyWorldLoading = (loading: boolean) => {
+    if (worldLoading === loading) return;
+    worldLoading = loading;
+    for (const listener of worldLoadingListeners) listener(loading);
+  };
+  const notifyWorldProgress = (ratio: number) => {
+    for (const listener of worldProgressListeners) listener(ratio);
+  };
+  const trackSubLoad = async <T>(promise: Promise<T>): Promise<T> => {
+    pendingSubLoads += 1;
+    if (pendingSubLoads === 1 && !disposed) {
+      for (const listener of loadingListeners) listener(true);
+    }
+    try {
+      return await promise;
+    } finally {
+      pendingSubLoads = Math.max(0, pendingSubLoads - 1);
+      if (pendingSubLoads === 0 && !disposed) {
+        for (const listener of loadingListeners) listener(false);
+      }
+    }
+  };
 
   /** Tên node rỗng được coi là "điểm ngắm" của mọi camera trong GLB. */
   const CAMERA_TARGET_NAMES = ["cam_target", "camera_target", "cameratarget", "target"];
@@ -552,6 +664,16 @@ export function createTourEngine(
     /** Temporary authoring controls; cleanup restores the normal tour's locks. */
     enableCameraEditing: cameraController.enableEditing,
 
+    setSceneLookAround(active: boolean, allowed = false) {
+      sceneLookAround = active;
+      sceneLookAroundAllowed = allowed;
+      if (!active || !allowed) cameraController.setLookAround(false);
+      if (!explore.isActive()) {
+        controls.enableRotate = !active || (allowed && !playbackPlaying);
+      }
+      invalidate();
+    },
+
     enterExplore(mode: ExploreMode, eyeHeight?: number) {
       // Pose trước khi vào Explore là "góc về" khi người dùng bấm Reset.
       cameraController.adoptCurrentPose();
@@ -568,6 +690,68 @@ export function createTourEngine(
     setSky(preset: HeritageSkyPreset | null) {
       environment.apply(preset);
       invalidate();
+    },
+    /**
+     * File thế giới mặc định của tour (set gốc, thường là bên ngoài).
+     * Cảnh không có `models` riêng thì ở lại file này.
+     */
+    defaultWorldUrl() {
+      return modelUrl;
+    },
+    worldUrl() {
+      return activeWorldUrl ?? modelUrl;
+    },
+    /** Tải trước file kia sau khi set gốc đã hiện, để lần vào trong không chờ. */
+    preloadWorld(url: string) {
+      if (!url || worlds.has(url)) return Promise.resolve();
+      return loader.load(url).then((gltf) => {
+        if (!disposed) rememberWorld(url, gltf);
+      }).catch(() => undefined);
+    },
+    /**
+     * Hiện file thế giới của cảnh. Cùng URL thì không làm gì.
+     * `coarseFirst` chỉ dùng khi vào nội thất: hiện mesh và texture mờ trước,
+     * mip lớn tải nền, thanh trên cùng báo đến khi nét.
+     */
+    setWorldModel(url: string | null, options?: { coarseFirst?: boolean }) {
+      const next = url?.trim() ? url : modelUrl;
+      if (next === activeWorldUrl && worlds.has(next)) return Promise.resolve(true);
+      const token = ++worldToken;
+      const previousUrl = activeWorldUrl;
+      const coarseFirst = options?.coarseFirst === true;
+      if (coarseFirst) {
+        notifyWorldLoading(true);
+        notifyRefining(true);
+      }
+      const run = async () => {
+        try {
+          const gltf = await loader.load(
+            next,
+            undefined,
+            undefined,
+            coarseFirst ? () => {
+              if (!disposed && token === worldToken) notifyRefining(false);
+            } : undefined,
+            coarseFirst,
+          );
+          if (disposed || token !== worldToken) return false;
+          showWorld(next, rememberWorld(next, gltf), false);
+          if (coarseFirst) notifyWorldLoading(false);
+          void renderer.compileAsync(scene, camera).catch(() => undefined);
+          return true;
+        } catch {
+          if (!disposed && token === worldToken) {
+            if (coarseFirst) {
+              notifyWorldLoading(false);
+              notifyRefining(false);
+            }
+            const previous = previousUrl ? worlds.get(previousUrl) : undefined;
+            if (previous && previousUrl) showWorld(previousUrl, previous, false);
+          }
+          return false;
+        }
+      };
+      return run();
     },
     /**
      * Cần gạt ảo trên mobile. Không gọi `invalidate()`: `updateWalk()` trả về
@@ -651,7 +835,7 @@ export function createTourEngine(
       try {
         // Dùng chung loader (và cache) với model: file path chỉ vài chục KB nên
         // nằm lại cache cũng không đáng kể, đổi lại là đổi cảnh không tải lại.
-        const gltf = await loader.load(url);
+        const gltf = await trackSubLoad(loader.load(url));
         // Cảnh đã đổi (hoặc engine đã đóng) trong lúc chờ ⇒ lần nạp này vô nghĩa.
         if (disposed || token !== cameraPathToken) return false;
         releaseCameraPath();
@@ -755,7 +939,41 @@ export function createTourEngine(
     },
     onHighlightSelect: highlights.subscribe,
     setSceneHighlights: (items: TimedSceneHighlight[]) =>
-      timedHighlights.set(items),
+      items.length > 0 ? trackSubLoad(timedHighlights.set(items)) : timedHighlights.set(items),
+    onContextLostChange(listener: (lost: boolean) => void) {
+      contextListeners.add(listener);
+      if (contextLost) listener(true);
+      return () => {
+        contextListeners.delete(listener);
+      };
+    },
+    onLoadingChange(listener: (loading: boolean) => void) {
+      loadingListeners.add(listener);
+      listener(pendingSubLoads > 0);
+      return () => {
+        loadingListeners.delete(listener);
+      };
+    },
+    onWorldLoadingChange(listener: (loading: boolean) => void) {
+      worldLoadingListeners.add(listener);
+      if (worldLoading) listener(true);
+      return () => {
+        worldLoadingListeners.delete(listener);
+      };
+    },
+    onRefiningChange(listener: (loading: boolean) => void) {
+      refiningListeners.add(listener);
+      if (refining) listener(true);
+      return () => {
+        refiningListeners.delete(listener);
+      };
+    },
+    onWorldProgress(listener: (ratio: number) => void) {
+      worldProgressListeners.add(listener);
+      return () => {
+        worldProgressListeners.delete(listener);
+      };
+    },
     setPlaybackTime: (seconds: number, playing = false) => {
       playbackTime = seconds;
       playbackClock = seconds;
@@ -764,12 +982,19 @@ export function createTourEngine(
     },
     dispose() {
       disposed = true;
+      contextListeners.clear();
+      loadingListeners.clear();
+      worldLoadingListeners.clear();
+      refiningListeners.clear();
+      worldProgressListeners.clear();
       releaseCameraPath();
       observer.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
       detachPointerState();
       highlights.dispose();
       timedHighlights.dispose();

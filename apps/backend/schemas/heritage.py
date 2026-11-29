@@ -10,9 +10,10 @@ Contracts (mirrors CyArk Tapestry single-load model):
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+from apps.backend.api.public.chat.schemas import GuideStory
 
 
 # ── Leaf schemas (no forward refs) ─────────────────────────────────
@@ -91,6 +92,7 @@ class VoiceClipOut(BaseModel):
     id: int
     video_url: str | None = None
     audio_url: str | None = None
+    captions_url: str | None = None
     bubble_text: str | None = None
     sort_order: int
     voice: VoiceOut
@@ -115,7 +117,9 @@ class InteractiveHighlightOut(BaseModel):
     id: int
     popup_title: str | None = None
     popup_text: str | None = None
+    guide_stories: list[GuideStory] = Field(default_factory=list)
     media_url: str | None = None
+    audio_url: str | None = None
     cam_pos: dict[str, Any] | list[Any] | None = None
     cam_target: dict[str, Any] | list[Any] | None = None
     lens_pos: dict[str, Any] | list[Any] | None = None
@@ -159,6 +163,9 @@ class SceneDetailOut(BaseModel):
     title: str
     description: str | None = None
     sequence: int
+    guide_stories: list[GuideStory] = Field(default_factory=list)
+    use_ambient_audio_alt: bool = False
+    use_interior_model: bool = False
     sky: SkyPresetOut | None = None
     camera: CameraOut
     voice_clips: list[VoiceClipOut] = Field(default_factory=list)
@@ -170,12 +177,45 @@ class SceneDetailOut(BaseModel):
 
 # ── Aggregate schemas ──────────────────────────────────────────────
 
+class MetaverseSpawn(BaseModel):
+    position: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    target: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+    @model_validator(mode="after")
+    def distinct_target(self) -> MetaverseSpawn:
+        if sum((a - b) ** 2 for a, b in zip(self.position, self.target)) < 1e-12:
+            raise ValueError("Spawn target must differ from position")
+        return self
+
+
+class MetaverseHighlightOut(InteractiveHighlightOut):
+    lens_pos: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    media_type: str | None = None
+    media_alt: str | None = None
+    media_credit: str | None = None
+
+
+class MetaverseConfigOut(BaseModel):
+    spawn: MetaverseSpawn | None = None
+    highlights: list[MetaverseHighlightOut] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_highlights(self) -> MetaverseConfigOut:
+        ids = [point.id for point in self.highlights]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Metaverse highlight IDs must be unique within a heritage")
+        return self
+
+
 class HeritageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     slug: str
     title: str
+    experience_type: Literal["story", "metaverse"] = Field(
+        default="story", description="Story playback or independent Metaverse space.",
+    )
     tagline: str | None = None
     description: str | None = None
     region: str | None = None
@@ -193,6 +233,18 @@ class HeritageOut(BaseModel):
     display_map: bool
     splash_image_url: str | None = None
     card_image_url: str | None = None
+    ambient_audio_url: str | None = None
+    ambient_audio_alt_url: str | None = None
+    transition_sfx_url: str | None = None
+    exterior_model_url: str | None = None
+    interior_model_url: str | None = None
+    metaverse_model_url: str | None = Field(
+        default=None, description="Independent Metaverse GLB URL or R2 object key; null until supplied.",
+    )
+    metaverse_config: MetaverseConfigOut | None = Field(
+        default=None,
+        description="Per-heritage spawn and interactive exhibits in metaverse_model_url coordinates; independent of Story scenes.",
+    )
 
     language1: LanguageOut | None = None
     language2: LanguageOut | None = None
@@ -255,7 +307,13 @@ class TourContentOut(BaseModel):
 
     modelUrl: str | None = None
     payload: HeritageContentOut
-    playback: dict[str, ScenePlaybackOut] = Field(default_factory=dict)
+    playback: dict[str, ScenePlaybackOut] = Field(
+        default_factory=dict,
+        description=(
+            "Playback keyed by the matching scene.slug, including the overview. "
+            "Keys preserve gaps in scene sequences; they are not array indices."
+        ),
+    )
 
 
 # ── Error schema ───────────────────────────────────────────────────

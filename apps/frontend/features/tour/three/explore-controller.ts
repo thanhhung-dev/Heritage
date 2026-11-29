@@ -3,8 +3,10 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ExploreArea } from "@/types/heritage";
 import type { CameraController } from "./camera-controller";
 import { clampPointToExploreArea, type ExploreBoundary } from "./explore-area";
+import { createWalkCollider } from "./walk-collision";
 import {
   createWalkInput,
+  MAX_LOOK_PITCH,
   TURN_SPEED_DEG_PER_SECOND,
   WALK_SPEED,
 } from "./walk-controls";
@@ -32,11 +34,13 @@ export function createExploreController(
   let entryZoom = controls.enableZoom;
 
   const input = walkDeps ? createWalkInput(walkDeps.canvas) : null;
+  const collider = createWalkCollider();
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const move = new THREE.Vector3();
   const yAxis = new THREE.Vector3(0, 1, 0);
 
+  let activeMode: ExploreMode | null = null;
   let walk: { eyeHeight: number; area: ExploreArea | null } | null = null;
   let walkEntryEyeHeight = 0;
   let boundaryVisible = false;
@@ -69,6 +73,12 @@ export function createExploreController(
       if (walk) walk.area = next;
     },
 
+    setCollisionRoot(root: THREE.Object3D | null) {
+      collider.setRoot(root);
+    },
+
+    isActive: () => activeMode !== null,
+
     isWalking: () => walk !== null,
 
     /** Cần gạt ảo trên mobile — chỉ có tác dụng khi đang đi bộ. */
@@ -81,6 +91,7 @@ export function createExploreController(
     },
 
     enter(mode: ExploreMode, eyeHeight?: number) {
+      activeMode = mode;
       if (!entry) {
         entry = cameraController.snapshot();
         entryMaxPolarAngle = controls.maxPolarAngle;
@@ -122,9 +133,10 @@ export function createExploreController(
       }
 
       stopWalk();
-      // Scene view khoá zoom (chỉ kéo xoay), nhưng vào chế độ 3D thì cần zoom
-      // để ngắm kỹ chi tiết. `exit()` trả lại `entryZoom` (false) như cũ.
-      controls.enableZoom = true;
+      // Dive Deeper (standard/free): giữ nguyên góc nhìn cố định, không cho kéo/zoom/pan camera.
+      controls.enableRotate = false;
+      controls.enablePan = false;
+      controls.enableZoom = false;
       controls.maxPolarAngle =
         mode === "free" ? Math.PI : Math.max(Math.PI / 2, controls.getPolarAngle());
     },
@@ -141,6 +153,7 @@ export function createExploreController(
     },
 
     exit(duration = 0) {
+      activeMode = null;
       stopWalk();
       if (entry) {
         cameraController.restore(entry, duration);
@@ -154,21 +167,33 @@ export function createExploreController(
     },
     updateWalk(delta: number): boolean {
       if (!walk || !walkDeps || !input) return false;
+      const look = input.takeLook();
       if (cameraController.isFlying()) return false;
 
       const threeCamera = walkDeps.camera;
       const { forward: forwardAmount, strafe, turn } = input.read();
 
       let moved = false;
-      if (turn !== 0) {
-        const yaw = -turn * THREE.MathUtils.degToRad(TURN_SPEED_DEG_PER_SECOND) * delta;
+      const yaw = -turn * THREE.MathUtils.degToRad(TURN_SPEED_DEG_PER_SECOND) * delta - look.x;
+      if (yaw !== 0) {
         threeCamera.rotateOnWorldAxis(yAxis, yaw);
         moved = true;
       }
 
+      if (look.y !== 0) {
+        threeCamera.getWorldDirection(forward);
+        const pitch = Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1));
+        const nextPitch = THREE.MathUtils.clamp(pitch - look.y, -MAX_LOOK_PITCH, MAX_LOOK_PITCH);
+        const deltaPitch = nextPitch - pitch;
+        // rotateX dương ngẩng (đã đo), pitch = asin(dir.y) tăng khi ngẩng.
+        if (Math.abs(deltaPitch) > 1e-6) {
+          threeCamera.rotateX(deltaPitch);
+          moved = true;
+        }
+      }
+
       if (forwardAmount !== 0 || strafe !== 0) {
         threeCamera.getWorldDirection(forward);
-       
         forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1);
         forward.normalize();
@@ -180,10 +205,9 @@ export function createExploreController(
           .addScaledVector(right, strafe);
 
         if (move.lengthSq() > 0) {
-          // Chuẩn hoá để đi chéo không nhanh gấp đôi.
           const amount = Math.min(move.length(), 1);
           move.normalize().multiplyScalar(WALK_SPEED * amount * delta);
-          threeCamera.position.add(move);
+          collider.apply(threeCamera.position, move);
           moved = true;
         }
       }
@@ -195,7 +219,6 @@ export function createExploreController(
         threeCamera.position.y = walk.eyeHeight;
         moved = true;
       }
-
 
       const wallChanged = refreshBoundary(threeCamera);
 

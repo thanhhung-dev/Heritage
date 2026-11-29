@@ -1,232 +1,242 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
-import { DotmSquare1 } from "@/components/ui/dotm-square-1";
-import styles from "./HeritageCarouselSection.module.css";
+import { LeftOutlined, RightOutlined } from "@ant-design/icons";
+import { Alert, Button, ConfigProvider, Empty, Skeleton, theme } from "antd";
+import PortraitCard, {
+  type PortraitCardData,
+} from "@/components/PortraitCard/PortraitCard";
+import styles from "@/features/home/HeritageCarouselSection.module.css";
 
-export interface HeritageItem {
-  slug: string;
-  title: string;
-  region?: string | null;
-  card_image_url?: string | null;
-  splash_image_url?: string | null;
-  [key: string]: unknown;
+export interface HeritageItem extends PortraitCardData {
+  backdropImageUrl?: string | null;
+  kind?: "person";
+  heritageTitle?: string;
 }
 
 export interface HeritageCarouselSectionProps {
   title: string;
   description?: string;
   items: HeritageItem[];
+  useFirstCardBackdrop?: boolean;
+  loading?: boolean;
+  error?: string;
+  emptyMessage?: string;
+  onRetry?: () => void;
   onCardClick?: (slug: string) => void;
   className?: string;
 }
 
-function CardImage({ src, title, onReady }: { src: string; title: string; onReady: () => void }) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+function PersonImage({ item }: { item: HeritageItem }) {
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    }, { rootMargin: "120px" });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div ref={frame} className={styles.cardMedia} aria-busy={visible && status === "loading"}>
-      {visible && status === "loading" && (
-        <span className={styles.cardLoader} role="status" aria-label={`Đang tải ảnh ${title}`}>
-          <DotmSquare1 size={32} dotSize={4} speed={1.2} bloom />
-        </span>
-      )}
-      {visible && status !== "error" && (
-        <Image src={src} alt={title} width={200} height={320} unoptimized
-          className={`${styles.cardImage} ${status === "ready" ? styles.cardImageReady : ""}`}
-          onLoad={() => { setStatus("ready"); onReady(); }}
-          onError={() => setStatus("error")} />
-      )}
-      {status === "error" && <span className={styles.cardImageError}>Không tải được ảnh</span>}
-    </div>
-  );
+  return item.card_image_url && !failed ? (
+    <Image
+      src={item.card_image_url}
+      alt=""
+      width={220}
+      height={330}
+      sizes="(max-width: 640px) 170px, 220px"
+      unoptimized
+      loading="lazy"
+      className={styles.personImage}
+      onError={() => setFailed(true)}
+    />
+  ) : null;
 }
 
-/**
- * Diamond Icon SVG màu hổ phách (#FF6422)
- */
-function DiamondIcon() {
-  return (
-    <svg
-      className={styles.diamondIcon}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M12 2L2 12l10 10 10-10L12 2z" />
-    </svg>
-  );
+function getBackdropImage(item: HeritageItem | undefined) {
+  return item?.backdropImageUrl || item?.card_image_url || item?.hover_image_url;
 }
 
 export function HeritageCarouselSection({
   title,
   description,
   items,
+  useFirstCardBackdrop = false,
+  loading = false,
+  error,
+  emptyMessage = "Chưa có nội dung.",
+  onRetry,
   onCardClick,
   className,
 }: HeritageCarouselSectionProps) {
+  const titleId = useId();
+  const listId = `${titleId}-list`;
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  const [activeImageUrl, setActiveImageUrl] = useState<string | null>(null);
+  const [activeImage, setActiveImage] = useState<string | null>(null);
+  const [scrollable, setScrollable] = useState({ left: false, right: false });
 
   useEffect(() => {
-    setActiveImageUrl(null);
-  }, [items]);
+    if (!useFirstCardBackdrop) setActiveImage(null);
+  }, [items, useFirstCardBackdrop]);
 
-  const handleCardHover = (item: HeritageItem) => {
-    const img = item.card_image_url || item.splash_image_url;
-    if (img && img !== activeImageUrl) {
-      setActiveImageUrl(img);
-    }
+  useEffect(() => {
+    const track = scrollRef.current;
+    if (!track) return;
+    const update = () => {
+      const left = track.scrollLeft > 2;
+      const right = track.scrollLeft + track.clientWidth < track.scrollWidth - 2;
+      setScrollable((current) => current.left === left && current.right === right
+        ? current : { left, right });
+    };
+    update();
+    track.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(track);
+    return () => {
+      track.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, [items, loading, error]);
+
+  const scroll = (direction: -1 | 1) => {
+    const track = scrollRef.current;
+    const firstCard = track?.querySelector<HTMLElement>("[data-carousel-card]");
+    if (!track || !firstCard) return;
+    const style = window.getComputedStyle(track);
+    const gap = parseFloat(style.columnGap) || 16;
+    const step = firstCard.offsetWidth + gap;
+    const width = track.clientWidth - parseFloat(style.paddingLeft)
+      - parseFloat(style.paddingRight);
+    const count = Math.max(1, Math.floor((width + gap) / step));
+    track.scrollBy({
+      left: direction * count * step,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto" : "smooth",
+    });
   };
 
-  const handleScroll = (direction: "left" | "right") => {
-    if (scrollRef.current) {
-      const scrollAmount = direction === "left" ? -440 : 440;
-      scrollRef.current.scrollBy({ left: scrollAmount, behavior: "smooth" });
-    }
-  };
-
-  // Chưa có dữ liệu (API đang tải hoặc lỗi) ⇒ không render section rỗng.
-  if (items.length === 0) return null;
+  const backgroundImage = useFirstCardBackdrop
+    ? items[0]?.card_image_url
+    : activeImage || getBackdropImage(items.find(getBackdropImage));
+  const hasCards = items.length > 0;
+  const showLoading = loading && !hasCards;
 
   return (
-    <section
-      className={[styles.carouselSection, className].filter(Boolean).join(" ")}
-      aria-label={title}
-    >
-      {/* Khung nền mờ chuyển màu sâu (Cinematic Ambient Backdrop) */}
-      <div className={styles.sectionBackdropContainer} aria-hidden="true">
-        {/* 1. Ảnh nền mờ lấy theo thẻ đang chọn hoặc thẻ đầu tiên */}
-        <div
-          className={styles.ambientImageBlur}
-          style={{
-            backgroundImage: activeImageUrl ? `url(${activeImageUrl})` : undefined,
-          }}
-        />
+    <ConfigProvider theme={{
+      algorithm: theme.darkAlgorithm,
+      token: { colorPrimary: "#ff9b2d", fontFamily: "Poppins, sans-serif" },
+    }}>
+      <section
+        className={[styles.carouselSection, className].filter(Boolean).join(" ")}
+        aria-labelledby={titleId}
+      >
+        <div className={styles.sectionBackdrop} aria-hidden="true">
+          {backgroundImage && (
+            <div
+              key={backgroundImage}
+              className={[styles.ambientImage, !useFirstCardBackdrop && styles.animatedBackdrop]
+                .filter(Boolean)
+                .join(" ")}
+              style={{ backgroundImage: `url(${JSON.stringify(backgroundImage)})` }}
+            />
+          )}
+          <div className={styles.ambientFade} />
+        </div>
 
-        {/* 2. Quầng sáng màu xanh biển đặc trưng như Figma */}
-        <div className={styles.ambientRadialGlow} />
-
-        {/* 3. Lớp gradient tối chuyển tiếp giữa các section */}
-        <div className={styles.ambientDarkFade} />
-      </div>
-
-      {/* Header danh mục (z-index: 2) */}
-      <div className={styles.sectionHeader}>
-        <div className={styles.headerLeft}>
-          <div className={styles.titleRow}>
-            <DiamondIcon />
-            <h2 className={styles.sectionTitle}>{title}</h2>
+        <div className={styles.sectionHeader}>
+          <div className={styles.headerLeft}>
+            <span className={styles.diamondIcon} aria-hidden="true">❖</span>
+            <div>
+              <h2 id={titleId} className={styles.sectionTitle}>{title}</h2>
+              {description && <p className={styles.sectionDescription}>{description}</p>}
+            </div>
           </div>
-          {description ? (
-            <p className={styles.sectionDescription}>{description}</p>
-          ) : null}
+          <div className={styles.navButtons}>
+            <Button
+              shape="circle"
+              className={styles.navButton}
+              disabled={!hasCards || !scrollable.left}
+              onClick={() => scroll(-1)}
+              aria-label={`Cuộn trái danh mục ${title}`}
+              aria-controls={listId}
+              icon={<LeftOutlined aria-hidden="true" />}
+            />
+            <Button
+              shape="circle"
+              className={styles.navButton}
+              disabled={!hasCards || !scrollable.right}
+              onClick={() => scroll(1)}
+              aria-label={`Cuộn phải danh mục ${title}`}
+              aria-controls={listId}
+              icon={<RightOutlined aria-hidden="true" />}
+            />
+          </div>
         </div>
 
-        {/* Cặp nút mũi tên tròn điều hướng < và > */}
-        <div className={styles.navButtons}>
-          <button
-            type="button"
-            className={styles.navButton}
-            onClick={() => handleScroll("left")}
-            aria-label={`Cuộn trái danh mục ${title}`}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className={styles.navButton}
-            onClick={() => handleScroll("right")}
-            aria-label={`Cuộn phải danh mục ${title}`}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </button>
-        </div>
-      </div>
+        {error && hasCards && (
+          <Alert
+            className={styles.loadNotice}
+            type="warning"
+            showIcon
+            title={error}
+            action={onRetry && <Button size="small" onClick={onRetry}>Thử lại</Button>}
+          />
+        )}
 
-      {/* Danh sách thẻ card cuộn ngang (z-index: 2) */}
-      <div className={styles.scrollContainer} ref={scrollRef}>
-        {items.map((item) => {
-          const imageUrl =
-            item.card_image_url ||
-            item.splash_image_url ||
-            "/images/featured-bg.jpg";
-
-          return (
+        <div
+          ref={scrollRef}
+          id={listId}
+          className={styles.scrollContainer}
+          role="list"
+          aria-label={title}
+          aria-busy={showLoading}
+        >
+          {showLoading ? Array.from({ length: 8 }, (_, index) => (
+            <div key={index} className={styles.cardSlot} aria-hidden="true">
+              <Skeleton.Node active className={styles.cardSkeleton} />
+            </div>
+          )) : !hasCards && error ? (
+            <div className={styles.statePanel}>
+              <Alert
+                type="warning"
+                showIcon
+                title="Chưa thể tải nội dung"
+                description={error}
+                action={onRetry && <Button onClick={onRetry}>Thử lại</Button>}
+              />
+            </div>
+          ) : !hasCards ? (
+            <div className={styles.statePanel} role="status">
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyMessage} />
+            </div>
+          ) : items.map((item) => (
             <div
               key={item.slug}
-              className={styles.card}
-              onClick={() => onCardClick?.(item.slug)}
-              onMouseEnter={() => handleCardHover(item)}
-              onFocus={() => handleCardHover(item)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onCardClick?.(item.slug);
-                }
-              }}
+              className={styles.cardSlot}
+              role="listitem"
+              data-carousel-card
+              onMouseEnter={useFirstCardBackdrop
+                ? undefined
+                : () => setActiveImage(getBackdropImage(item) || null)}
+              onFocus={useFirstCardBackdrop
+                ? undefined
+                : () => setActiveImage(getBackdropImage(item) || null)}
             >
-              <CardImage
-                key={imageUrl}
-                src={imageUrl}
-                title={item.title}
-                onReady={() => setActiveImageUrl((current) => current ?? imageUrl)}
-              />
-              <div className={styles.cardOverlay} />
-              <div className={styles.cardContent}>
-                <h3 className={styles.cardTitle}>{item.title}</h3>
-                {item.region ? (
-                  <p className={styles.cardRegion}>{item.region}</p>
-                ) : null}
-              </div>
+              {item.kind === "person" ? (
+                <button
+                  type="button"
+                  className={styles.personCard}
+                  onClick={() => onCardClick?.(item.slug)}
+                  aria-haspopup="dialog"
+                >
+                  <PersonImage key={item.card_image_url || item.slug} item={item} />
+                  <span className={styles.cardOverlay} />
+                  <span className={styles.cardContent}>
+                    <span className={styles.cardTitle}>{item.title}</span>
+                    {item.region && <span className={styles.cardRegion}>{item.region}</span>}
+                  </span>
+                </button>
+              ) : (
+                <PortraitCard item={item} onInfo={onCardClick} className={styles.portraitCard} />
+              )}
             </div>
-          );
-        })}
-      </div>
-    </section>
+          ))}
+        </div>
+      </section>
+    </ConfigProvider>
   );
 }
 

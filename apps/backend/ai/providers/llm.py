@@ -9,9 +9,11 @@ from functools import lru_cache
 import httpx
 from opentelemetry import trace
 
-from apps.backend.ai.answering.conversation import ConversationAnswer, conversation_messages
+from apps.backend.ai.answering.conversation import conversation_json_schema, conversation_messages, rewrite_messages
 from apps.backend.common.observability import DEPENDENCY_HEALTH, rag_observation
 from apps.backend.ai.answering.prompt import chat_messages
+from apps.backend.core.llm import llama_http_post
+
 
 MAX_TOKENS = 768
 @dataclass(frozen=True)
@@ -42,9 +44,10 @@ def get_generation_details() -> GenerationDetails:
 
 def _llama_server_generate(
     messages: list[dict], max_tokens: int, *, response_format: dict | None = None,
+    request_timeout: float | None = None,
 ) -> str:
     base_url = os.environ.get("LLAMA_SERVER_URL", "http://localhost:8080").rstrip("/")
-    timeout = float(os.environ.get("LLAMA_SERVER_TIMEOUT", "300"))
+    timeout = request_timeout if request_timeout is not None else float(os.environ.get("LLAMA_SERVER_TIMEOUT", "300"))
     with trace.get_tracer(__name__).start_as_current_span(
         "llama.generate",
         record_exception=False,
@@ -53,7 +56,7 @@ def _llama_server_generate(
         span.set_attribute("gen_ai.system", "llama.cpp")
         span.set_attribute("gen_ai.request.max_tokens", max_tokens)
         try:
-            response = httpx.post(
+            response = llama_http_post(
                 f"{base_url}/v1/chat/completions",
                 json={
                     "messages": messages,
@@ -145,23 +148,58 @@ def get_model():
 def generate_response_with_details(
     question: str, context: str = "", max_tokens: int = MAX_TOKENS, *,
     conversation: bool = False, retrieval_status: str = "available",
+    active_area_id: str | None = None, rewrite: bool = False,
+    user_history: list[str] | None = None, dialogue: list[dict] | None = None,
+    artifact_title: str | None = None,
+    viewing_context: str | None = None,
+    research_grade: bool = False,
+    follow_up_schema: dict | None = None,
+    generation_timeout: float | None = None,
 ) -> GenerationResult:
     generation_details.set(GenerationDetails())
     model, _tokenizer, backend = get_model()
-    messages = (conversation_messages(context, question, retrieval_status)
-                if conversation else chat_messages(context, question))
-    options = {"response_format": {
-        "type": "json_object", "schema": ConversationAnswer.model_json_schema(),
-    }} if conversation else {}
+    if follow_up_schema is not None:
+        from apps.backend.services.tour_follow_ups import FOLLOW_UP_SYSTEM
 
-    with rag_observation('generation', as_type='generation', input=messages) as observation:
+        messages = [{"role": "system", "content": FOLLOW_UP_SYSTEM},
+                    {"role": "user", "content": question}]
+        schema = follow_up_schema
+        max_tokens = min(max_tokens, 896)
+    elif research_grade:
+        from apps.backend.services.web_research import GRADE_SCHEMA, GRADE_SYSTEM
+
+        messages = [{"role": "system", "content": GRADE_SYSTEM},
+                    {"role": "user", "content": f"Yêu cầu: {question}\nNguồn: {context}"}]
+        schema = GRADE_SCHEMA
+        max_tokens = min(max_tokens, 256)
+    elif rewrite:
+        messages = rewrite_messages(question, user_history or [])
+        schema = None
+        max_tokens = min(max_tokens, 256)
+    elif conversation:
+        messages = conversation_messages(
+            context, question, retrieval_status, active_area_id=active_area_id,
+            user_history=user_history, dialogue=dialogue, artifact_title=artifact_title,
+            viewing_context=viewing_context,
+        )
+        schema = conversation_json_schema(context)
+    else:
+        messages = chat_messages(context, question)
+        schema = None
+    options = {"response_format": {"type": "json_object", "schema": schema}} if schema else {}
+
+    with rag_observation('question.rewrite' if rewrite else 'generation', as_type='generation', input=messages) as observation:
         observation.update(
             version=hashlib.sha256(messages[0]['content'].encode()).hexdigest(),
             model_parameters={'temperature': 0.0, 'max_tokens': max_tokens},
         )
         if backend == "llama_server":
-            answer = _llama_server_generate(messages, max_tokens=max_tokens, **options)
+            answer = _llama_server_generate(
+                messages, max_tokens=max_tokens, request_timeout=generation_timeout, **options,
+            )
         else:
+            if follow_up_schema is not None:
+                raise ValueError("Optional follow-up planning requires cancellable llama_server inference")
             answer = _llama_cpp_generate(model, messages, max_tokens=max_tokens, **options)
 
         details = get_generation_details()
@@ -184,7 +222,17 @@ def generate_response_with_details(
 def generate_response(
     question: str, context: str = "", max_tokens: int = MAX_TOKENS, *,
     conversation: bool = False, retrieval_status: str = "available",
+    active_area_id: str | None = None, rewrite: bool = False,
+    user_history: list[str] | None = None, dialogue: list[dict] | None = None,
+    artifact_title: str | None = None,
+    viewing_context: str | None = None,
+    research_grade: bool = False,
+    follow_up_schema: dict | None = None,
+    generation_timeout: float | None = None,
 ) -> str:
     return generate_response_with_details(
         question, context, max_tokens, conversation=conversation, retrieval_status=retrieval_status,
+        active_area_id=active_area_id, rewrite=rewrite, user_history=user_history, dialogue=dialogue,
+        artifact_title=artifact_title, viewing_context=viewing_context, research_grade=research_grade, follow_up_schema=follow_up_schema,
+        generation_timeout=generation_timeout,
     ).answer

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Bubble, Sources } from "@ant-design/x";
+import { Bubble } from "@ant-design/x";
 import type { BubbleListProps } from "@ant-design/x";
-import type { Message, Source } from "@/features/chat/types";
+import type { Message } from "@/features/chat/types";
 import ChatInput from "./ChatInput";
 import { ChatActions } from "./ChatActions";
+import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
 import { MilaAvatar } from "@/features/chat/components/ChatToggleButton";
 import styles from "../chat.module.css";
 
@@ -16,20 +17,6 @@ interface ChatViewProps {
   onInputChange: (value: string) => void;
   onSend: (text?: string) => void;
   compact?: boolean;
-}
-
-function SourceFooter({ sources }: { sources: Source[] }) {
-  return (
-    <Sources
-      title="Nguồn"
-      items={sources.map((s, i) => ({
-        key: i,
-        title: s.doc || "Nguồn",
-        description: s.heading,
-        url: s.url,
-      }))}
-    />
-  );
 }
 
 export function ChatView({
@@ -50,7 +37,7 @@ export function ChatView({
   }, [messages, loading]);
 
   const items: BubbleListProps["items"] = [
-    ...messages.map((msg) => ({
+    ...messages.map((msg, messageIndex) => ({
       key: msg.id,
       role: msg.role === "user" ? "user" : "ai",
       content: msg.content,
@@ -58,8 +45,14 @@ export function ChatView({
         msg.role === "assistant" ? (
           <div className={styles.assistantFooter}>
             <ChatActions content={msg.content} />
-            {msg.sources && msg.sources.length > 0 && (
-              <SourceFooter sources={msg.sources} />
+            {messageIndex === messages.length - 1 && !loading && !!msg.followUpQuestions?.length && (
+              <div className={styles.followUps} aria-label="Câu hỏi gợi ý">
+                {msg.followUpQuestions.slice(0, 2).map((question) => (
+                  <button key={question} type="button" disabled={loading} onClick={() => onSend(question)}>
+                    {question}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         ) : undefined,
@@ -71,14 +64,7 @@ export function ChatView({
             role: "ai",
             avatar: null,
             content: (
-              <div className={styles.thinkingSpin}>
-                <div className={styles.thinkingSpinRing}>
-                  <div className={styles.thinkingLogo}>
-                    <MilaAvatar />
-                  </div>
-                </div>
-                <span className={styles.thinkingSpinText}>Đang suy nghĩ…</span>
-              </div>
+              <ChatProcessing question={[...messages].reverse().find((message) => message.role === "user")?.content ?? ""} />
             ),
           },
         ]

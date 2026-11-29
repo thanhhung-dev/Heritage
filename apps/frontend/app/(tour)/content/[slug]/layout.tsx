@@ -7,15 +7,15 @@ import { Suspense, useEffect, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { HeritageTourProvider } from "@/context/heritage-tour";
-import { LogoText } from "@/components/LogoText";
+import ContentLoading from "@/components/Loading/ContentLoading";
 import SceneSurface from "@/features/tour/SceneSurface";
 import HeritageCanvas from "@/features/tour/three/HeritageCanvas";
 import type { TourEngine } from "@/features/tour/three/tour-engine";
 import { TEST_TOUR } from "@/features/tour/tour-data";
 import { ApiError } from "@/config/api";
-import { fetchTourContent, sceneKeys, type TourPlayback } from "@/lib/heritage";
+import { fetchTourContent, resolveSceneByKey, sceneKeys, type TourPlayback } from "@/lib/heritage";
 import { isInteractivePath } from "@/lib/tour-routes";
-import { tapestryTourVarsStyle } from "@/styles/theme/heritageTheme";
+import { resolveContentExperience } from "@/lib/content-experience";
 import type { HeritagePayload } from "@/types/heritage";
 import editorStyles from "@/features/tour/dev/scene-editor.module.css";
 import styles from "./content-shell.module.css";
@@ -24,6 +24,11 @@ const TourChatWidget = dynamic(
   () => import("@/features/chat/TourChatWidget").then((module) => module.TourChatWidget),
   { ssr: false, loading: () => null },
 );
+
+const MetaverseViewer = dynamic(() => import("@/features/metaverse/MetaverseViewer"), {
+  ssr: false,
+  loading: () => <ContentLoading label="Đang mở không gian 3D…" />,
+});
 
 type TourState = {
   /** `null` = payload thật chưa về (đang tải hoặc lỗi). Không còn payload demo. */
@@ -48,7 +53,8 @@ const NOT_FOUND_MESSAGE =
  * Navigating between `/s0..sN` never refetches.
  */
 export default function HeritageContentLayout({ children }: { children: ReactNode }) {
-  return <Suspense fallback={null}><HeritageContentWorkspace>{children}</HeritageContentWorkspace></Suspense>;
+  const { slug } = useParams<{ slug: string }>();
+  return <Suspense fallback={null}><HeritageContentWorkspace key={slug}>{children}</HeritageContentWorkspace></Suspense>;
 }
 
 function HeritageContentWorkspace({ children }: { children: ReactNode }) {
@@ -86,6 +92,40 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
     sceneKeys(payload).includes(params.sceneKey);
 
   useEffect(() => {
+    if (!payload) return;
+    const heritage = payload.heritage;
+    const activeScene = params.sceneKey
+      ? resolveSceneByKey(payload, params.sceneKey)
+      : null;
+    const heritageLabel = heritage.title || slug;
+    const nextTitle = activeScene?.title
+      ? `${activeScene.title} · ${heritageLabel} · Heritage`
+      : heritage.tagline
+        ? `${heritageLabel} — ${heritage.tagline} · Heritage`
+        : `${heritageLabel} · Heritage`;
+    const nextDescription =
+      activeScene?.description || heritage.tagline || heritage.description || "";
+
+    const prevTitle = document.title;
+    document.title = nextTitle;
+
+    const meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="description"]',
+    );
+    const prevDescription = meta?.getAttribute("content") ?? null;
+    if (meta && nextDescription) {
+      meta.setAttribute("content", nextDescription);
+    }
+
+    return () => {
+      document.title = prevTitle;
+      if (meta && prevDescription !== null) {
+        meta.setAttribute("content", prevDescription);
+      }
+    };
+  }, [payload, params.sceneKey, slug]);
+
+  useEffect(() => {
     if (params.sceneKey && !sceneKeyValid) {
       router.replace(`/content/${slug}`);
     }
@@ -99,16 +139,20 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
       .then((tour) => {
         if (cancelled) return;
         const next = tour?.payload;
-        const hasContent = !!next && (!!next.overview || next.scenes.length > 0);
-        if (!next || !hasContent) {
+        if (!next) {
           setState({ payload: null, error: NOT_FOUND_MESSAGE, modelUrl: null });
+          return;
+        }
+        const experience = resolveContentExperience(tour);
+        if (experience.kind === "empty") {
+          setState({ payload: null, error: "Nội dung tham quan đang được chuẩn bị.", modelUrl: null });
           return;
         }
         setState({
           payload: next,
           error: null,
           playback: tour.playback,
-          modelUrl: tour.modelUrl ?? null,
+          modelUrl: experience.modelUrl,
         });
       })
       .catch((err) => {
@@ -148,40 +192,18 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
       );
     }
 
-    // Chưa có payload: dựng ĐÚNG khung của trang splash (logo góc trên + thanh
-    // loading của nút Start ở đúng vị trí cuối trang), không mở một màn "đang
-    // tải" riêng nào nữa. Mọi thứ đang tải — payload, bytes GLB, giải mã model —
-    // đều chạy trong đúng thanh này. Khi payload về, info card chỉ chèn vào phía
-    // trên thanh nên thanh không nhảy chỗ và % đang chạy không bị reset.
     return (
-      <main className={styles.loading} style={tapestryTourVarsStyle}>
-        <div className={styles.splashWrap}>
-          <div className={styles.splash} aria-hidden="true" />
-        </div>
-
-        <LogoText className={styles.sHeritageLogo} size={100} />
-
-        <div className={styles.pageGroup}>
-          <div className={styles.enterButtonGroup}>
-            <span
-              className={styles.bottomNav}
-              role="status"
-              aria-live="polite"
-              aria-label="Loading heritage assets"
-            >
-              <span className={styles.loadingBarMain}>
-                <span className={styles.loadingBar} aria-hidden="true" />
-                <span
-                  className={`${styles.loadingBarFill} ${styles.loadingBarFillLoading}`}
-                  aria-hidden="true"
-                />
-                <span className={styles.loadingBarText}>Loading…</span>
-              </span>
-            </span>
-          </div>
-        </div>
-      </main>
+      <div className={styles.shell}>
+        <ContentLoading
+          className={styles.initialLoader}
+          label="Loading heritage tour…"
+        />
+      </div>
     );
+  }
+
+  if (payload.heritage.experience_type === "metaverse") {
+    return <MetaverseViewer payload={payload} modelUrl={state.modelUrl} />;
   }
 
   return (
@@ -195,6 +217,7 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
         modelError={modelError}
         modelProgress={modelProgress}
         hasModel={Boolean(fixture?.modelUrl ?? state.modelUrl)}
+        interactiveRoute={interactiveRoute}
         playback={fixture?.playback ?? state.playback}
       >
         <HeritageCanvas
@@ -207,6 +230,7 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
           modelUrl={fixture?.modelUrl ?? state.modelUrl ?? null}
           fallbackImageUrl={payload.heritage.splash_image_url}
         />
+        {params.sceneKey && !editingScene ? <div className={styles.cornerShadow} aria-hidden="true" /> : null}
         {params.sceneKey ? <SceneSurface interactiveRoute={interactiveRoute} editingScene={editingScene} /> : null}
         {params.sceneKey ? <TourChatWidget /> : null}
         {children}

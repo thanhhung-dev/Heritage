@@ -273,6 +273,29 @@
   gap: 8px;
 }
 
+.followUps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.followUps button {
+  border: 1px solid var(--border, rgba(255, 255, 255, .24));
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.followUps button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+
 /* ===== Ant Design X Sender (input box) ===== */
 .antSender :global(.ant-sender) {
   background: var(--bg-raised);
@@ -364,6 +387,21 @@
 
 .helpBtn:hover {
   background: var(--bg-hover);
+}
+
+.requestError {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: min(90vw, 600px);
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--danger);
+  font-size: 13px;
 }
 
 @media (prefers-reduced-motion: reduce) {

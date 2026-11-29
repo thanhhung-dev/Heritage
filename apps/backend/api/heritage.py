@@ -38,6 +38,8 @@ from apps.backend.schemas.heritage import (
     VoiceOut,
 )
 from apps.backend.services.heritageServices import HeritageService, scene_slug
+from apps.backend.services.tour_guide import guide_stories
+from apps.backend.services.tour_scope import resolve_area
 
 router = APIRouter(prefix="/heritages", tags=["heritage"])
 
@@ -68,9 +70,18 @@ def _heritage_out(heritage, voices, voice_length) -> HeritageOut:
         "splash_image_url",
         "hover_video_url",
         "presented_by_logo_url",
+        "ambient_audio_url",
+        "ambient_audio_alt_url",
+        "transition_sfx_url",
+        "exterior_model_url",
+        "interior_model_url",
+        "metaverse_model_url",
     )
     for voice in out.voices:
         _resolve_urls(voice, policy, "headshot_url", "intro_video_url")
+    if out.metaverse_config:
+        for point in out.metaverse_config.highlights:
+            _resolve_urls(point, policy, "media_url", "audio_url")
     return out
 
 
@@ -115,6 +126,7 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
             id=clip.id,
             video_url=clip.video_url,
             audio_url=clip.audio_url,
+            captions_url=clip.captions_url,
             bubble_text=clip.bubble_text,
             sort_order=clip.sort_order,
             voice=VoiceOut.model_validate(clip.voice),
@@ -149,13 +161,13 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
     for model in models_out:
         _resolve_urls(model, policy, "file_url")
     for clip in voices_out:
-        _resolve_urls(clip, policy, "video_url", "audio_url")
+        _resolve_urls(clip, policy, "video_url", "audio_url", "captions_url")
         _resolve_urls(clip.voice, policy, "headshot_url", "intro_video_url")
     for item in media_out:
         _resolve_urls(item, policy, "asset_url", "thumb_url")
     for inter in interactive_out:
         for highlight in inter.highlights:
-            _resolve_urls(highlight, policy, "media_url")
+            _resolve_urls(highlight, policy, "media_url", "audio_url")
     for scene_highlight in highlights_out:
         _resolve_urls(scene_highlight, policy, "model_url")
 
@@ -165,6 +177,8 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
         title=sc.title,
         description=sc.description,
         sequence=sc.sequence,
+        use_ambient_audio_alt=getattr(sc, "use_ambient_audio_alt", False),
+        use_interior_model=getattr(sc, "use_interior_model", False),
         sky=sky_out,
         camera=camera_out,
         voice_clips=voices_out,
@@ -186,6 +200,16 @@ def _content_out(data) -> HeritageContentOut:
         else None
     )
     scenes_out = [_scene_detail_out(sc, policy) for sc in data["scenes"]]
+    try:
+        area_id = resolve_area(heritage_out.slug).id
+    except ValueError:
+        area_id = None
+    if area_id:
+        for scene in ([overview_out] if overview_out else []) + scenes_out:
+            scene.guide_stories = guide_stories(area_id, scene.title)
+            for interactive in scene.interactive:
+                for point in interactive.highlights:
+                    point.guide_stories = guide_stories(area_id, scene.title, point.popup_title)
     return HeritageContentOut(
         heritage=heritage_out,
         overview=overview_out,
@@ -197,20 +221,30 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
     """Derive the audio/timing entry for one scene from its serialized payload.
 
     - ``narrationUrl``: audio của voice_clip đầu tiên (theo ``sort_order``) có URL.
-    - ``captionsUrl``: DB chưa có nguồn phụ đề ⇒ ``None``.
+    - ``captionsUrl``: phụ đề ``.vtt`` của voice_clip narration (fallback sang clip
+      đầu tiên có ``captions_url``).
     - ``timedHighlights``: bảng ``scene_highlight`` chưa lưu mốc thời gian nên
       highlight bắt đầu ở 0s và kéo dài hết narration (``endSeconds = None``).
     - ``explore*``: lấy từ interactive đầu tiên có ``explore_area``.
     """
-    narration_url = next(
-        (clip.audio_url for clip in scene.voice_clips if clip.audio_url), None
+    narration_clip = next(
+        (clip for clip in scene.voice_clips if clip.audio_url), None
+    )
+    narration_url = narration_clip.audio_url if narration_clip is not None else None
+    captions_url = (
+        narration_clip.captions_url
+        if narration_clip is not None and narration_clip.captions_url
+        else next(
+            (clip.captions_url for clip in scene.voice_clips if clip.captions_url),
+            None,
+        )
     )
     explore = next(
         (item for item in scene.interactive if item.explore_area is not None), None
     )
     return ScenePlaybackOut(
         narrationUrl=narration_url,
-        captionsUrl=None,
+        captionsUrl=captions_url,
         timedHighlights=[
             TimedHighlightOut(
                 id=highlight.id,
@@ -233,17 +267,26 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
 
 
 def _playback_map(content: HeritageContentOut) -> dict[str, ScenePlaybackOut]:
-    """Build the "s0".."sN" playback map that the tour player indexes by key."""
+    """Key playback by scene slug, preserving gaps in scene sequences."""
     playback: dict[str, ScenePlaybackOut] = {}
     if content.overview is not None:
-        playback["s0"] = _scene_playback(content.overview)
-    for index, scene in enumerate(content.scenes):
-        playback[f"s{index + 1}"] = _scene_playback(scene)
+        playback[content.overview.slug] = _scene_playback(content.overview)
+    for scene in content.scenes:
+        playback[scene.slug] = _scene_playback(scene)
     return playback
 
 
 def _model_url(content: HeritageContentOut) -> str | None:
-    """Tour-wide GLB: first model asset of the overview, else of the first scene."""
+    """Metaverse uses its own GLB; Story uses exterior or overview/scene assets.
+
+    Scenes with `use_interior_model` use `heritage.interior_model_url` instead.
+    A scene `models` entry still overrides that choice in the viewer.
+    """
+    if content.heritage.experience_type == "metaverse":
+        return (content.heritage.metaverse_model_url or "").strip() or None
+    exterior = (content.heritage.exterior_model_url or "").strip()
+    if exterior:
+        return exterior
     candidates = ([content.overview] if content.overview is not None else []) + list(
         content.scenes
     )
@@ -296,8 +339,9 @@ async def get_heritage_tour(
     """Tour payload + per-scene audio, shaped like the `tour.json` fixture.
 
     One request returns everything the tour player needs: the tour-wide GLB,
-    the full content payload and the "s0".."sN" playback map (narration URL,
-    captions, timed highlights, explore area).
+    the full content payload and playback keyed by each scene's slug (narration
+    URL, captions, timed highlights, explore area). Keys need not be contiguous:
+    a scene with slug "s3" keeps playback["s3"] even when "s1" is absent.
     """
     data = await service.get_content_by_slug(heritage_slug)
     if data is None:
