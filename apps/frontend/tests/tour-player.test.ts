@@ -13,10 +13,11 @@ import {
 } from "../features/tour/three/explore-area";
 import {
   createWalkInput,
-  DRAG_RADIUS,
   INPUT_DEAD_ZONE,
+  MAX_LOOK_PITCH,
   WALK_SPEED,
 } from "../features/tour/three/walk-controls";
+import { WALK_BODY_RADIUS, WALK_SKIN } from "../features/tour/three/walk-collision";
 import { parseVtt } from "../features/tour/player/useCaptions";
 import { createSceneHighlights, type TimedSceneHighlight } from "../features/tour/three/scene-highlights";
 import { createInteractiveHighlights } from "../features/tour/three/interactive-highlights";
@@ -1301,6 +1302,8 @@ function installDomGlobals() {
     style: Record<string, string> = {};
     ownerDocument: EventTarget = new EventTarget();
     getRootNode() { return this.ownerDocument; }
+    setPointerCapture() {}
+    releasePointerCapture() {}
   }
 
   globals.HTMLElement = StubHTMLElement;
@@ -1414,33 +1417,88 @@ test("cần gạt ảo: chỉ tính khi kéo quá vùng chết, kéo xuống là
     input.attach();
     assert.deepEqual(input.read(), { forward: 0, strafe: 0, turn: 0 });
 
-    emit(canvas, "pointerdown", { pointerId: 1, clientX: 0, clientY: 0 });
-    // Trong vùng chết ⇒ coi như đứng yên (nếu không, rung tay vài pixel đã quay).
-    emit(canvas, "pointermove", {
-      pointerId: 1,
-      clientX: INPUT_DEAD_ZONE * DRAG_RADIUS - 1,
-      clientY: 0,
-    });
+    input.setStick(INPUT_DEAD_ZONE - 0.01, 0);
     assert.deepEqual(input.read(), { forward: 0, strafe: 0, turn: 0 });
 
-    // Kéo đủ xa sang phải + xuống dưới: quay phải, đi lùi.
-    emit(canvas, "pointermove", { pointerId: 1, clientX: DRAG_RADIUS, clientY: DRAG_RADIUS });
+    input.setStick(1, 1);
     assert.deepEqual(input.read(), { forward: -1, strafe: 0, turn: 1 });
-
-    // Nhả tay ⇒ về 0 ngay, không giữ lại đà.
-    emit(canvas, "pointerup", { pointerId: 1, clientX: DRAG_RADIUS, clientY: DRAG_RADIUS });
+    input.releaseStick();
     assert.deepEqual(input.read(), { forward: 0, strafe: 0, turn: 0 });
 
-    // WASD cộng dồn với cần gạt.
     emit(dom.window, "keydown", { key: "w" });
     emit(dom.window, "keydown", { key: "d" });
     assert.deepEqual(input.read(), { forward: 1, strafe: 1, turn: 0 });
-    // Mất focus giữa chừng không được để kẹt phím.
     emit(dom.window, "blur", {});
     assert.deepEqual(input.read(), { forward: 0, strafe: 0, turn: 0 });
   } finally {
     input.detach();
     dom.restore();
+  }
+});
+
+test("kéo chuột khi đi bộ là nhìn, không phải đi: lên thì ngẩng, không đổi độ cao mắt", () => {
+  const harness = createWalkHarness(null);
+  const { camera, explore } = harness;
+  try {
+    camera.position.set(0, 1.8, 0);
+    camera.lookAt(0, 1.8, -10);
+    camera.updateMatrixWorld(true);
+    explore.enter("walk", 1.8);
+    explore.updateWalk(1 / 60);
+
+    emit(harness.canvas, "pointerdown", { pointerId: 1, clientX: 0, clientY: 0 });
+    emit(harness.canvas, "pointermove", { pointerId: 1, clientX: 0, clientY: -100 });
+    assert.equal(explore.updateWalk(1 / 60), true);
+
+    const direction = camera.getWorldDirection(new THREE.Vector3());
+    assert.ok(direction.y > 0.15, `kéo lên phải ngẩng: ${direction.toArray()}`);
+    assert.equal(camera.position.y, 1.8);
+    assert.equal(camera.position.z, 0);
+
+    emit(harness.canvas, "pointermove", { pointerId: 1, clientX: 0, clientY: 5000 });
+    explore.updateWalk(1 / 60);
+    const down = camera.getWorldDirection(new THREE.Vector3());
+    assert.ok(Math.abs(Math.asin(down.y) + MAX_LOOK_PITCH) < 1e-6, `cúi vượt trần: ${down.y}`);
+    assert.equal(camera.position.y, 1.8);
+  } finally {
+    harness.restore();
+  }
+});
+
+test("đi bộ dừng trước tường và trượt dọc, không xuyên mesh", () => {
+  const harness = createWalkHarness(null);
+  const { camera, explore } = harness;
+  const wall = new THREE.Mesh(
+    new THREE.BoxGeometry(6, 3, 0.2),
+    new THREE.MeshBasicMaterial(),
+  );
+  wall.position.set(0, 1.5, -2);
+  wall.updateMatrixWorld(true);
+  explore.setCollisionRoot(wall);
+  try {
+    camera.position.set(0, 1.8, 0);
+    camera.lookAt(0, 1.8, -10);
+    camera.updateMatrixWorld(true);
+    explore.enter("walk", 1.8);
+
+    emit(harness.window, "keydown", { key: "w" });
+    explore.updateWalk(0.5);
+    const faceZ = -2 + 0.1;
+    const stopZ = faceZ + WALK_BODY_RADIUS + WALK_SKIN;
+    assert.ok(camera.position.z > faceZ, `xuyên tường: z=${camera.position.z}`);
+    assert.ok(Math.abs(camera.position.z - stopZ) < 0.05, `dừng sai: z=${camera.position.z} expected ${stopZ}`);
+    assert.equal(camera.position.y, 1.8);
+
+    camera.position.set(0, 1.8, 0);
+    camera.lookAt(-10, 1.8, -10);
+    camera.updateMatrixWorld(true);
+    explore.updateWalk(0.5);
+    assert.ok(camera.position.x < -0.4, `không trượt dọc tường: ${camera.position.toArray()}`);
+    assert.ok(camera.position.z > faceZ, `trượt vẫn xuyên: z=${camera.position.z}`);
+  } finally {
+    wall.geometry.dispose();
+    (wall.material as THREE.Material).dispose();
+    harness.restore();
   }
 });
 

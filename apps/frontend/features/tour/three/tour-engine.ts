@@ -307,6 +307,7 @@ export function createTourEngine(
     if (!entry.root.parent) scene.add(entry.root);
     entry.root.visible = true;
     glbRoot = entry.root;
+    explore.setCollisionRoot(entry.root);
     glbCameras = entry.cameras;
     activeWorldUrl = url;
     if (placeCamera) {

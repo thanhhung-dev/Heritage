@@ -5,6 +5,7 @@
   background: #090d0b;
   color: #fff;
   font-family: "Poppins", sans-serif;
+  --accent: var(--UI-color-orange, #ff9b2d);
 }
 
 .header {
@@ -59,35 +60,23 @@
 
 .status h2 { margin: 0; font-size: 21px; }
 .status p { max-width: 34rem; margin: 0; line-height: 1.7; color: #d1dad5; }
-.status progress { width: min(320px, 75vw); accent-color: #ffd499; }
+
+.viewer .splashFallback {
+  background: radial-gradient(ellipse at 70% 30%, #49332f, #090d0b 78%);
+}
 
 .controls {
   position: absolute;
   z-index: 2;
   right: 24px;
-  bottom: 72px;
+  bottom: 24px;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
 }
 
-.hint {
-  position: absolute;
-  z-index: 2;
-  right: 24px;
-  bottom: 16px;
-  max-width: min(460px, 80vw);
-  padding: 10px 16px;
-  border-radius: 16px;
-  background: #090d0bd9;
-  font-size: 12px;
-  line-height: 1.6;
-  pointer-events: none;
-}
-
 @media (max-width: 640px) {
   .header { padding: 16px; gap: 12px; }
-  .controls { right: 16px; bottom: 32px; max-width: 180px; }
-  .hint { right: 16px; bottom: 150px; max-width: 190px; }
+  .controls { right: 16px; bottom: 24px; max-width: 180px; }
 }
