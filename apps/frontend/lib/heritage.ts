@@ -46,9 +46,12 @@ export interface TourContent {
  * Fetch payload + playback cho tour.
  *
  * Contract: `GET /api/heritages/{slug}/tour` → { modelUrl, payload, playback }
+ * Route slug từ `useParams` có thể đã được percent-encode; giải mã trước khi
+ * encode cho request để tên di sản Unicode không bị mã hoá hai lần.
  * `playback` được khoá theo `scene.slug`, kể cả khi sequence bị khuyết.
  */
-export async function fetchTourContent(slug: string): Promise<TourContent> {
+export async function fetchTourContent(routeSlug: string): Promise<TourContent> {
+  const slug = decodeURIComponent(routeSlug);
   return apiClient<TourContent>(`/heritages/${encodeURIComponent(slug)}/tour`);
 }
 
