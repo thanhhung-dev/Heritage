@@ -1,4 +1,4 @@
-"""Unauthenticated local-only R2 knowledge administration. Never expose publicly."""
+"""Admin-only R2 knowledge administration with the existing local restriction."""
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
 from apps.backend.core.config import cors_origins
+from apps.backend.core.security import require_admin
 from apps.backend.core.r2 import R2Storage
 from apps.backend.core.search import PassageStore, SearchError
 from apps.backend.db.base import AsyncSessionLocal
@@ -19,17 +20,17 @@ from apps.backend.services.knowledge import KnowledgeService, document_out
 
 def local_only(request: Request):
     if os.environ.get('APP_ENVIRONMENT', 'local') not in {'local', 'test'}:
-        raise HTTPException(403, 'API chưa có auth, chỉ được dùng trong môi trường local/test.')
+        raise HTTPException(403, 'API quản trị tài liệu chỉ hỗ trợ môi trường local/test.')
     if (not request.client or request.client.host not in {'127.0.0.1', '::1'}
             or request.url.hostname not in {'localhost', '127.0.0.1', '::1'}):
-        raise HTTPException(403, 'API quản trị chưa có auth, chỉ nhận kết nối loopback.')
+        raise HTTPException(403, 'API quản trị tài liệu chỉ nhận kết nối loopback.')
     origin = request.headers.get('origin')
     if origin and origin not in [*cors_origins(), str(request.base_url).rstrip('/')]:
         raise HTTPException(403, 'Origin không được phép gọi API quản trị local.')
 
 
-router = APIRouter(prefix='/admin', tags=['Admin knowledge (LOCAL ONLY, no auth)'],
-                   dependencies=[Depends(local_only)])
+router = APIRouter(prefix='/admin', tags=['Admin knowledge'],
+                   dependencies=[Depends(require_admin), Depends(local_only)])
 
 
 def get_storage():

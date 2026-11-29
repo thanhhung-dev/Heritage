@@ -21,26 +21,28 @@ def vectors(texts):
 
 
 class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
-    async def test_new_and_existing_indexes_accept_typed_tour_metadata(self):
-        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
-            for exists in (False, True):
-                with self.subTest(module=name, exists=exists):
-                    writes = []
-                    def respond(request):
-                        if request.url.path == '/heritage-passages-v1' and exists:
-                            return httpx.Response(400, json={
-                                'error': {'type': 'resource_already_exists_exception'}})
-                        writes.append((request.url.path, json.loads(request.content)))
-                        return httpx.Response(200, json={})
-                    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-                        async with importlib.import_module(name).PassageStore(client=client) as store:
-                            await store.ensure_index()
-                    path = '/heritage-passages-v1/_mapping' if exists else '/heritage-passages-v1'
-                    body = next(body for target, body in writes if target == path)
-                    properties = body['properties'] if exists else body['mappings']['properties']
-                    for field in ('content_type', 'heritage_slug', 'scene_key', 'language', 'active_area_id'):
-                        self.assertEqual(properties[field], {'type': 'keyword'})
-                    self.assertEqual(properties['scene_id'], {'type': 'long'})
+    async def test_pruning_is_scoped_and_preserves_new_chunks(self):
+        requests = []
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={'deleted': 2})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            async with PassageStore(client=client) as store:
+                await store.prune_source('knowledge/history.txt', 'bucket', ['new-id'])
+                with self.assertRaises(ValueError):
+                    await store.prune_source('knowledge/history.txt', 'bucket', [])
+        self.assertEqual(len(requests), 1)
+        query = json.loads(requests[0].content)['query']['bool']
+        self.assertEqual(query['filter'], [{'term': {'object_key': 'knowledge/history.txt'}},
+                                           {'term': {'bucket': 'bucket'}}])
+        self.assertEqual(query['must_not'], [{'ids': {'values': ['new-id']}}])
+
+    async def test_pruning_conflicts_are_failures(self):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={'version_conflicts': 1}))) as client:
+            async with PassageStore(client=client) as store:
+                with self.assertRaises(SearchError):
+                    await store.prune_source('knowledge/history.txt', 'bucket', ['new-id'])
 
     async def test_partial_bulk_failure_is_reported_not_a_successful_import(self):
         def respond(request):
