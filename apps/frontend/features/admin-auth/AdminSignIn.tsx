@@ -15,7 +15,7 @@ export function AdminSignIn() {
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
   const [visible, setVisible] = useState(false);
-  const [error, setError] = useState(params.get("logout") === "unconfirmed" ? "Your local session was cleared, but the server could not confirm sign out." : "");
+  const [error, setError] = useState(loginError(params.get("logout"), params.get("error")));
   const [submitting, setSubmitting] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -72,4 +72,11 @@ export function AdminSignIn() {
       </section>
     </main>
   );
+}
+
+function loginError(logout: string | null, error: string | null): string {
+  if (logout === "unconfirmed") return "Your local session was cleared, but the server could not confirm sign out.";
+  if (error === "forbidden") return "This account does not have administrator access.";
+  if (error === "unavailable") return "Unable to verify your session. Please try again.";
+  return "";
 }
