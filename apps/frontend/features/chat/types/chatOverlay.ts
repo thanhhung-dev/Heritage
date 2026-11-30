@@ -17,6 +17,7 @@ export interface ChatOverlayMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  delivery?: "pending" | "failed";
   createdAt: string;
   citations?: ChatOverlayCitation[];
   needsUserChoice?: boolean;

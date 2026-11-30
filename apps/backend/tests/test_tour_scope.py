@@ -28,6 +28,18 @@ MODULES = ("apps.backend.api.chat", "apps.backend.api.public.chat.router")
 
 
 class ScopeContractTests(unittest.TestCase):
+    def test_persisted_tour_contract_requires_scope_and_server_owned_history(self):
+        from apps.backend.api.public.chat.schemas import TourChatMessageCreate
+
+        request = TourChatMessageCreate(message="Tiếp tục", heritage_id=10, active_area_id="khiem-lang")
+        self.assertEqual(request.active_area_id, AREA)
+        self.assertFalse(request.start_new)
+        for extra in ({"conversation_context": []}, {"summary": "Thay lịch sử"}):
+            with self.assertRaises(ValidationError):
+                TourChatMessageCreate(message="Tiếp tục", heritage_id=10, active_area_id=AREA, **extra)
+        with self.assertRaises(ValidationError):
+            TourChatMessageCreate(message="Thiếu tour")
+
     def test_regional_subject_is_not_a_single_site_alias(self):
         with self.assertRaises(ValueError):
             resolve_area("Cố đô Huế")

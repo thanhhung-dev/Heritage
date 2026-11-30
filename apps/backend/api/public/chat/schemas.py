@@ -109,6 +109,26 @@ class ChatMessageCreate(ChatRequest):
     conversation_id: UUID | None = None
 
 
+class TourChatMessageCreate(ChatMessageCreate):
+    """Owned tour history always comes from the server, including first send."""
+    active_area_id: str = Field(min_length=1, max_length=80)
+    heritage_id: int = Field(gt=0)
+    start_new: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_client_history(cls, value):
+        if isinstance(value, dict) and "conversation_context" in value:
+            raise ValueError("Hội thoại tài khoản không nhận lịch sử từ client.")
+        return value
+
+    @model_validator(mode="after")
+    def new_conversation_has_no_id(self):
+        if self.start_new and self.conversation_id is not None:
+            raise ValueError("Bắt đầu mới không được kèm ID hội thoại cũ.")
+        return self
+
+
 class ChatOutcome(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     active_area_id: str | None = None
@@ -194,3 +214,9 @@ class ConversationResponse(BaseModel):
 class ConversationDetailResponse(ConversationResponse):
     messages: list[ChatMessageResponse] = Field(default_factory=list)
     total_messages: int = 0
+    has_more: bool = False
+    before: UUID | None = None
+
+
+class CurrentConversationResponse(BaseModel):
+    conversation: ConversationResponse | None = None

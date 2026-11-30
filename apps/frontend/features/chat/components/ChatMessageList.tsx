@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useLayoutEffect, useId, useRef, useState } from "react";
 import { ChatMarkdown } from "@/features/chat/components/ChatMarkdown";
 import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
@@ -16,6 +16,9 @@ interface ChatMessageListProps {
   progress: ChatProgressStage | null;
   onSend: (text?: string) => void;
   hideWelcome: boolean;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
   fallbackSuggestions?: readonly ChatOverlaySuggestion[];
 }
 
@@ -72,20 +75,28 @@ function SourceLinks({ sources }: { sources: Source[] }) {
   );
 }
 
-export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [] }: ChatMessageListProps) {
+export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [], hasOlder, loadingOlder, onLoadOlder }: ChatMessageListProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const previous = useRef({ first: messages[0]?.id, last: messages.at(-1)?.id, height: 0 });
   const latestMessage = messages[messages.length - 1];
   const followUpSuggestions = latestMessage?.suggestions?.length
     ? latestMessage.suggestions
     : fallbackSuggestions;
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!container) return;
+    const prepended = previous.current.first && previous.current.first !== messages[0]?.id && previous.current.last === messages.at(-1)?.id;
+    if (prepended) container.scrollTop += container.scrollHeight - previous.current.height;
+    else end.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+    previous.current = { first: messages[0]?.id, last: messages.at(-1)?.id, height: container.scrollHeight };
   }, [messages, sending]);
 
   return (
     <div ref={scroll} className={styles.messages} role="log" aria-live="polite" aria-relevant="additions text"
       aria-label="Heritage AI conversation">
+      {hasOlder && <button type="button" className={styles.inlineFollowUpLink} disabled={loadingOlder || sending}
+        onClick={onLoadOlder}>{loadingOlder ? "Đang tải tin cũ…" : "Tải tin nhắn cũ hơn"}</button>}
       {messages.map((message, messageIndex) => (
         <article key={message.id} aria-hidden={message.id === "mila-welcome" && hideWelcome}
           className={`${styles.message} ${message.role === "user" ? styles.userMessage : ""} ${message.id === "mila-welcome" ? styles.welcomeMessage : ""}`}>
@@ -94,6 +105,7 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
               {new Date(message.createdAt).toLocaleTimeString("vi", { hour: "2-digit", minute: "2-digit" })}
             </time>}
             {message.answerType === "development_mock" && <span className={styles.answerStatus}>Sample answer</span>}
+            {message.delivery && !sending && <span className={styles.answerStatus}>Chưa xác nhận gửi thành công — bạn có thể gửi lại.</span>}
             {message.needsUserChoice && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
             {message.abstained && message.answerType !== "out_of_scope"
               && message.answerType !== "insufficient_evidence" && (

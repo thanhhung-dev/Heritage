@@ -4,12 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+from hashlib import sha256
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text, tuple_
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,7 +22,7 @@ from apps.backend.models.heritage import Heritage
 from apps.backend.schemas.chat import (
     ChatAnswer as GroundedAnswer, ChatContextMessage, ChatMessageCreate, ChatMessageResponse, ChatOutcome,
     ChatResponse, ConversationDetailResponse, MAX_CONTEXT_MESSAGES,
-    ConversationResponse, MessageCitationResponse,
+    ConversationResponse, MessageCitationResponse, TourChatMessageCreate,
 )
 from apps.backend.services.chat_context import bounded_history
 from apps.backend.services.context_store import enqueue_quietly, forget_quietly, history_if_fresh, mark_down
@@ -86,13 +88,61 @@ class ConversationService:
             raise ChatServiceError("forbidden", "Bạn cần đăng nhập để truy cập cuộc trò chuyện đã lưu.")
         query = select(Conversation).where(Conversation.id == conversation_id)
         if lock:
-            query = query.with_for_update()
+            query = query.with_for_update().execution_options(populate_existing=True)
         conversation = (await self.db.execute(query)).scalar_one_or_none()
         if conversation is None:
             raise ChatServiceError("not_found", "Không tìm thấy cuộc trò chuyện.")
         if conversation.account_id != account_id:
             raise ChatServiceError("forbidden", "Bạn không có quyền truy cập cuộc trò chuyện này.")
         return conversation
+
+    async def lock_scope(self, account_id: int, heritage_id: int, area_id: str) -> None:
+        # The scope lock also covers first-send, when no conversation row exists.
+        # SQLite is used only by isolated tests; it cannot establish this guarantee.
+        if self.db.get_bind().dialect.name == "postgresql":
+            key = int.from_bytes(sha256(f"{account_id}:{heritage_id}:{area_id}".encode()).digest()[:8], "big", signed=True)
+            await self.db.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await self.db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+    async def validated_heritage(self, heritage_id: int, area_id: str | None):
+        heritage = (await self.db.execute(
+            select(Heritage.id, Heritage.slug, Heritage.title, Heritage.region).where(
+                Heritage.id == heritage_id, Heritage.publish_state == "published",
+            )
+        )).first()
+        if heritage is None:
+            raise ChatServiceError("not_found", "Không tìm thấy di sản đã công bố.")
+        if area_id:
+            from apps.backend.services.tour_scope import resolve_area
+            try:
+                matches = resolve_area(heritage.slug).id == area_id
+            except ValueError:
+                matches = False
+            if not matches:
+                raise ChatServiceError("bad_request", "Khu vực không khớp di sản đã công bố.")
+        return heritage
+
+    async def current(self, account_id: int, heritage_id: int, area_id: str) -> Conversation | None:
+        return (await self.db.execute(select(Conversation).where(
+            Conversation.account_id == account_id, Conversation.heritage_id == heritage_id,
+            Conversation.active_area_id == area_id, Conversation.is_current.is_(True),
+        ).execution_options(populate_existing=True))).scalar_one_or_none()
+
+    async def get_current(self, account_id: int, heritage_id: int, area_id: str) -> ConversationResponse | None:
+        await self.require_account(account_id)
+        await self.validated_heritage(heritage_id, area_id)
+        conversation = await self.current(account_id, heritage_id, area_id)
+        return ConversationResponse.model_validate(conversation) if conversation else None
+
+    async def validate_current_request(self, request: TourChatMessageCreate, account_id: int) -> None:
+        await self.require_account(account_id)
+        await self.validated_heritage(request.heritage_id, request.active_area_id)
+        if request.conversation_id:
+            conversation = await self.require_owned(request.conversation_id, account_id)
+            if conversation.heritage_id != request.heritage_id or conversation.active_area_id != request.active_area_id:
+                raise ChatServiceError("bad_request", "Cuộc trò chuyện không khớp tour đang mở.")
+            if not conversation.is_current:
+                raise ChatServiceError("conflict", "Tour đã có phiên mới. Hãy tải lại hội thoại hiện hành.")
 
     async def list_conversations(self, account_id: int, *, limit: int = 50, offset: int = 0) -> list[ConversationResponse]:
         await self.require_account(account_id)
@@ -104,25 +154,43 @@ class ConversationService:
 
     async def get_detail(
         self, conversation_id: UUID, account_id: int, *, limit: int = 100, offset: int = 0,
+        latest: bool = False, before: UUID | None = None,
     ) -> ConversationDetailResponse:
         await self.require_account(account_id)
         conversation = await self.require_owned(conversation_id, account_id)
-        rows = await self.db.execute(
-            select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
-            .options(selectinload(ChatMessage.citation_records))
-            .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc()).limit(limit).offset(offset)
-        )
+        if (latest or before) and offset:
+            raise ChatServiceError("bad_request", "Không kết hợp cursor/trang mới nhất với offset.")
+        query = select(ChatMessage).where(ChatMessage.conversation_id == conversation_id).options(selectinload(ChatMessage.citation_records))
+        if before:
+            anchor = (await self.db.execute(select(ChatMessage.created_at).where(
+                ChatMessage.id == before, ChatMessage.conversation_id == conversation_id,
+            ))).scalar_one_or_none()
+            if anchor is None:
+                raise ChatServiceError("bad_request", "Mốc lịch sử không thuộc cuộc trò chuyện.")
+            query = query.where(tuple_(ChatMessage.created_at, ChatMessage.id) < tuple_(anchor, before))
+        if latest or before:
+            rows = (await self.db.execute(query.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(limit + 1))).scalars().all()
+            has_more = len(rows) > limit
+            messages = list(reversed(rows[:limit]))
+        else:
+            messages = (await self.db.execute(query.order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc()).limit(limit).offset(offset))).scalars().all()
+            has_more = False
+        total = (await self.db.execute(select(func.count()).select_from(ChatMessage).where(
+            ChatMessage.conversation_id == conversation_id,
+        ))).scalar_one()
         return ConversationDetailResponse(
             **ConversationResponse.model_validate(conversation).model_dump(),
-            messages=[message_response(row) for row in rows.scalars().all()],
-            total_messages=(await self.db.execute(select(func.count()).select_from(ChatMessage).where(
-                ChatMessage.conversation_id == conversation_id,
-            ))).scalar_one(),
+            messages=[message_response(row) for row in messages], total_messages=total,
+            has_more=has_more if latest or before else offset + len(messages) < total,
+            before=messages[0].id if has_more and messages else None,
         )
 
     async def delete_conversation(self, conversation_id: UUID, account_id: int) -> None:
         try:
             await self.require_account(account_id)
+            scope = await self.require_owned(conversation_id, account_id)
+            if scope.heritage_id is not None and scope.active_area_id:
+                await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id)
             conversation = await self.require_owned(conversation_id, account_id, lock=True)
             await self.db.delete(conversation)
             await self.db.commit()
@@ -137,10 +205,46 @@ class ConversationService:
     ) -> ChatResponse:
         timeout = chat_timeout_seconds()
         try:
+            # Includes lock wait, history, inference and commit, not only the model call.
+            return await asyncio.wait_for(self._send(request, account_id, answerer), timeout=timeout)
+        except TimeoutError:
+            await self.db.rollback()
+            raise ChatServiceError("timeout", f"Lưu/gửi hội thoại quá thời gian chờ {timeout:g} giây. Hãy tải lại trước khi thử lại.") from None
+        except DBAPIError as error:
+            await self.db.rollback()
+            if getattr(error.orig, "sqlstate", None) == "55P03":
+                raise ChatServiceError("conflict", "Tour đang xử lý lượt chat khác. Hãy đợi rồi tải lại.") from None
+            raise
+
+    async def _send(
+        self, request: ChatMessageCreate, account_id: int | None,
+        answerer: Callable[[ChatMessageCreate, list[ChatContextMessage]], Awaitable[GroundedAnswer]],
+    ) -> ChatResponse:
+        timeout = chat_timeout_seconds()
+        try:
             if account_id is not None:
                 await self.require_account(account_id)
+            tour = isinstance(request, TourChatMessageCreate)
+            if tour:
+                if account_id is None:
+                    raise ChatServiceError("unauthorized", "Bạn cần đăng nhập để lưu hội thoại tour.")
+                await self.lock_scope(account_id, request.heritage_id, request.active_area_id)
+                await self.validate_current_request(request, account_id)
+                current = await self.current(account_id, request.heritage_id, request.active_area_id)
+                if request.start_new:
+                    if current:
+                        current.is_current = False
+                        await self.db.flush()
+                elif request.conversation_id is None and current:
+                    request = request.model_copy(update={"conversation_id": current.id})
+            elif account_id is not None and request.conversation_id:
+                scope = await self.require_owned(request.conversation_id, account_id)
+                if scope.heritage_id is not None and scope.active_area_id:
+                    await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id)
             if request.conversation_id is not None:
                 conversation = await self.require_owned(request.conversation_id, account_id, lock=True)
+                if tour and not conversation.is_current:
+                    raise ChatServiceError("conflict", "Tour đã có phiên mới. Hãy tải lại hội thoại hiện hành.")
                 if request.active_area_id is not None and request.active_area_id != conversation.active_area_id:
                     raise ChatServiceError("bad_request", "Khu vực không khớp với cuộc trò chuyện. Hãy bắt đầu hội thoại mới.")
                 if request.heritage_id is not None and request.heritage_id != conversation.heritage_id:
@@ -168,7 +272,7 @@ class ConversationService:
             else:
                 conversation = Conversation(
                     id=uuid4(), account_id=account_id, title=request.message[:200], heritage_id=request.heritage_id,
-                    active_area_id=request.active_area_id,
+                    active_area_id=request.active_area_id, is_current=tour,
                 )
                 history = request.conversation_context
 
@@ -177,21 +281,7 @@ class ConversationService:
                 "heritage_id": conversation.heritage_id,
             })
             if conversation.heritage_id is not None:
-                heritage = (await self.db.execute(
-                    select(Heritage.id, Heritage.slug, Heritage.title, Heritage.region).where(
-                        Heritage.id == conversation.heritage_id, Heritage.publish_state == "published",
-                    )
-                )).first()
-                if heritage is None:
-                    raise ChatServiceError("not_found", "Không tìm thấy di sản đã công bố.")
-                if conversation.active_area_id:
-                    from apps.backend.services.tour_scope import resolve_area
-                    try:
-                        matches = resolve_area(heritage.slug).id == conversation.active_area_id
-                    except ValueError:
-                        matches = False
-                    if not matches:
-                        raise ChatServiceError("bad_request", "Khu vực không khớp di sản đã công bố.")
+                heritage = await self.validated_heritage(conversation.heritage_id, conversation.active_area_id)
                 effective_request = effective_request.model_copy(update={
                     "heritage_context": {"slug": heritage.slug, "title": heritage.title, "region": heritage.region},
                 })

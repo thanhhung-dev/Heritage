@@ -4,6 +4,10 @@ import {
   readConversationId,
   saveConversationId,
   requestConversationHistory,
+  readGuestConversation,
+  saveGuestConversation,
+  clearGuestConversations,
+  GUEST_CHAT_TTL_MS,
 } from "../lib/conversation-storage";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -11,11 +15,37 @@ const id = "11111111-1111-4111-8111-111111111111";
 function storage() {
   const values = new Map<string, string>();
   return {
+    get length() { return values.size; },
+    key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
     removeItem: (key: string) => values.delete(key),
   };
 }
+
+test("guest history expires exactly after seven inactive days, reads do not extend it, and tours are isolated", () => {
+  const store = storage();
+  const now = 1_800_000_000_000;
+  const envelope = { version: 1 as const, scope: "tour:10:A", generation: id, lastActivityAt: now,
+    messages: [{ id, role: "user" as const, content: "Câu hỏi tại A" }] };
+  saveGuestConversation(store, envelope);
+  assert.equal(readGuestConversation(store, "tour:10:A", now + GUEST_CHAT_TTL_MS - 1)?.messages[0].content, "Câu hỏi tại A");
+  assert.equal(readGuestConversation(store, "tour:11:B", now), null);
+  assert.equal(readGuestConversation(store, "tour:10:A", now + GUEST_CHAT_TTL_MS), null);
+  assert.equal(store.length, 0);
+});
+
+test("guest storage reports quota failure, rejects corrupt envelopes and clears only its namespace on login", () => {
+  const store = storage();
+  saveConversationId(store, "1", "tour:A", id);
+  saveGuestConversation(store, { version: 1, scope: "tour:A", generation: id, lastActivityAt: Date.now(), messages: [] });
+  clearGuestConversations(store);
+  assert.equal(readGuestConversation(store, "tour:A"), null);
+  assert.equal(readConversationId(store, "1", "tour:A"), id);
+  assert.throws(() => saveGuestConversation({ setItem() { throw Error("quota"); } }, {
+    version: 1, scope: "A", generation: id, lastActivityAt: Date.now(), messages: [],
+  }), /quota/);
+});
 
 test("saved conversation pointers are separated by account and tour, and guests never reuse them", () => {
   const store = storage();

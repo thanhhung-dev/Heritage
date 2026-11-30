@@ -34,6 +34,7 @@ export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  delivery?: "pending" | "failed";
   createdAt?: string;
   sources?: Source[];
   correctedFrom?: string;

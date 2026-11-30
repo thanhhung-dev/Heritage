@@ -1,8 +1,17 @@
 # Chat API and local verification
 
-Verified on 2026-11-07. The standalone chat and 3D overlay use the same persisted
-contract. API routers are thin adapters around `services/conversations.py`; both
-legacy and refactored router paths mount `api/conversations.py`.
+Updated locally on 2026-11-30 for tour conversation persistence, steps 0–2.
+The approved missing `BigInteger`/`false` imports are fixed. Targeted backend
+checks ran 58 tests: 56 passed, with one failure and one error in the existing
+provider HTTP-contract test (both reproduced on HEAD plus the two import fixes).
+Conversation API tests use isolated SQLite, signed JWTs and mocked retrieval/LLM.
+Additional disposable PostgreSQL 17.9 service checks passed for concurrent first
+sends, ordered history, current rollback/deletion, cancellation and lock timeout.
+This does not validate a PostgreSQL 16 deployment, real inference or migration.
+The new migration is written, not executed. See the linked implementation
+progress for logs, the two baseline failures and remaining acceptance gates.
+Both legacy and refactored router paths mount `api/conversations.py` around
+`services/conversations.py`.
 
 ## Endpoints
 
@@ -10,6 +19,8 @@ legacy and refactored router paths mount `api/conversations.py`.
 | --- | --- | --- |
 | `POST /api/chat/stream` | None (same transient chat access as `/api/chat`) | 200, server-sent `status` events followed by `result` or `error` |
 | `POST /api/chat/message` | Optional access JWT | 201, committed user/assistant pair |
+| `POST /api/chat/message/stream` | Required access JWT | 200 SSE; result contains real IDs only after commit |
+| `GET /api/chat/conversations/current?heritage_id=1&active_area_id=lang-tu-duc` | Required access JWT | 200, `conversation` metadata or null; read-only |
 | `GET /api/chat/conversations?limit=50&offset=0` | Required access JWT | 200, own conversations ordered by latest update |
 | `GET /api/chat/conversations/{id}/messages?limit=100&offset=0` | Required access JWT | 200, chronological messages and `total_messages` |
 | `DELETE /api/chat/conversations/{id}` | Required access JWT | 204, messages and citations cascade |
@@ -19,10 +30,9 @@ legacy and refactored router paths mount `api/conversations.py`.
 
 List limits are 1–100; history limits are 1–500. Offset must be nonnegative.
 `POST /api/chat` remains available as the legacy transient contract; it does not
-save history. Persisted conversation clients use `/api/chat/message`; the live
-chat UI uses `/api/chat/stream` to show backend processing stages. The stream
-endpoint does not save history and returns the same final chat payload in its
-`result` event.
+save history. Legacy persisted clients use `/api/chat/message`. Signed-in tour
+UI uses `/api/chat/message/stream`; guest tour UI and standalone chat remain on
+transient `/api/chat/stream`. The latter never saves conversation history in DB.
 
 The stream emits JSON in SSE `data` frames. `status.stage` values are:
 `analyzing`, `searching`, `graph_search`, `web_search`, and `synthesizing`.
@@ -30,6 +40,42 @@ Search stages are emitted only when that retrieval step runs; `web_search` is
 emitted only when external source lookup starts. A successful request ends with
 `{"type":"result","data":<normal chat response>}`. An unsuccessful request
 ends with `{"type":"error","message":"...","status":<HTTP status>}`.
+
+### Current tour conversation and persisted streaming
+
+`POST /api/chat/message/stream` requires `heritage_id` and canonical
+`active_area_id`, with optional `conversation_id` and `start_new=false`.
+The published heritage must match the area. `conversation_context` is forbidden
+even when empty or creating the first conversation; unknown fields, including
+summary payloads, are rejected. History comes from the server.
+
+Without an ID the service reuses the current owned conversation for that tour,
+or creates it on the first successful send. `start_new=true` cannot be combined
+with an ID. It replaces current only if the new turn commits successfully.
+Opening a tour or clicking new without sending does not create an empty row.
+An archived ID returns 409, a foreign-owned ID 403, and an unknown ID 404.
+Validation before streaming uses HTTP errors; failures after opening SSE use
+the error event. No successful result is emitted before the pair and citations
+commit. A disconnect after commit can still leave a saved turn; no automatic
+POST retry or exactly-once guarantee is provided.
+
+PostgreSQL transaction advisory locks serialize sends/current changes for one
+account/heritage/area, including first creation. Lock acquisition is bounded
+to five seconds and sends have the configured overall chat deadline. A partial
+unique index backs current selection. Deleting current never selects an older
+archived conversation as a replacement.
+
+For restoration, read current then use
+`GET /api/chat/conversations/{id}/messages?latest=true&limit=100`.
+The response includes `has_more` and `before`; pass that UUID with `latest=true`
+to load older messages. Pages are chronological, with stable `(created_at,id)`
+ordering. Cursor/latest mode cannot be combined with a nonzero offset. Existing
+offset pagination is retained. Reading history never creates a conversation.
+
+**Rollout prerequisite:** migration `20261130_current_conversation` adds
+`is_current`, backfills the newest valid canonical owned tour conversation, and
+creates the partial index. It has not been run. No summary fields, route or
+worker are implemented. See [implementation progress](../../docs/chat-conversation-mvp.md#7-kế-hoạch-và-tiến-độ-triển-khai).
 
 ## Request and response
 
@@ -156,11 +202,16 @@ from the verified JWT subject and active account record. Client-supplied account
 IDs are not accepted. Invalid, expired, wrong-purpose or malformed supplied
 credentials are rejected with 401, rather than silently becoming Guest requests.
 
-Guest requests omit Authorization. A new conversation is saved with a null owner,
-but its UUID grants no read, append, delete or claim permission. A subsequent
-Guest turn starts a new record and may send bounded client context. The Guest UI
-retains its visible conversation only in memory. Signing in starts an owned
-conversation; it does not claim any Guest record.
+Guest requests omit Authorization. The legacy `/chat/message` endpoint can
+create a null-owner record, but its UUID grants no read, append, delete or claim
+permission. The tour Guest UI does not use that endpoint: it stores a versioned
+per-tour envelope in localStorage and calls transient `/chat/stream` with bounded
+history. After seven inactive days it no longer restores that envelope. Merely
+opening/reading it does not extend expiry. Guest storage is capped at 1 MiB per
+tour (UTF-16 estimate); storage errors or missing Web Locks show an in-memory-only
+warning rather than silently dropping older messages. Web Locks serialize sends
+across same-origin tabs. Successful login clears the guest chat namespace and
+loads the account's current conversation without importing any guest messages.
 
 Owners resume by sending `conversation_id`. The server supplies bounded history
 from the database and rejects replacement client history with 400. The persisted
@@ -169,10 +220,12 @@ a new conversation when switching tours. Another account receives 403 for read,
 append and delete; an unknown UUID returns 404. Management without a JWT returns
 401. Accounts that have been disabled or deleted cannot use saved chat.
 
-Frontend pointers are saved per account and tour/standalone scope. Both interfaces
-restore owned messages through the history API. A new-conversation action clears
-the pointer; it does not delete existing database history. Auth changes unmount
-the old conversation state and abort pending requests.
+The tour UI discovers current on the server, without relying on a browser
+pointer, so the same account can restore on another device. Standalone chat is
+not opted into this persistence lifecycle. Auth changes reset the old tour state
+and abort pending requests, including changes in another browser tab. An invalid
+account token does not silently fall back to guest chat. Logout does not delete
+account history in DB; account inactivity expiry is not implemented.
 
 ## AI, transaction and failures
 

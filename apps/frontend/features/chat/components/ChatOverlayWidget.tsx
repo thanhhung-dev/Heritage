@@ -18,6 +18,12 @@ interface ChatOverlayWidgetProps {
   sending: boolean;
   progress: ChatProgressStage | null;
   disabled?: boolean;
+  restoring?: boolean;
+  warning?: string | null;
+  onRetryRestore?: () => void;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
   areaLabel?: string;
   sceneLabel?: string;
   suggestions?: readonly { label: string; value: string }[];
@@ -139,7 +145,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
                 <span className={styles.profilePillLabel}>{props.areaLabel ?? "Heritage"}</span>
                 <span className={styles.profileAvatar} aria-hidden="true">H</span>
               </div>
-              <button type="button" onClick={props.onNewConversation} aria-label="Start a new conversation" title="Cuộc trò chuyện mới">
+              <button type="button" onClick={props.onNewConversation} disabled={props.restoring} aria-label="Start a new conversation" title="Cuộc trò chuyện mới">
                 <ReloadOutlined />
               </button>
               <button type="button" aria-label={mode === "expanded" ? "Restore chat size" : "Expand chat"}
@@ -150,7 +156,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
               <button type="button" onClick={close} aria-label="Close assistant" title="Đóng"><CloseOutlined /></button>
             </div>
           </header>
-          {!hasConversation && !props.sending ? (
+          {props.restoring ? <p className={styles.answerStatus} role="status">Đang khôi phục hội thoại…</p> : !hasConversation && !props.sending ? (
             <div key={`zero-${openCount}`} className={styles.zeroState}>
               <div className={styles.zeroLogo}>
                 <HeritageSparkleLogo />
@@ -160,11 +166,14 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
           ) : (
             <div className={styles.chatListFade}>
               <ChatMessageList messages={props.messages} sending={props.sending} progress={props.progress} onSend={props.onSend}
+                hasOlder={props.hasOlder} loadingOlder={props.loadingOlder} onLoadOlder={props.onLoadOlder}
                 fallbackSuggestions={props.disabled ? undefined : props.suggestions}
                 hideWelcome />
             </div>
           )}
           {props.error && <p className={styles.error} role="alert">{props.error}</p>}
+          {props.onRetryRestore && <button type="button" className={styles.inlineFollowUpLink} onClick={props.onRetryRestore}>Tải lại hội thoại</button>}
+          {props.warning && <p className={styles.error} role="status">{props.warning}</p>}
           <ChatInputBar value={props.input} sending={props.sending} disabled={props.disabled}
             contextLabel={props.sceneLabel}
             suggestions={props.suggestions}

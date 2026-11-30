@@ -10,6 +10,7 @@ import asyncio
 import importlib
 import json
 import os
+import secrets
 import threading
 import time
 import unittest
@@ -21,7 +22,7 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
-from sqlalchemy import Boolean, Column, Integer, MetaData, Table, Text, create_engine, event, func, select
+from sqlalchemy import Boolean, Column, DateTime, Integer, MetaData, Table, Text, create_engine, event, func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -29,6 +30,8 @@ from sqlalchemy.pool import StaticPool
 from apps.backend.api import chat as chat_api
 from apps.backend.core.security import create_access_token, create_password_reset_token
 from apps.backend.models.chat import ChatFeedback, ChatMessage, ChatSession, Conversation, MessageCitation
+from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.services.token_revocation import token_digest
 from apps.backend.services import conversations as conversation_service
 
 
@@ -44,8 +47,11 @@ class AsyncTestSession:
     def add_all(self, entities):
         self.session.add_all(entities)
 
-    async def execute(self, statement):
-        return self.session.execute(statement)
+    def get_bind(self):
+        return self.session.get_bind()
+
+    async def execute(self, statement, params=None):
+        return self.session.execute(statement, params)
 
     async def flush(self):
         self.session.flush()
@@ -64,12 +70,17 @@ class ChatConversationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {
             "LANGFUSE_ENABLED": "false", "OTEL_TRACING_ENABLED": "false", "APP_ENVIRONMENT": "test",
+            "JWT_SECRET_KEY": secrets.token_urlsafe(48), "JWT_ISSUER": "", "JWT_AUDIENCE": "",
         }))
         metadata = MetaData()
         accounts = Table(
             "account", metadata, Column("id", Integer, primary_key=True),
             Column("is_active", Boolean, nullable=False),
+            Column("email", Text), Column("username", Text), Column("password_hash", Text),
+            Column("locked_until", DateTime), Column("role_id", Integer),
+            Column("token_version", Integer, nullable=False, server_default="0"),
         )
+        roles = Table("roles", metadata, Column("id", Integer, primary_key=True), Column("name", Text))
         heritages = Table(
             "heritage", metadata, Column("id", Integer, primary_key=True),
             Column("publish_state", Text, nullable=False),
@@ -77,7 +88,7 @@ class ChatConversationTests(unittest.TestCase):
         )
         scenes = Table("scene", metadata, Column("id", Integer, primary_key=True),
                        Column("heritage_id", Integer), Column("sequence", Integer), Column("title", Text))
-        for model in (Conversation, ChatSession, ChatMessage, MessageCitation, ChatFeedback):
+        for model in (Conversation, ChatSession, ChatMessage, MessageCitation, ChatFeedback, RevokedToken):
             table = model.__table__.to_metadata(metadata)
             for column in table.columns:
                 # Production UUID defaults are PostgreSQL-specific. All inserted
@@ -99,6 +110,7 @@ class ChatConversationTests(unittest.TestCase):
         # create_all is restricted to this disposable in-memory test database.
         metadata.create_all(self.engine)
         with self.engine.begin() as connection:
+            connection.execute(roles.insert(), {"id": 1, "name": "USER"})
             connection.execute(accounts.insert(), [
                 {"id": 1, "is_active": True}, {"id": 2, "is_active": True}, {"id": 3, "is_active": False},
             ])
@@ -149,6 +161,151 @@ class ChatConversationTests(unittest.TestCase):
             chat_api, "get_generation_details", return_value=SimpleNamespace(model="test-model", token_usage=25, truncated=False),
         ))
         self.client = self.enterContext(TestClient(app, raise_server_exceptions=False))
+
+    def stream_turn(self, account_id=1, **extra):
+        response = self.client.post("/api/chat/message/stream", headers=self.headers(account_id), json={
+            "message": "Chùa Thiên Mụ xây năm nào?", "heritage_id": 10, "active_area_id": "chua-thien-mu", **extra,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+    def test_answer_cache_hit_keeps_account_ids_auth_history_and_commits_separate(self):
+        from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
+        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.services.web_research import ResearchResult
+        from apps.backend.tests.test_answer_cache import RedisMemory
+
+        redis = RedisMemory()
+        store = RedisAnswerStore(redis, revision="test-http")
+        question = "Chùa Thiên Mụ xây năm nào?"
+        snapshot = TourReplyContext(scene_id=100, scene_key="s3", scene_title="Cảnh Thiên Mụ", mode="scene")
+        payload = {"message": question, "heritage_id": 10, "active_area_id": "chua-thien-mu",
+                   "tour_context": {"scene_id": 100}}
+        # Hold the transport connected: this test covers cache/auth/transactions,
+        # not Starlette's disconnect polling and cancellation scopes.
+        with patch("apps.backend.services.answer_cache.configured_store", return_value=store), \
+                patch("starlette.requests.Request.is_disconnected", new=AsyncMock(return_value=False)), \
+                patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=snapshot)), \
+                patch("apps.backend.services.tour_chat.research_heritage", new=AsyncMock(return_value=ResearchResult())), \
+                patch("apps.backend.services.tour_chat.propose_follow_ups", new=AsyncMock(return_value=[])), \
+                patch.dict("apps.backend.services.tour_guide.GUIDE_STORIES", {
+                    ("chua-thien-mu", "Cảnh Thiên Mụ", None): (
+                        GuideStory(id="test-public", label="Nguồn thử nghiệm", question=question, source_ids=["42"]),
+                    ),
+                }, clear=True), TestClient(self.client.app, raise_server_exceptions=False) as client:
+            first = client.post("/api/chat/message", headers=self.headers(), json=payload)
+            self.assertEqual(first.status_code, 201, first.text)
+            self.assertTrue(redis.entries)
+            self.generate.side_effect = AssertionError("Warm hit should not use inference")
+            second_http = client.post("/api/chat/message/stream", headers=self.headers(2), json=payload)
+            events = [json.loads(line[6:]) for line in second_http.text.splitlines() if line.startswith("data: ")]
+            self.assertEqual(events[-1]["type"], "result", events)
+            second = events[-1]["data"]
+            self.assertEqual(second["answer"], first.json()["answer"])
+            self.assertEqual(second["follow_up_questions"], [])
+            self.assertNotEqual(second["conversation_id"], first.json()["conversation_id"])
+            self.assertNotEqual(second["message_id"], first.json()["message_id"])
+            self.assertEqual(self.counts(), (2, 4, 2))
+            self.assertNotIn("synthesizing", [event.get("stage") for event in events])
+            denied = client.post("/api/chat/message", headers=self.headers(2), json={
+                **payload, "conversation_id": first.json()["conversation_id"],
+            })
+            self.assertEqual(denied.status_code, 403, denied.text)
+            guest = client.post("/api/chat", json=payload)
+            self.assertEqual(guest.status_code, 200, guest.text)
+            self.assertEqual(guest.json()["answer"], first.json()["answer"])
+            self.assertEqual(self.counts(), (2, 4, 2))
+            if "/api/chat/stream" in client.app.openapi()["paths"]:
+                stream = client.post("/api/chat/stream", json=payload)
+                self.assertIn('"type": "result"', stream.text)
+                self.assertNotIn('"stage": "synthesizing"', stream.text)
+            with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")):
+                failed = client.post("/api/chat/message/stream", headers=self.headers(2), json={**payload, "start_new": True})
+            self.assertIn('"type": "error"', failed.text)
+            self.assertNotIn('"type": "result"', failed.text)
+            self.assertEqual(self.counts(), (2, 4, 2))
+            # A later account turn has server-owned history, despite no history in JSON.
+            self.generate.side_effect = None
+            self.generate.return_value = json.dumps({"answer_type": "answered", "source_ids": ["42"],
+                                                    "answer": "Tư liệu ghi chùa được dựng năm 1601."})
+            later = client.post("/api/chat/message", headers=self.headers(), json={
+                **payload, "conversation_id": first.json()["conversation_id"],
+            })
+            self.assertEqual(later.status_code, 201, later.text)
+            self.assertEqual(later.json()["answer"], "Tư liệu ghi chùa được dựng năm 1601.")
+        self.assertTrue(redis.closed)
+
+    def test_current_is_read_only_and_stream_reuses_server_history_across_clients(self):
+        path = "/api/chat/conversations/current?heritage_id=10&active_area_id=thien-mu-pagoda"
+        self.assertEqual(self.client.get(path, headers=self.headers()).json(), {"conversation": None})
+        self.assertEqual(self.counts(), (0, 0, 0))
+        first = self.stream_turn()[-1]
+        self.assertEqual(first["type"], "result", first)
+        cid = first["data"]["conversation_id"]
+        with TestClient(self.client.app) as another:
+            restored = another.get(path, headers=self.headers()).json()
+        self.assertEqual(restored["conversation"]["id"], cid)
+        self.assertEqual(self.client.get(path, headers=self.headers(2)).json(), {"conversation": None})
+        second = self.stream_turn(message="Còn kiến trúc thì sao?")[-1]
+        self.assertEqual(second["data"]["conversation_id"], cid)
+        self.assertEqual(self.counts(), (1, 4, 2))
+
+    def test_new_current_conflict_rollback_and_delete_never_resurrect_archived(self):
+        first = self.stream_turn()[-1]["data"]["conversation_id"]
+        # A scoped model failure can produce a valid abstention. Fail the commit
+        # instead to exercise rollback after demoting current and flushing turns.
+        with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")):
+            failed = self.stream_turn(start_new=True)
+        self.assertEqual(failed[-1]["type"], "error", failed)
+        self.assertEqual(failed[-1]["status"], 500)
+        self.assertFalse(any(item["type"] == "result" for item in failed))
+        self.assertEqual(self.counts(), (1, 2, 1))
+        current_path = "/api/chat/conversations/current?heritage_id=10&active_area_id=chua-thien-mu"
+        self.assertEqual(self.client.get(current_path, headers=self.headers()).json()["conversation"]["id"], first)
+        second = self.stream_turn(start_new=True)[-1]["data"]["conversation_id"]
+        self.assertNotEqual(first, second)
+        stale = self.client.post("/api/chat/message/stream", headers=self.headers(), json={
+            "message": "Tab cũ", "heritage_id": 10, "active_area_id": "chua-thien-mu", "conversation_id": first,
+        })
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(self.client.delete(f"/api/chat/conversations/{second}", headers=self.headers()).status_code, 204)
+        current = self.client.get("/api/chat/conversations/current?heritage_id=10&active_area_id=chua-thien-mu", headers=self.headers())
+        self.assertEqual(current.json(), {"conversation": None})
+        self.assertEqual(self.counts(), (1, 2, 1))
+
+    def test_latest_history_cursor_has_no_overlap_even_with_equal_timestamps(self):
+        cid = self.stream_turn()[-1]["data"]["conversation_id"]
+        self.stream_turn(message="Lượt hai")
+        self.stream_turn(message="Lượt ba")
+        with self.engine.begin() as connection:
+            connection.execute(ChatMessage.__table__.update().values(created_at=datetime(2026, 11, 30)))
+        path = f"/api/chat/conversations/{cid}/messages"
+        all_rows = self.client.get(path, headers=self.headers()).json()["messages"]
+        collected = []
+        before = None
+        while True:
+            page = self.client.get(path, headers=self.headers(), params={"latest": "true", "limit": 2, **({"before": before} if before else {})}).json()
+            collected = page["messages"] + collected
+            if not page["has_more"]:
+                break
+            before = page["before"]
+        self.assertEqual([row["id"] for row in collected], [row["id"] for row in all_rows])
+        self.assertEqual(len(collected), 6)
+        self.assertEqual(self.client.get(path, headers=self.headers(), params={"latest": "true", "offset": 1}).status_code, 400)
+
+    def test_persisted_tour_auth_does_not_fallback_to_guest(self):
+        for headers in ({}, {"Authorization": "Bearer invalid"}, self.headers(3)):
+            response = self.client.post("/api/chat/message/stream", headers=headers, json={
+                "message": "Xin chào", "heritage_id": 10, "active_area_id": "chua-thien-mu",
+            })
+            self.assertEqual(response.status_code, 401, response.text)
+        token = create_access_token({"sub": "1"})
+        with self.engine.begin() as connection:
+            connection.execute(RevokedToken.__table__.insert().values(token_hash=token_digest(token), expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+        revoked = self.client.get("/api/chat/conversations", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(revoked.status_code, 401, revoked.text)
+        self.generate.assert_not_called()
+        self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_tour_snapshot_is_validated_before_inference_and_survives_history(self):
         from fastapi import HTTPException

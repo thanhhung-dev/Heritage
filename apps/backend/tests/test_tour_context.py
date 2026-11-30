@@ -336,6 +336,181 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.services.web_research import ResearchResult
+        from apps.backend.tests.test_answer_cache import RedisMemory
+
+        self.redis = RedisMemory()
+        self.cache = RedisAnswerStore(self.redis, revision="test-tour-v1")
+        self.question = "Ai soạn nội dung bia Khiêm Cung Ký?"
+        self.text = "Vua Tự Đức soạn nội dung bia Khiêm Cung Ký."
+        self.source = {"passage_id": "p42", "doc": "Tư liệu thử nghiệm", "url": "https://example.org/bia",
+                       "active_area_id": "lang-tu-duc", "score": 0.8}
+        self.evidence = SimpleNamespace(id="p42", text=self.text, active_area_id="lang-tu-duc",
+                                        to_source=lambda: dict(self.source))
+        self.result = SimpleNamespace(evidence=[self.evidence], graph_context=[])
+        self.repository = SimpleNamespace(search_evidence=AsyncMock(return_value=self.result))
+        self.generate = Mock(side_effect=lambda **_: json.dumps({
+            "answer_type": "answered", "answer": self.text, "source_ids": ["p42"],
+        }))
+        self.details = SimpleNamespace(truncated=False)
+        self.request = ChatRequest(message=self.question, heritage_id=7, active_area_id="lang-tu-duc",
+                                   tour_context={"scene_id": 31, "mode": "standard", "highlight_id": 61})
+        self.snapshot = TourReplyContext(scene_id=31, scene_key="s3", scene_title="Cảnh bia",
+                                         mode="standard", highlight_id=61, highlight_title="Bia Khiêm Cung Ký",
+                                         passage_links={"p42": {"content_hash": "approved-v1"}})
+        self.enterContext(patch.dict("apps.backend.services.tour_guide.GUIDE_STORIES", {
+            ("lang-tu-duc", "Cảnh bia", "Bia Khiêm Cung Ký"): (
+                GuideStory(id="test-public", label="Tư liệu thử nghiệm", question=self.question, source_ids=["p42"]),
+            ),
+        }, clear=True))
+        self.research = self.enterContext(patch("apps.backend.services.tour_chat.research_heritage",
+                                               new=AsyncMock(return_value=ResearchResult())))
+        self.enterContext(patch("apps.backend.services.tour_chat.propose_follow_ups",
+                                new=AsyncMock(return_value=[{"question": "Kiến trúc có gì?", "kind": "detail"}])))
+
+    async def ask(self, request=None, snapshot=None, **kwargs):
+        from apps.backend.services.tour_chat import answer_in_area
+        return await answer_in_area(request or self.request, self.repository, self.generate,
+                                    lambda: self.details,
+                                    reply_context=snapshot or self.snapshot,
+                                    answer_cache=kwargs.pop("answer_cache", self.cache), **kwargs)
+
+    async def test_hit_rebuilds_current_sources_and_skips_generation_and_suggestions(self):
+        first = await self.ask()
+        self.assertEqual(first["answer"], self.text)
+        self.assertTrue(self.redis.entries)
+        self.source["score"] = 0.23
+        self.generate.side_effect = AssertionError("Warm hit must not call the model")
+        stages = []
+        second = await self.ask(on_status=stages.append)
+        self.assertEqual(second["answer_type"], "answered")
+        self.assertEqual(second["answer"], self.text)
+        self.assertEqual(second["sources"], [self.source])
+        self.assertEqual(second["reply_context"]["highlight_id"], 61)
+        self.assertEqual(second["follow_up_questions"], [])
+        self.assertNotIn("synthesizing", stages)
+
+    async def test_changed_content_mapping_or_snapshot_cannot_reuse_old_answer(self):
+        await self.ask()
+        old = self.text
+        self.text = "Nguồn thử nghiệm hiện chưa xác nhận tác giả."
+        variants = [
+            (self.request.model_copy(update={"heritage_id": 8}), self.snapshot),
+            (self.request, self.snapshot.model_copy(update={"scene_key": "s4"})),
+            (self.request, self.snapshot.model_copy(update={"mode": "walk"})),
+            (self.request, self.snapshot.model_copy(update={"passage_links": {"p42": {"content_hash": "v2"}}})),
+            (self.request.model_copy(update={"tour_context": self.request.tour_context.model_copy(
+                update={"narration": "completed"})}), self.snapshot),
+        ]
+        for request, snapshot in variants:
+            with self.subTest(request=request, snapshot=snapshot):
+                self.assertEqual((await self.ask(request, snapshot))["answer"], self.text)
+        self.evidence.text = self.text
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.assertNotEqual(self.text, old)
+
+    async def test_only_nfc_and_whitespace_normalization_matches_public_catalog(self):
+        import unicodedata
+        await self.ask()
+        self.generate.side_effect = AssertionError("Equivalent public question should hit")
+        equivalent = unicodedata.normalize("NFD", self.question.replace(" ", "  \n"))
+        self.assertEqual((await self.ask(self.request.model_copy(update={"message": equivalent})))["answer"], self.text)
+        self.generate.side_effect = lambda **_: json.dumps({
+            "answer_type": "answered", "answer": "Chưa có tư liệu khác.", "source_ids": ["p42"],
+        })
+        for message in (self.question.lower(), self.question[:-1], "Ai soan noi dung bia Khiem Cung Ky?"):
+            with self.subTest(message=message):
+                self.assertEqual((await self.ask(self.request.model_copy(update={"message": message})))["answer"],
+                                 "Chưa có tư liệu khác.")
+
+    async def test_history_freeform_unverified_disabled_and_web_paths_bypass(self):
+        from apps.backend.services.web_research import ResearchResult, WebEvidence
+        await self.ask()
+        self.text = "Nguồn hiện chưa xác nhận thêm chi tiết."
+        before = self.redis.calls
+        for request in (
+            self.request.model_copy(update={"conversation_context": [
+                SimpleNamespace(model_dump=lambda: {"role": "user", "content": "Câu hỏi trước"})]}),
+            self.request.model_copy(update={"message": "Tôi là An, hãy trả lời riêng cho tôi"}),
+        ):
+            self.assertEqual((await self.ask(request))["answer"], self.text)
+        self.assertEqual((await self.ask(answer_cache=None))["answer"], self.text)
+        for result in (ResearchResult(status="unavailable"), ResearchResult(status="not_found"),
+                       ResearchResult((WebEvidence("w1", "Tư liệu web", "Web", "https://example.org", "lang-tu-duc"),),
+                                      status="available")):
+            self.research.return_value = result
+            self.assertIn(self.text, (await self.ask())["answer"])
+        self.assertEqual(self.redis.calls, before)
+        self.research.return_value = ResearchResult()
+        from apps.backend.services.tour_chat import answer_in_area
+        await answer_in_area(self.request, self.repository, self.generate, lambda: SimpleNamespace(truncated=False),
+                             answer_cache=self.cache)
+        self.assertEqual(self.redis.calls, before)
+
+    async def test_bad_cached_citations_or_scope_fall_through_to_normal_answer(self):
+        await self.ask()
+        key = next(iter(self.redis.entries))
+        for answer, ids in ((self.text, ["unknown"]), ("Xem https://example.org để biết thêm.", ["p42"]), ("[123456]", ["p42"])):
+            with self.subTest(answer=answer, ids=ids):
+                self.redis.entries[key] = (json.dumps({"version": 1, "answer": answer, "source_ids": ids}), self.redis.now + 100)
+                self.assertEqual((await self.ask())["answer"], self.text)
+                self.assertEqual((await self.ask())["answer_type"], "answered")
+
+    async def test_rejected_and_truncated_answers_never_populate_cache(self):
+        for payload in (
+            {"answer_type": "answered", "answer": self.text, "source_ids": ["unknown"]},
+            {"answer_type": "insufficient_evidence", "answer": "Không biết.", "source_ids": []},
+        ):
+            self.generate.side_effect = None
+            self.generate.return_value = json.dumps(payload)
+            self.assertEqual((await self.ask())["answer_type"], "insufficient_evidence")
+            self.assertFalse(self.redis.entries)
+        self.details.truncated = True
+        self.generate.return_value = json.dumps({"answer_type": "answered", "answer": self.text, "source_ids": ["p42"]})
+        self.assertEqual((await self.ask())["answer_type"], "insufficient_evidence")
+        self.assertFalse(self.redis.entries)
+
+    async def test_graph_source_metadata_and_evidence_order_invalidate_but_scores_do_not(self):
+        self.snapshot.passage_links["p87"] = {"content_hash": "approved-other"}
+        other = SimpleNamespace(id="p87", text="Tư liệu thử nghiệm thứ hai.", active_area_id="lang-tu-duc",
+                                to_source=lambda: {"passage_id": "p87", "doc": "Nguồn hai"})
+        self.result.evidence.append(other)
+        await self.ask()
+        self.text = "Đáp án mới từ cùng bộ nguồn thử nghiệm."
+        self.result.evidence.reverse()
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.text = "Đáp án khi nguồn vừa đổi URL."
+        self.source["url"] = "https://example.org/bia-v2"
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.text = "Đáp án khi có liên kết đồ thị đã xác minh."
+        self.result.graph_context = [{"source_passage_ids": ["p42"], "relation": "Liên kết thử nghiệm"}]
+        self.assertEqual((await self.ask())["answer"], self.text)
+
+    async def test_redis_failure_falls_back_and_cancellation_does_not_generate(self):
+        from redis.exceptions import ConnectionError
+        self.redis.error = ConnectionError("private")
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.assertFalse(self.redis.entries)
+        self.redis.error = None
+        self.cache = type(self.cache)(self.redis, revision="test-tour-v1")
+        waiting = asyncio.Event()
+
+        async def blocked_get(_key):
+            waiting.set()
+            await asyncio.Event().wait()
+
+        self.redis.get = blocked_get
+        task = asyncio.create_task(self.ask())
+        await waiting.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.redis.entries)
+
+
 class FollowupRewriteTests(unittest.TestCase):
     def test_prior_users_exclude_assistant_answers(self):
         from apps.backend.ai.answering.conversation import (

@@ -25,18 +25,24 @@ chưa chạy đánh giá retrieval/model thật. Không commit, push, migrate ha
 - Chỉ nhánh được trả lời thành công mới vào bộ nhớ tối đa 32 ID của phiên; gợi ý
   lọc những ID này. Lỗi, từ chối, timeout không đánh dấu đã kể. Người dùng vẫn
   có thể gõ yêu cầu nhắc lại. Không bảo đảm chống mọi lặp ngữ nghĩa trong chat tự do.
-- Reload, mở hội thoại mới, đổi tài khoản/di sản reset bộ nhớ nhánh. Lịch sử
-  tài khoản giữ cơ chế cũ; việc khôi phục chat không phục hồi tiến trình tour.
+- Bộ nhớ nhánh đã kể vẫn reset khi reload/mở hội thoại mới/đổi tài khoản/di sản;
+  khôi phục lịch sử chat không phục hồi tiến trình tour. Bổ sung cục bộ 30/11:
+  chat theo tour có cơ chế lưu/khôi phục riêng (khách localStorage 7 ngày không
+  hoạt động, tài khoản current từ DB); đổi scene không reset hội thoại.
 - Narration chỉ `completed` khi có `ended` và các khoảng `audio.played` phủ ít
   nhất 98% thời lượng. Skip là `skipped`; tua cuối/ghé cảnh không đồng nghĩa đã
   phát hết. Playback không chứng minh người dùng nghe hoặc hiểu nội dung.
 - Một request đang chạy mỗi widget. Client hết chờ sau 35 giây, không tự retry;
   thông báo yêu cầu cũ có thể đã được server xử lý. Không có exactly-once guarantee.
-- Nguồn hiển thị trong overlay, chỉ cho phép URL an toàn. Chat structured dùng
-  `/api/chat/message` để nối đúng API lưu hội thoại; `/api/chat` cũ vẫn giữ nguyên.
+- Nguồn hiển thị trong overlay, chỉ cho phép URL an toàn. Bổ sung cục bộ 30/11:
+  tour đã đăng nhập dùng `/api/chat/message/stream` để lưu rồi trả kết quả;
+  khách/standalone dùng stream transient. Các route legacy vẫn giữ nguyên.
 
 Contract chi tiết: [`apps/backend/CHAT_API.md`](../apps/backend/CHAT_API.md).
-Không đổi retrieval strategy, model, embedding, database schema, camera hay dependency.
+Không đổi retrieval strategy, model, embedding, camera hay dependency. Đợt lưu/
+khôi phục 30/11 có migration nháp `is_current` chưa chạy; backend đã kiểm thử
+cô lập (56/58 qua, hai lỗi baseline) và kiểm tra service trên PostgreSQL tạm qua.
+Chưa nghiệm thu triển khai thật; xem [`chat-conversation-mvp.md`](chat-conversation-mvp.md#7-kế-hoạch-và-tiến-độ-triển-khai).
 
 ## 2. Đối chiếu dữ liệu pilot
 

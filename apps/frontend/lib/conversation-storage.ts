@@ -1,4 +1,64 @@
 import { buildApiUrl } from "./api";
+import type { Message } from "../features/chat/types";
+
+export const GUEST_CHAT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const GUEST_PREFIX = "heritage:guest-chat:v1:";
+const MAX_GUEST_BYTES = 1024 * 1024;
+
+export interface GuestConversation {
+  version: 1;
+  scope: string;
+  generation: string;
+  lastActivityAt: number;
+  messages: Message[];
+}
+
+export function guestConversationKey(scope: string): string {
+  return `${GUEST_PREFIX}${encodeURIComponent(scope)}`;
+}
+
+/** Reads never refresh inactivity. Storage access errors are visible to the caller. */
+export function readGuestConversation(
+  storage: Pick<Storage, "getItem" | "removeItem">,
+  scope: string,
+  now = Date.now(),
+): GuestConversation | null {
+  const key = guestConversationKey(scope);
+  const raw = storage.getItem(key);
+  if (!raw) return null;
+  let value: GuestConversation | null = null;
+  try {
+    const data = JSON.parse(raw) as GuestConversation;
+    if (raw.length * 2 <= MAX_GUEST_BYTES && data?.version === 1 && data.scope === scope
+        && isConversationId(data.generation) && Number.isFinite(data.lastActivityAt)
+        && data.lastActivityAt > 0 && now - data.lastActivityAt < GUEST_CHAT_TTL_MS
+        && Array.isArray(data.messages) && data.messages.every((message) =>
+          message && isConversationId(message.id) && ["user", "assistant"].includes(message.role)
+          && typeof message.content === "string" && message.content.length <= 100_000
+          && (message.sources === undefined || (Array.isArray(message.sources) && message.sources.every((source) => source && typeof source === "object")))
+          && (message.followUpQuestions === undefined || (Array.isArray(message.followUpQuestions) && message.followUpQuestions.every((item) => typeof item === "string")))
+          && (message.createdAt === undefined || (typeof message.createdAt === "string" && Number.isFinite(Date.parse(message.createdAt))))
+          && (message.replyContext === undefined || (message.replyContext && typeof message.replyContext === "object"))
+        )) value = data;
+  } catch {
+    // Invalid JSON is not a usable conversation; do not send it to the model.
+  }
+  if (!value) storage.removeItem(key);
+  return value;
+}
+
+export function saveGuestConversation(storage: Pick<Storage, "setItem">, conversation: GuestConversation): void {
+  const raw = JSON.stringify(conversation);
+  if (raw.length * 2 > MAX_GUEST_BYTES) {
+    throw new Error("Lịch sử khách vượt giới hạn lưu 1 MiB mỗi tour. Hãy bắt đầu cuộc trò chuyện mới.");
+  }
+  storage.setItem(guestConversationKey(conversation.scope), raw);
+}
+
+export function clearGuestConversations(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
+  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+  for (const key of keys) if (key?.startsWith(GUEST_PREFIX)) storage.removeItem(key);
+}
 
 export function isConversationId(value: unknown): value is string {
   return (
@@ -48,6 +108,8 @@ export interface ConversationHistoryOptions {
   method?: "GET" | "DELETE";
   limit?: number;
   offset?: number;
+  latest?: boolean;
+  before?: string;
 }
 
 export interface ConversationHistoryDependencies {
@@ -75,6 +137,11 @@ export function requestConversationHistory(
   const query = new URLSearchParams();
   if (options.limit !== undefined) query.set("limit", String(options.limit));
   if (options.offset !== undefined) query.set("offset", String(options.offset));
+  if (options.latest) query.set("latest", "true");
+  if (options.before !== undefined) {
+    if (!isConversationId(options.before)) throw new Error("Mốc lịch sử không hợp lệ.");
+    query.set("before", options.before);
+  }
 
   const queryString = query.toString();
   return (dependencies.fetchImpl ?? fetch)(

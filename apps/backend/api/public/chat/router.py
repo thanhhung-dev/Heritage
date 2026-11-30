@@ -21,12 +21,13 @@ from apps.backend.common.search.opensearch import PassageStore, SearchError
 from apps.backend.ai.retrieval.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
 from apps.backend.services.tour_chat import TourChatError, answer_in_area
+from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
 
 log = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(lifespan=answer_cache_lifespan)
 
 
 async def get_repository():
@@ -58,7 +59,9 @@ async def chat(req: ChatRequest, request: Request, repository: PassageRepository
         timeout = chat_timeout_seconds()
         try:
             async with abort_llama_on_disconnect(request):
-                response = await asyncio.wait_for(_chat(req, repository), timeout=timeout)
+                response = await asyncio.wait_for(_chat(
+                    req, repository, answer_cache=getattr(request.app.state, "answer_cache", None),
+                ), timeout=timeout)
         except TimeoutError:
             raise HTTPException(504, f"AI phản hồi quá thời gian chờ {timeout:g} giây.") from None
         observation.update(output=response.model_dump(), metadata={
@@ -69,12 +72,14 @@ async def chat(req: ChatRequest, request: Request, repository: PassageRepository
         return response
 
 
-async def _chat(req: ChatRequest, repository: PassageRepository):
+async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=None,
+                answer_cache: RedisAnswerStore | None = None):
     if req.active_area_id:
         context = await validated_tour_context(req)
         try:
             return ChatResponse(**await answer_in_area(
                 req, repository, generate_response, get_generation_details, reply_context=context,
+                on_status=on_status, answer_cache=answer_cache,
             ))
         except TourChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None

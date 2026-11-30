@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
+
+log = logging.getLogger(__name__)
 
 # Project root
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -68,6 +72,18 @@ def chat_timeout_seconds(environ: Mapping[str, str] | None = None) -> float:
     except ValueError:
         raise ValueError("CHAT_TIMEOUT_SECONDS must be a finite positive number of seconds.") from None
     return timeout
+
+
+def answer_cache_revision(environ: Mapping[str, str] | None = None) -> str | None:
+    """Opt in only with a release revision; invalid cache config never stops chat."""
+    env = os.environ if environ is None else environ
+    errors: list[str] = []
+    enabled = _boolean(env, "ANSWER_CACHE_ENABLED", False, errors)
+    revision = env.get("ANSWER_CACHE_REVISION", "").strip()
+    if errors or (enabled and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", revision)):
+        log.warning("answer_cache_config_invalid")
+        return None
+    return revision if enabled else None
 
 
 def _is_http_url(value: str) -> bool:

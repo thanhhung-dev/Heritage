@@ -1,4 +1,5 @@
 /** Authentication utilities for token storage and management. */
+import { clearGuestConversations } from './conversation-storage';
 
 export interface User {
   account_id: string;
@@ -34,7 +35,9 @@ function notifyAuthChange(): void {
  */
 export function setAuthTokens(tokens: AuthTokens): void {
   if (typeof window === 'undefined') return;
-  
+
+  // Guest chat is never imported into the account or resurrected on logout.
+  clearGuestConversations(localStorage);
   localStorage.setItem(TOKEN_KEY, tokens.access_token);
   localStorage.setItem(USER_KEY, JSON.stringify(tokens.user));
   notifyAuthChange();

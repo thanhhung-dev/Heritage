@@ -14,6 +14,8 @@ export interface ChatContextMessage {
 
 export interface ChatMessageRequest {
   message: string;
+  conversation_id?: string;
+  start_new?: boolean;
   conversation_context?: ChatContextMessage[];
   recent_suggestions?: string[];
   active_area_id?: string;
@@ -25,6 +27,7 @@ export interface ChatMessageRequest {
 
 export interface ChatReply {
   messageId: string;
+  conversationId?: string;
   answer: string;
   sources: Source[];
   followUpQuestions: string[];
@@ -57,6 +60,8 @@ export interface ConversationHistory {
   activeAreaId: string | null;
   messages: Message[];
   totalMessages: number;
+  hasMore: boolean;
+  before: string | null;
 }
 
 /**
@@ -192,12 +197,16 @@ export async function sendChatMessageWithProgress(
   request: ChatMessageRequest,
   onProgress: (stage: ChatProgressStage) => void,
   signal?: AbortSignal,
+  persisted = false,
 ): Promise<ChatReply> {
-  const response = await apiFetch("/chat/stream", {
+  const token = getAccessToken();
+  if (persisted && !token) throw new ChatApiError("Bạn cần đăng nhập để lưu hội thoại.", 401);
+  const { conversation_context, ...ownedRequest } = request;
+  const response = await apiFetch(persisted ? "/chat/message/stream" : "/chat/stream", {
     method: "POST",
-    body: JSON.stringify(request),
+    body: JSON.stringify(persisted ? ownedRequest : request),
     headers: { Accept: "text/event-stream" },
-  }, { accessToken: getAccessToken(), signal }, API_BASE_URL);
+  }, { accessToken: token, signal }, API_BASE_URL);
   if (!response.ok) await parseApiResponse(response);
   if (!response.body) throw new ChatApiError("Máy chủ không mở luồng trạng thái xử lý.", 502);
 
@@ -229,7 +238,25 @@ export async function sendChatMessageWithProgress(
   } finally {
     reader.releaseLock();
   }
-  return chatReplyFrom(result, request);
+  if (persisted && (!isRecord(result) || !isConversationId(result.conversation_id) || !isConversationId(result.message_id))) {
+    throw new ChatApiError("Máy chủ chưa xác nhận đã lưu hội thoại.", 502);
+  }
+  return {
+    ...chatReplyFrom(result, request),
+    ...(persisted && isRecord(result) ? { conversationId: String(result.conversation_id) } : {}),
+  };
+}
+
+export async function getCurrentConversation(heritageId: number, activeAreaId: string, signal?: AbortSignal): Promise<ConversationSummary | null> {
+  const token = getAccessToken();
+  if (!token) throw new ChatApiError("Bạn cần đăng nhập để khôi phục hội thoại.", 401);
+  const query = new URLSearchParams({ heritage_id: String(heritageId), active_area_id: activeAreaId });
+  const response = await apiFetch(`/chat/conversations/current?${query}`, {}, { accessToken: token, signal }, API_BASE_URL);
+  const data = await parseApiResponse<{ conversation: ConversationSummary | null }>(response);
+  if (!isRecord(data) || (data.conversation !== null && (!isRecord(data.conversation) || !isConversationId(data.conversation.id)))) {
+    throw new ChatApiError("Hội thoại hiện hành không đúng định dạng.", 502);
+  }
+  return data.conversation;
 }
 
 export async function listConversations(signal?: AbortSignal): Promise<ConversationSummary[]> {
@@ -239,8 +266,12 @@ export async function listConversations(signal?: AbortSignal): Promise<Conversat
   return data.filter((row): row is ConversationSummary => isRecord(row) && isConversationId(row.id) && typeof row.title === "string");
 }
 
-export async function getConversationHistory(id: string, signal?: AbortSignal, offset = 0): Promise<ConversationHistory> {
-  const response = await requestConversationHistory(API_BASE_URL, { id, limit: 100, offset }, { accessToken: getAccessToken(), signal });
+export async function getConversationHistory(
+  id: string, signal?: AbortSignal, page: number | { latest: true; before?: string } = 0,
+): Promise<ConversationHistory> {
+  const response = await requestConversationHistory(API_BASE_URL, { id, limit: 100,
+    ...(typeof page === "number" ? { offset: page } : page),
+  }, { accessToken: getAccessToken(), signal });
   const data = await parseApiResponse<Record<string, unknown>>(response);
 
   if (!isRecord(data) || data.id !== id || !Array.isArray(data.messages) || typeof data.total_messages !== "number") {
@@ -258,6 +289,8 @@ export async function getConversationHistory(id: string, signal?: AbortSignal, o
       content: row.content,
       sources: sourcesFrom(row.sources),
       createdAt: typeof row.created_at === "string" ? row.created_at : undefined,
+      followUpQuestions: Array.isArray(row.follow_up_questions)
+        ? row.follow_up_questions.filter((item): item is string => typeof item === "string").slice(0, 3) : [],
       ...outcomeFrom(row),
     };
   });
@@ -267,6 +300,8 @@ export async function getConversationHistory(id: string, signal?: AbortSignal, o
     activeAreaId: typeof data.active_area_id === "string" ? data.active_area_id : null,
     messages,
     totalMessages: data.total_messages,
+    hasMore: data.has_more === true,
+    before: isConversationId(data.before) ? data.before : null,
   };
 }
 

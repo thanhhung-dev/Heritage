@@ -5,6 +5,8 @@ import asyncio
 import json
 import logging
 import re
+import time
+import unicodedata
 from collections.abc import Callable
 
 from apps.backend.ai.answering.conversation import (
@@ -12,6 +14,7 @@ from apps.backend.ai.answering.conversation import (
     dialogue_turns, is_dialogue_question, is_social_turn, prior_user_questions, visible_answer,
 )
 from apps.backend.common.config import chat_timeout_seconds
+from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.tour_follow_ups import propose_follow_ups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
@@ -34,12 +37,13 @@ log = logging.getLogger(__name__)
 async def answer_in_area(
     request, repository, generate, generation_details, *, reply_context=None,
     on_status: Callable[[str], None] | None = None,
+    answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
     timeout = chat_timeout_seconds()
     try:
         return await asyncio.wait_for(
             _answer_in_area(request, repository, generate, generation_details,
-                            reply_context=reply_context, on_status=on_status),
+                            reply_context=reply_context, on_status=on_status, answer_cache=answer_cache),
             timeout=timeout,
         )
     except TimeoutError as error:
@@ -49,6 +53,7 @@ async def answer_in_area(
 async def _answer_in_area(
     request, repository, generate, generation_details, *, reply_context=None,
     on_status: Callable[[str], None] | None = None,
+    answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
     suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
     area = resolve_area(request.active_area_id)
@@ -137,6 +142,7 @@ async def _answer_in_area(
         graph_context = result.graph_context
 
     web_evidence = ()
+    research_status = "disabled"
     if not social and destination is None and not is_dialogue_question(question):
         research_options = {"on_status": on_status} if on_status is not None else {}
         research = await research_heritage(
@@ -146,6 +152,7 @@ async def _answer_in_area(
             **research_options,
         )
         web_evidence = research.evidence
+        research_status = research.status
     if unmapped_marker and not web_evidence:
         return response(scoped_missing(area), "insufficient_evidence")
 
@@ -184,6 +191,62 @@ async def _answer_in_area(
             "scene_title": reply_context.scene_title,
             "highlight_title": reply_context.highlight_title,
         }, ensure_ascii=False)
+
+    def grounded(answer):
+        cited = grounded_source_ids(answer.source_ids, ids)
+        spoken = visible_answer(answer.answer)
+        if (spoken and cited and not story_evidence_missing
+                and (not story or set(story.source_ids) <= set(cited))
+                and allowed_tour_output(spoken, "answered", area)):
+            return spoken, cited
+        return None
+
+    fingerprint = None
+    public_story = None
+    if answer_cache is not None:
+        cache_question = " ".join(unicodedata.normalize("NFC", question).split())
+        if reply_context and request.tour_context and request.heritage_id:
+            public_story = next((item for item in guide_stories(
+                area.id, reply_context.scene_title, reply_context.highlight_title,
+            ) if " ".join(unicodedata.normalize("NFC", item.question).split()) == cache_question
+                and (reply_context.story_id is None or item.id == reply_context.story_id)), None)
+        if history:
+            bypass = "history"
+        elif not reply_context or not request.tour_context or not request.heritage_id:
+            bypass = "unverified_context"
+        elif social or destination is not None or is_dialogue_question(question) or not public_story:
+            bypass = "not_public_question"
+        elif web_evidence or research_status not in {"disabled", "not_needed"}:
+            bypass = "web_research"
+        elif (not evidence or story_evidence_missing or not set(public_story.source_ids) <= ids
+              or any(item.to_source().get("source_type") == "web" for item in evidence)):
+            bypass = "missing_internal_evidence"
+        else:
+            bypass = None
+            fingerprint = {
+                "question": cache_question, "language": "vi", "use_rag": request.use_rag,
+                "heritage_id": request.heritage_id, "area": area.id,
+                "snapshot": reply_context.model_dump(mode="json"),
+                "passage_links": reply_context.passage_links,
+                "public_story": public_story.model_dump(mode="json"),
+                "scene_hint": scene_hint, "viewing_context": viewing_context,
+                "context": context, "graph": accepted_graph,
+                "evidence": [{"id": str(item.id), "text": item.text,
+                              "source": {key: value for key, value in item.to_source().items() if key != "score"}}
+                             for item in evidence],
+            }
+            started = time.perf_counter()
+            cached = await answer_cache.load(fingerprint)
+            checked = grounded(cached) if cached and set(cached.source_ids) <= ids else None
+            if checked and not set(public_story.source_ids) <= set(checked[1]):
+                checked = None
+            log.info("answer_cache_lookup outcome=%s seconds=%.4f",
+                     "hit" if checked else "rejected" if cached else "miss", time.perf_counter() - started)
+            if checked:
+                spoken, cited = checked
+                return response(spoken, "answered", [item.to_source() for item in evidence if str(item.id) in cited])
+        if bypass:
+            log.info("answer_cache_bypass reason=%s", bypass)
 
     def infer(suffix: str = ""):
         asked = question if not suffix else f"{question}\n\n{suffix}"
@@ -259,13 +322,18 @@ async def _answer_in_area(
         return abstain("insufficient_evidence")
 
     if answer.answer_type == "answered":
-        cited = grounded_source_ids(answer.source_ids, ids)
-        spoken = visible_answer(answer.answer)
-        story_uncited = bool(story and not set(story.source_ids) <= set(cited))
-        if not spoken:
+        checked = grounded(answer)
+        if not visible_answer(answer.answer):
             return abstain("empty_answer")
-        if cited and not story_uncited and allowed_tour_output(spoken, "answered", area):
+        if checked:
+            spoken, cited = checked
             sources = [item.to_source() for item in evidence if str(item.id) in cited]
+            if (fingerprint is not None and set(public_story.source_ids) <= set(cited)
+                    and len(cited) <= 8 and all(len(value) <= 200 for value in cited)):
+                started = time.perf_counter()
+                stored = await answer_cache.save(fingerprint, CachedAnswer(version=1, answer=spoken, source_ids=cited))
+                log.info("answer_cache_write outcome=%s seconds=%.4f",
+                         "stored" if stored else "skipped", time.perf_counter() - started)
             questions = await propose_follow_ups(
                 question=question, answer=spoken, area=area, focus=focus.title if focus else "",
                 dialogue=dialogue, recent_suggestions=request.recent_suggestions,
