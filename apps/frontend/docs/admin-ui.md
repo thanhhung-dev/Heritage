@@ -89,3 +89,11 @@ Set `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
 `R2_KNOWLEDGE_BUCKET`, and `R2_HERITAGE_BUCKET` in the frontend server environment
 (`.env.local` locally), then restart Next.js. `R2_BUCKET` is a fallback knowledge
 bucket name. These variables must never use a `NEXT_PUBLIC_` prefix or be committed.
+
+The bucket integration was verified with 20 targeted tests and live R2 folder
+checks in both buckets. Unique disposable folders were created, renamed and
+deleted; attempts to change populated folders or bucket roots were rejected.
+The browser check exercised User sign-in → Admin login → Dashboard, both main
+screens, and create/rename/delete dialogs in each screen. All disposable test
+markers were removed afterward. Authentication in the isolated browser preview
+used a fixture identity API; R2 listings and folder operations used the real buckets.

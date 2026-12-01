@@ -67,7 +67,7 @@ export async function withR2Folders<T>(space: R2Space, signal: AbortSignal, acti
       const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: 2 }), { abortSignal: signal });
       return { keys: (page.Contents ?? []).flatMap(object => object.Key ? [{ key: object.Key, size: object.Size ?? 0 }] : []), truncated: page.IsTruncated === true };
     },
-    async put(key) { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: '', ContentType: 'application/x-directory', IfNoneMatch: '*' }), { abortSignal: signal }); },
+    async put(key) { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: new Uint8Array(0), ContentLength: 0, ContentType: 'application/x-directory', IfNoneMatch: '*' }), { abortSignal: signal }); },
     async remove(key) { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }); },
   };
   try { return await action(store); } finally { client.destroy(); }

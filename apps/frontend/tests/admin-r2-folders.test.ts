@@ -32,6 +32,11 @@ test('bucket root, populated folders, malformed paths and existing destinations 
   await assert.rejects(renameFolder(store,'empty/','target'),folderError(409));
   for(const name of ['../bad','a/b','..',' name','bad\nname']) await assert.rejects(createFolder(store,'',name),folderError(400));
   await assert.rejects(deleteFolder(store,'../'),folderError(400));
+  await assert.rejects(deleteFolder(store,'folder/document.md'),folderError(400));
+  objects.set('payload/',9);
+  await assert.rejects(deleteFolder(store,'payload/'),folderError(409));
+  const truncated: FolderStore = { ...store, list: async () => ({keys:[{key:'empty/',size:0}],truncated:true}) };
+  await assert.rejects(deleteFolder(truncated,'empty/'),folderError(409));
   assert.equal(objects.get('folder/document.md'),5);
 });
 test('failed rename rolls back its empty destination and preserves source', async () => {
@@ -48,6 +53,9 @@ test('folder API verifies both session and workspace-specific manage permission'
   const request=(space:string,auth=true)=>new Request('http://localhost/api/admin/r2/folders',{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer token'}:{})},body:JSON.stringify({space,parent:'',name:'test'})});
   assert.equal((await handler(request('knowledge',false))).status,401);
   assert.equal((await handler(request('heritage'))).status,403);
+  assert.equal(calls,0);
+  const readonly=createFolderHandler({verify:async()=>({...admin,user:{...admin.user,permissions:['admin.access','knowledge.read','storage.read']}}),execute:async(_space,_signal,action)=>{calls++;return action(store);}});
+  assert.equal((await readonly(request('knowledge'))).status,403);
   assert.equal(calls,0);
   assert.equal((await handler(request('knowledge'))).status,201);
   assert.equal(calls,1);
