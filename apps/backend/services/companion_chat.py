@@ -94,9 +94,6 @@ async def answer_as_companion(
                 retrieval_failed = True
                 log.warning("companion_retrieval_failed error_type=%s", type(error).__name__)
         names = area.names if area else ()
-        # Biographical sources need not contain the full mausoleum name.
-        if area and area.title.startswith("Lăng "):
-            names = (*names, area.title.removeprefix("Lăng "))
         evidence, context = _assemble_evidence(evidence, ())
         focus = (reply_context.highlight_title or "") if reply_context and reply_context.highlight_id else ""
         if on_status:

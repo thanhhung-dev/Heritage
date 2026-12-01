@@ -171,7 +171,7 @@ def generate_response_with_details(
         messages = [{"role": "system", "content": GRADE_SYSTEM},
                     {"role": "user", "content": f"Yêu cầu: {question}\nNguồn: {context}"}]
         schema = GRADE_SCHEMA
-        max_tokens = min(max_tokens, 256)
+        max_tokens = min(max_tokens, 512)
     elif rewrite:
         messages = rewrite_messages(question, user_history or [], dialogue=dialogue)
         schema = None

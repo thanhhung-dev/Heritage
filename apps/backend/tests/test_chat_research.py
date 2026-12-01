@@ -99,7 +99,8 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_general_web_research_does_not_require_a_tour(self):
         def generate(**kwargs):
-            return json.dumps({'coverage': 'none', 'queries': ['Vua Tự Đức con ruột']})
+            return json.dumps({'coverage': 'sufficient' if 'WEB-test' in kwargs['context'] else 'none',
+                               'queries': ['Vua Tự Đức con ruột']})
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
@@ -157,7 +158,8 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
             result = await research_heritage('Tìm trên web vợ vua Tự Đức', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
         lookup.assert_awaited_once()
-        self.assertEqual(result.status, 'available')
+        # Search still runs, but invalid grading cannot release unverified excerpts.
+        self.assertEqual(result.status, 'not_found')
 
     async def test_standalone_lookup_extracts_sources_without_a_tour_name(self):
         import httpx
@@ -230,7 +232,8 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Vua Tự Đức có mấy người con nuôi?', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
-        self.assertEqual(result.status, 'available')
+        # Empty standalone RAG skips planning, not the post-search evidence check.
+        self.assertEqual(result.status, 'not_found')
         lookup.assert_awaited_once()
 
 

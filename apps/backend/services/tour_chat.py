@@ -157,7 +157,7 @@ async def _answer_in_area(
     if not social and destination is None and not is_dialogue_question(question):
         research_options = {"on_status": on_status} if on_status is not None else {}
         research = await research_heritage(
-            question, area.title, (*area.names, area.title.removeprefix("Lăng ")), area_id=area.id,
+            question, area.title, area.names, area_id=area.id,
             context="\n\n".join(item.text for item in evidence)[:4800],
             focus=focus.title if focus else "", generate=generate, generation_details=generation_details,
             force=force_web, **research_options,

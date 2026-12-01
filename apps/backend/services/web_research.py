@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -37,7 +38,15 @@ coverage:
 - partial: tài liệu trả lời trực tiếp được một phần, nhưng còn thiếu ý khác.
 - none: tài liệu không trả lời được ý nào đang hỏi (chỉ trùng tên nhân vật, địa điểm hoặc chủ đề liên quan vẫn tính là none).
 
-queries: tối đa 3 truy vấn tìm kiếm web ngắn gọn để tìm phần thông tin còn thiếu. Nếu câu hỏi dùng đại từ (như "ông ấy", "nơi đó"), hãy dựa vào lịch sử chat để thay bằng tên nhân vật/địa danh cụ thể. Để mảng rỗng [] nếu coverage là sufficient, out_of_scope hoặc no_retrieval.
+Đối tượng được hỏi rõ trong câu có ưu tiên hơn focus và area đang xem.
+Chỉ dùng focus/area để giải nghĩa đại từ hoặc đối tượng bị lược bỏ; không đổi câu hỏi về
+nhân vật thành câu hỏi về công trình. Không suy đoán quan hệ nhân vật–di sản chưa rõ.
+resolved_question: câu hỏi đầy đủ sau khi giải nghĩa; giữ nguyên nếu đã rõ đối tượng.
+subject_names: tối đa 4 tên/biệt danh của CHÍNH đối tượng được hỏi, không phải tên khu vực
+hay điểm đang chọn trừ khi câu hỏi thực sự hỏi đối tượng đó. Không bịa biệt danh.
+Nếu không xác định chắc chắn đối tượng thì để subject_names rỗng, không tự đoán.
+Khi nguồn rỗng, coverage vẫn là none cho câu hỏi cần tra cứu và vẫn tạo truy vấn.
+queries: tối đa 3 truy vấn hoàn chỉnh, độc lập, tìm kiếm web ngắn gọn để tìm phần thông tin còn thiếu. Nếu câu hỏi dùng đại từ (như "ông ấy", "nơi đó"), hãy dựa vào lịch sử chat để thay bằng tên nhân vật/địa danh cụ thể. Để mảng rỗng [] nếu coverage là sufficient, out_of_scope hoặc no_retrieval.
 /no_think"""
 
 GRADE_SCHEMA = {
@@ -47,13 +56,15 @@ GRADE_SCHEMA = {
             "type": "string",
             "enum": ["sufficient", "partial", "none", "out_of_scope", "no_retrieval"],
         },
+        "resolved_question": {"type": "string"},
+        "subject_names": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
         "queries": {
             "type": "array",
             "items": {"type": "string"},
             "maxItems": 3,
         },
     },
-    "required": ["coverage", "queries"],
+    "required": ["coverage", "queries", "resolved_question", "subject_names"],
     "additionalProperties": False,
 }
 
@@ -77,6 +88,8 @@ class WebEvidence:
 class EvidenceAssessment:
     coverage: str
     queries: tuple[str, ...] = ()
+    resolved_question: str = ""
+    subject_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -120,6 +133,50 @@ def _short_focus(value: str) -> str:
     title = re.split(r"\s+[–—|:]\s+", value.strip(), maxsplit=1)[0]
     aliases = re.findall(r"[（(]([^）)]{2,80})[）)]", title)
     return aliases[0].strip() if aliases else title[:120]
+
+
+def _relevant_excerpt(text: str, queries: list[str], budget: int = 1100) -> str:
+    """Rank overlapping text windows before spending the evidence budget.
+
+    Query terms that occur throughout the page carry less weight than terms
+    specific to a passage. Retain original text and neighboring sentences.
+    """
+    paragraphs = [part.strip() for part in re.split(r"\n+|(?<=[.!?])\s+", text) if part.strip()]
+    windows = []
+    for paragraph in paragraphs:
+        words = paragraph.split()
+        chunk = []
+        for word in words:
+            if chunk and len(" ".join(chunk)) + len(word) + 1 > 500:
+                windows.append(" ".join(chunk))
+                chunk = chunk[-12:]
+            chunk.append(word)
+        if chunk:
+            windows.append(" ".join(chunk))
+    if not windows:
+        return ""
+    tokens = [set(normalized(window).split()) for window in windows]
+    query_terms = set(normalized(" ".join(queries)).split())
+    weights = {term: math.log(1 + len(windows) / (1 + sum(term in row for row in tokens)))
+               for term in query_terms}
+    scores = [sum(weights[term] for term in query_terms & row) / (1 + len(row) / 100)
+              for row in tokens]
+    chosen = set()
+    used = 0
+    for index in sorted(range(len(windows)), key=lambda i: (-scores[i], i)):
+        if scores[index] <= 0:
+            continue
+        # A neighboring window preserves context when a paragraph uses pronouns.
+        for candidate in (index, index - 1, index + 1):
+            if candidate < 0 or candidate >= len(windows) or candidate in chosen:
+                continue
+            cost = len(windows[candidate]) + (3 if chosen else 0)
+            if used + cost <= budget:
+                chosen.add(candidate)
+                used += cost
+    if not chosen:
+        return ""
+    return " … ".join(windows[i] for i in sorted(chosen))
 
 
 async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> ResearchResult:
@@ -171,12 +228,9 @@ async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> Resear
                 continue
             if (names and not _mentions(text, names)) or (focus and not _mentions(text, (focus,))):
                 continue
-            # Keep the excerpt near the first identity mention, not page navigation.
-            paragraphs = [p.strip() for p in text.splitlines() if p.strip()]
-            start = next((i for i, p in enumerate(paragraphs) if _mentions(p, (focus,) if focus else names)), 0)
-            excerpt = " ".join(paragraphs[start:])[:1100]
-            if len(excerpt) == 1100:
-                excerpt = excerpt.rsplit(" ", 1)[0] + "…"
+            excerpt = _relevant_excerpt(text, queries)
+            if not excerpt:
+                continue
             evidence.append(WebEvidence("WEB-" + hashlib.sha256(url.encode()).hexdigest()[:20],
                                         excerpt, candidates[url], url, area_id))
             if len(evidence) == 3:
@@ -189,24 +243,33 @@ async def assess_evidence(
     generate, generation_details,
 ) -> EvidenceAssessment:
     """Evaluate answer coverage independently of whether a web provider is configured."""
-    if not context.strip():
+    if not context.strip() and not (area_title or focus):
         return EvidenceAssessment("none")
 
     def grade():
         raw = generate(
             question=json.dumps({"question": question, "area": area_title, "focus": focus}, ensure_ascii=False),
-            context=context[:4800], research_grade=True, max_tokens=256,
+            context=context[:4800], research_grade=True, max_tokens=512,
         )
         if generation_details().truncated:
             raise ValueError("Truncated grade")
         data = json.loads(raw)
         if (not isinstance(data, dict) or data.get("coverage") not in
-                {"sufficient", "partial", "none", "out_of_scope"}
+                {"sufficient", "partial", "none", "out_of_scope", "no_retrieval"}
                 or not isinstance(data.get("queries"), list)
                 or not all(isinstance(query, str) for query in data["queries"])):
             raise ValueError("Invalid grade")
         queries = tuple(dict.fromkeys(query.strip()[:400] for query in data["queries"] if query.strip()))[:3]
-        return EvidenceAssessment(data["coverage"], queries)
+        resolved = data.get("resolved_question", "")
+        subjects = data.get("subject_names", [])
+        if (not isinstance(resolved, str) or not isinstance(subjects, list)
+                or not all(isinstance(name, str) for name in subjects)):
+            raise ValueError("Invalid subject plan")
+        subjects = tuple(dict.fromkeys(name.strip()[:120] for name in subjects if name.strip()))[:4]
+        coverage = data["coverage"]
+        if not context.strip() and coverage in {"sufficient", "partial"}:
+            coverage = "none"
+        return EvidenceAssessment(coverage, queries, resolved.strip()[:400], subjects)
 
     try:
         result = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
@@ -234,7 +297,8 @@ async def research_heritage(
         return ResearchResult(status="unavailable")
     focus_name = _short_focus(focus) if focus else ""
     context_key = hashlib.sha256(context[:4800].encode("utf-8")).hexdigest()
-    key = (area_id, normalized(question), normalized(focus_name), context_key, "vi", domains, force)
+    key = (area_id, area_title, aliases, assessment, normalized(question),
+           normalized(focus_name), context_key, "vi", domains, force)
     now = time.monotonic()
     cached = _CACHE.get(key)
     if cached and cached[0] > now:
@@ -246,21 +310,35 @@ async def research_heritage(
             question, context=context, area_title=area_title, focus=focus_name,
             generate=generate, generation_details=generation_details,
         )
-        if coverage.coverage == "out_of_scope" or (coverage.coverage == "sufficient" and not force):
+        if coverage.coverage in {"out_of_scope", "no_retrieval"} or (coverage.coverage == "sufficient" and not force):
             return ResearchResult(status="not_needed")
         queries = list(dict.fromkeys(
-            f"{area_title} {focus_name} {query}".strip()[:400]
+            query.strip()[:400]
             for query in coverage.queries
         ))[:3]
         if not queries:
-            queries = [f"{area_title} {focus_name} {question}".strip()[:400]]
+            queries = [(coverage.resolved_question or question).strip()[:400]]
         if on_status:
             on_status("web_search")
         result = await _lookup(
             queries, area_id=area_id,
-            names=tuple(name for name in (area_title, *aliases) if name.strip()), focus=focus_name,
+            names=coverage.subject_names, focus="",
             domains=domains, api_key=os.environ["TAVILY_API_KEY"].strip(),
         )
+        if result.evidence:
+            # Page-level identity matches cannot establish who an excerpt is about.
+            # Validate each retained excerpt against the question before any caller
+            # can cite it, including strict standalone and tour chat.
+            checks = await asyncio.gather(*(
+                assess_evidence(
+                    coverage.resolved_question or question,
+                    context=f"[Passage {item.id}]\n{item.text}", area_title=area_title, focus="",
+                    generate=generate, generation_details=generation_details,
+                ) for item in result.evidence
+            ))
+            retained = tuple(item for item, check in zip(result.evidence, checks)
+                             if check.coverage in {"sufficient", "partial"})
+            result = ResearchResult(retained, "available" if retained else "not_found")
         log.info("web_research_result coverage=%s status=%s sources=%d",
                  coverage.coverage, result.status, len(result.evidence))
         if result.evidence:
