@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.ai.answering.conversation import conversation_messages
 from apps.backend.api.public.chat.schemas import ChatRequest
-from apps.backend.services.companion_chat import answer_as_companion
-from apps.backend.services.web_research import ResearchResult, WebEvidence, research_heritage
+from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
+from apps.backend.services.web_research import EvidenceAssessment, ResearchResult, WebEvidence, research_heritage
 
 
 class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
@@ -19,6 +19,15 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
                                'https://vi.wikipedia.org/wiki/Tự_Đức', '')
         self.repository = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(evidence=[])))
         self.details = lambda: SimpleNamespace(truncated=False)
+        # These adapter tests isolate source assessment; test_chat_evidence_flow runs
+        # the real assessment orchestration with only external IO/model boundaries mocked.
+        async def assess(question, *, context, **kwargs):
+            coverage = "sufficient" if "[Passage WEB-" in context else "none"
+            return EvidenceAssessment(coverage, ("thông tin còn thiếu",))
+        self.assess = self.enterContext(patch(
+            'apps.backend.services.companion_chat.assess_evidence', AsyncMock(side_effect=assess)))
+        from apps.backend.services.web_research import _CACHE
+        self.enterContext(patch.dict(_CACHE, {}, clear=True))
         self.generate = Mock(return_value=json.dumps({'answer_type': 'answered',
             'answer': 'Vua Tự Đức không có con ruột.', 'source_ids': ['WEB-test']}))
 
@@ -123,11 +132,13 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.generate.return_value = json.dumps({'answer_type': 'answered', 'answer': 'Khẳng định chưa xác minh.',
                                                  'source_ids': ['invented']})
         with patch('apps.backend.services.companion_chat.research_heritage',
-                   AsyncMock(return_value=ResearchResult((self.web,), 'available'))):
-            result = await self.answer(ChatRequest(message='Vua Tự Đức có con không?'))
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
-        self.assertEqual(result['sources'], [])
-        self.assertNotIn('Khẳng định chưa xác minh', result['answer'])
+                   AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research, \
+             self.assertRaises(CompanionChatError) as caught:
+            await self.answer(ChatRequest(message='Vua Tự Đức có con không?'))
+        self.assertEqual(caught.exception.status, 503)
+        self.assertEqual(self.generate.call_count, 1)
+        research.assert_awaited_once()
+        self.assertNotIn('Khẳng định chưa xác minh', caught.exception.detail)
 
     async def test_explicit_search_bypasses_sufficient_coverage(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
@@ -139,7 +150,7 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         lookup.assert_awaited_once()
         self.assertEqual(result.status, 'available')
 
-    async def test_explicit_search_still_runs_if_coverage_grader_fails(self):
+    async def test_explicit_search_runs_with_empty_evidence(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
@@ -213,7 +224,7 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('không phải bằng chứng lịch sử', prompt[0]['content'])
 
 
-    async def test_empty_rag_still_searches_when_coverage_grader_returns_invalid_json(self):
+    async def test_empty_rag_searches_without_a_coverage_generation(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
@@ -221,3 +232,10 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
         self.assertEqual(result.status, 'available')
         lookup.assert_awaited_once()
+
+
+    def test_grounded_person_question_is_not_limited_to_places_and_artifacts(self):
+        prompt = conversation_messages('[Passage WEB-wife]\nTư liệu về vợ vua Tự Đức.',
+                                       'Vợ ông Tự Đức là ai?')[0]['content']
+        self.assertNotIn('Passage chỉ dùng khi câu hỏi hỏi địa điểm hoặc cổ vật đang xem', prompt)
+        self.assertIn('quan hệ gia đình', prompt)

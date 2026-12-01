@@ -58,6 +58,17 @@ It should admit uncertainty and never pretend to have browsed or verified source
   `TAVILY_API_KEY` and `WEB_RESEARCH_ENABLED=true` (the default). Explicit requests
   to search the web bypass a sufficient-coverage decision, but retain tour scope,
   approved HTTPS domains, extraction limits and the existing research deadline.
+- Grounded prompts support historical people and family relationships; they are
+  not restricted to places/artifacts unless an explicit server-owned scope applies.
+  Source coverage is assessed before answer generation, independently of web
+  availability. `sufficient` means all requested information is directly supported;
+  `partial` means at least one requested point is supported; topical overlap alone
+  is `none`. Partial/absent coverage triggers web supplementation. The same assessor
+  evaluates the assembled internal/web context before the single final-answer pass.
+  Partial evidence supports a qualified partial answer; absent evidence produces
+  `insufficient_evidence`. Invalid assessment or answer/citation output is a 503
+  service error, not evidence that retrieval found nothing. Citation failures never
+  trigger another search or generation pass. Sources are never attached by guess.
 - Web sources remain marked `source_type=web`, `verification_status=unreviewed`;
   they are never ingested into the internal knowledge base. Failed or disabled
   search is reported accurately rather than presented as successful research.
