@@ -79,3 +79,12 @@ An isolated Chrome run against the actual auth/Members routers and SQLite test
 database also passed: Admin sign-in, create account, lock, reload persistence,
 unlock, role assignment, and username/email search. At a 390px viewport the page
 had no horizontal overflow (the account table scrolls inside its container).
+
+## User-requested local administrator
+
+On 2026-12-01, an additional local ADMIN account was explicitly requested and
+provisioned through a transaction, using the existing database role and Argon2
+password hashing. The account count increased from 14 to 15; existing accounts
+were preserved. Login returned 200, authenticated Members access returned 200,
+and the verification session was revoked after the check. Credentials are not
+stored in this document or committed scripts.
