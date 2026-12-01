@@ -6,6 +6,7 @@ import type { BubbleListProps } from "@ant-design/x";
 import type { Message } from "@/features/chat/types";
 import ChatInput from "./ChatInput";
 import { ChatActions } from "./ChatActions";
+import { ChatSourceLinks } from "@/features/chat/components/ChatSourceLinks";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
 import type { ChatProgressStage } from "@/services/chatService";
 import { MilaAvatar } from "@/features/chat/components/ChatToggleButton";
@@ -47,6 +48,7 @@ export function ChatView({
       footer:
         msg.role === "assistant" ? (
           <div className={styles.assistantFooter}>
+            <ChatSourceLinks sources={msg.sources} />
             <ChatActions content={msg.content} />
             {messageIndex === messages.length - 1 && !loading && !!msg.followUpQuestions?.length && (
               <div className={styles.followUps} aria-label="Câu hỏi gợi ý">
