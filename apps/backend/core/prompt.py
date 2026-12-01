@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from apps.backend.common.config import chat_requires_sources
+from apps.backend.ai.answering.prompt import SYSTEM as COMPANION_SYSTEM
+
 NER_TYPES: tuple[str, ...] = ("người", "địa điểm", "sự kiện", "thời gian")
 
 NER_QUESTION = "Trích entity từ đoạn sau: {text}"
@@ -66,6 +69,6 @@ def user_msg(source: str, question: str) -> str:
 
 def chat_messages(source: str, question: str) -> list[dict[str, str]]:
     return [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": SYSTEM if chat_requires_sources() else COMPANION_SYSTEM},
         {"role": "user", "content": user_msg(source, question)},
     ]

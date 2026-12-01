@@ -28,6 +28,10 @@ MODULES = ("apps.backend.api.chat", "apps.backend.api.public.chat.router")
 
 
 class ScopeContractTests(unittest.TestCase):
+    def setUp(self):
+        # These assertions exercise the opt-in, source-required RAG contract.
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
+
     def test_persisted_tour_contract_requires_scope_and_server_owned_history(self):
         from apps.backend.api.public.chat.schemas import TourChatMessageCreate
 
@@ -103,6 +107,7 @@ class ScopeContractTests(unittest.TestCase):
 
 class AreaApiTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.evidence = SimpleNamespace(
             id="42", text="Khiêm Lăng gắn với vua Tự Đức.", location_note="Khiêm Lăng",
             active_area_id=AREA, to_source=lambda: {"passage_id": "42", "active_area_id": AREA},

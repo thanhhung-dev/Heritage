@@ -1,10 +1,15 @@
 """Context and evidence stay distinct throughout follow-up generation."""
 import unittest
+from unittest.mock import patch
 
 from apps.backend.ai.answering.conversation import conversation_json_schema, conversation_messages
 
 
 class ChatContextRegressionTests(unittest.TestCase):
+    def setUp(self):
+        # These assertions exercise the opt-in, source-required RAG contract.
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
+
     def test_each_evidence_id_remains_attached_to_its_text(self):
         context = "[Passage 42]\nBia Khiêm Cung Ký tại Bi Đình.\n\n[Passage 91]\nTư liệu thứ hai."
         prompt = conversation_messages(context, "Đây là bia Khiêm Cung Ký à?")

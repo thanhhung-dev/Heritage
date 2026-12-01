@@ -1,3 +1,5 @@
+> **Conversation policy update 2026-12-01:** sources are no longer mandatory by default. `CHAT_REQUIRE_SOURCES=false` uses one unverified model conversation pass, with no retrieval prerequisite or fabricated citations. `true` retains the prior source-required RAG path. The historical citation-gate results below apply to strict mode, not to factual accuracy of model-only answers. See `CHAT_API.md` for the new contract.
+
 # Complete Chat Backend and Account-Based Conversation Management
 
 > **Requirement change 2026-12-01:** chat sessions are now per scene within a tour (s0/s2 separate), superseding the older tour-wide behavior. See `CHAT_API.md` (scene update) and `../../docs/chat-conversation-mvp.md`. The new account path requires migration `20261201_scene_conversations`, which has not been executed on the remote server. The historical validation results below do not certify this change.

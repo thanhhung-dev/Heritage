@@ -68,6 +68,7 @@ class AsyncTestSession:
 
 class ChatConversationTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.enterContext(patch.dict(os.environ, {
             "LANGFUSE_ENABLED": "false", "OTEL_TRACING_ENABLED": "false", "APP_ENVIRONMENT": "test",
             "JWT_SECRET_KEY": secrets.token_urlsafe(48), "JWT_ISSUER": "", "JWT_AUDIENCE": "",
@@ -329,6 +330,31 @@ class ChatConversationTests(unittest.TestCase):
         self.assertEqual(history["scene_id"], 101)
         self.assertEqual(history["total_messages"], 4)
         self.assertEqual(self.client.get(path, headers=self.headers()).json(), {"conversation": None})
+
+    def test_companion_answers_without_sources_are_persisted_and_restored(self):
+        with patch.dict(os.environ, {"CHAT_REQUIRE_SOURCES": "false"}):
+            self.generate.return_value = json.dumps({
+                "answer_type": "conversation", "answer": "Mình có thể trò chuyện với bạn.", "source_ids": [],
+            })
+            response = self.client.post("/api/chat/message", headers=self.headers(), json={"message": "Kể chuyện vui đi"})
+            self.assertEqual(response.status_code, 201, response.text)
+            data = response.json()
+            self.assertEqual(data["answer_type"], "conversation")
+            self.assertEqual(data["resolution_status"], "unverified")
+            self.assertEqual(data["sources"], [])
+            self.assertEqual(self.counts(), (1, 2, 0))
+            restored = self.client.get(f"/api/chat/conversations/{data['conversation_id']}/messages", headers=self.headers())
+            self.assertEqual(restored.status_code, 200, restored.text)
+            assistant = restored.json()["messages"][-1]
+            self.assertEqual(assistant["content"], data["answer"])
+            self.assertEqual(assistant["answer_type"], "conversation")
+            self.assertEqual(assistant["sources"], [])
+            again = self.client.post("/api/chat/message", headers=self.headers(), json={
+                "message": "Nói tiếp đi", "conversation_id": data["conversation_id"],
+            })
+            self.assertEqual(again.status_code, 201, again.text)
+            self.assertEqual(again.json()["conversation_id"], data["conversation_id"])
+            self.assertEqual(self.counts(), (1, 4, 0))
 
     def test_current_is_read_only_and_stream_reuses_server_history_across_clients(self):
         path = "/api/chat/conversations/current?heritage_id=10&active_area_id=thien-mu-pagoda"

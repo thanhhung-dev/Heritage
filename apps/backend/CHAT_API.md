@@ -37,6 +37,30 @@ This supersedes the older tour-wide scope description below.
   Existing mixed-scene history is retained without guessing a scene assignment.
   **Migration has been written, not executed on a deployment.**
 
+## Companion mode — sources optional (2026-12-01)
+
+Per the updated product decision, the default is now `CHAT_REQUIRE_SOURCES=false`.
+The assistant can discuss heritage, ordinary life, general knowledge, translation,
+writing and other topics using model knowledge and the supplied conversation.
+It should admit uncertainty and never pretend to have browsed or verified sources.
+
+- Default companion requests do not invoke retrieval, web research, answer cache,
+  question rewriting or the follow-up planner. There is one answer-generation pass.
+- JSON responses and persisted history use the existing `answer_type=conversation`,
+  `sources=[]`, `follow_up_questions=[]`, `resolution_status=unverified` contract.
+  This also applies to historical answers without evidence; it is not proof that
+  those answers are factually correct. No fake citation records are stored.
+- Tour/scene identity, JWT ownership, server history, cancellation and deadlines
+  remain enforced. Scene/highlight labels locate the subject; they do not prove facts.
+- Unknown visitor rules can receive useful, qualified guidance instead of the
+  generic “ask more clearly” fallback. Provider/JSON failures remain service errors.
+- `CHAT_REQUIRE_SOURCES=true` restores the existing source-required RAG mode,
+  including its stricter area and citation gates. Prior RAG tests explicitly opt
+  in to that mode; their source/isolation assertions have not been weakened.
+- This mode change requires no schema migration or frontend API change. Container
+  deployments must rebuild the backend image to load the source changes.
+- The older sections below describe source-required mode unless stated otherwise.
+
 ## Endpoints
 
 | Method and route | Authentication | Success |

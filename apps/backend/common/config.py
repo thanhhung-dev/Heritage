@@ -62,6 +62,17 @@ class StartupSettings:
     chat_timeout_seconds: float = 120.0
 
 
+def chat_requires_sources(environ: Mapping[str, str] | None = None) -> bool:
+    """Companion mode by default; explicitly opt in to the existing grounded RAG."""
+    env = os.environ if environ is None else environ
+    errors: list[str] = []
+    required = _boolean(env, "CHAT_REQUIRE_SOURCES", False, errors)
+    if errors:
+        log.warning("chat_source_policy_invalid")
+        return True
+    return required
+
+
 def chat_timeout_seconds(environ: Mapping[str, str] | None = None) -> float:
     """One deadline policy for transient, persisted and area-locked chat."""
     env = os.environ if environ is None else environ

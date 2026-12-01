@@ -13,7 +13,8 @@ from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
     dialogue_turns, is_dialogue_question, is_social_turn, prior_user_questions, visible_answer,
 )
-from apps.backend.common.config import chat_timeout_seconds
+from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.tour_follow_ups import propose_follow_ups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
@@ -55,6 +56,12 @@ async def _answer_in_area(
     on_status: Callable[[str], None] | None = None,
     answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
+    if not chat_requires_sources():
+        try:
+            return await answer_as_companion(request, generate, generation_details,
+                reply_context=reply_context, on_status=on_status)
+        except CompanionChatError as error:
+            raise TourChatError(error.status, error.detail) from None
     suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
     area = resolve_area(request.active_area_id)
     question = request.message.strip()

@@ -86,6 +86,10 @@ class TourContextTests(unittest.TestCase):
 
 
 class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # These assertions exercise the opt-in, source-required RAG contract.
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
+
     async def test_scene_affects_retrieval_only_for_context_dependent_questions(self):
         from apps.backend.services.tour_chat import answer_in_area
 
@@ -338,6 +342,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
 
 class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         from apps.backend.services.answer_cache import RedisAnswerStore
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory

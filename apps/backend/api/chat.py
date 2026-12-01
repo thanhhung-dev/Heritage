@@ -16,7 +16,8 @@ from apps.backend.ai.answering.conversation import (
     visible_answer,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse
-from apps.backend.common.config import chat_timeout_seconds
+from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.core.llm import generate_response, get_generation_details
 from apps.backend.core.observability import correlation_id, observe_grounded_qa, rag_observation
 from apps.backend.core.search import PassageStore, SearchError
@@ -136,6 +137,13 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
                 on_status=on_status, answer_cache=answer_cache,
             ))
         except TourChatError as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from None
+    if not chat_requires_sources():
+        try:
+            return ChatResponse(**await answer_as_companion(
+                req, generate_response, get_generation_details, on_status=on_status,
+            ))
+        except CompanionChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None
     started = time.perf_counter()
     question = req.message.strip()

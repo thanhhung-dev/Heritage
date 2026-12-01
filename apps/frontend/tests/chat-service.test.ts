@@ -184,3 +184,20 @@ test("current conversation lookup selects the scene and rejects servers returnin
   globalThis.fetch = async () => new Response(JSON.stringify({ conversation: { id: conversationId } }));
   await assert.rejects(getCurrentConversation(10, "lang-tu-duc", undefined, 506), /cảnh/);
 });
+
+
+test("companion tour replies accept uncited model knowledge with verified scene identity", async (t) => {
+  browser(t);
+  const context = { scene_id: 506, mode: "scene" as const, highlight_id: null, narration: "not_started" as const };
+  const snapshot = { scene_id: 506, scene_key: "s0", scene_title: "Bi Đình", mode: "scene", highlight_id: null, story_id: null };
+  globalThis.fetch = async () => new Response(`data: ${JSON.stringify({ type: "result", data: {
+    answer: "Mình có thể gợi ý bố cục ảnh.", answer_type: "conversation", sources: [],
+    active_area_id: "lang-tu-duc", reply_context: snapshot, follow_up_questions: [], resolution_status: "unverified",
+  } })}\n\n`);
+  const result = await sendChatMessageWithProgress({ message: "Chụp sao cho đẹp?", active_area_id: "lang-tu-duc",
+    heritage_id: 10, tour_context: context }, () => {});
+  assert.equal(result.answerType, "conversation");
+  assert.equal(result.answer, "Mình có thể gợi ý bố cục ảnh.");
+  assert.deepEqual(result.sources, []);
+  assert.deepEqual(result.replyContext, snapshot);
+});

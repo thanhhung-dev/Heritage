@@ -29,6 +29,10 @@ LINK = {"content_hash": HASH, "object_key": "raw/bia.pdf", "bucket": "knowledge"
 
 
 class SelectedBadgeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # These assertions exercise the opt-in, source-required RAG contract.
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
+
     def request(self, highlight_id=61, message="Bia này do ai soạn?"):
         return ChatRequest(message=message, active_area_id=AREA, heritage_id=7,
                            tour_context={"scene_id": 31, "mode": "walk", "highlight_id": highlight_id})
@@ -271,6 +275,7 @@ class AdminLinkTests(unittest.TestCase):
 
 class P2RouteTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         from apps.backend.tests.test_chat_conversation import ChatConversationTests
         ChatConversationTests.setUp(self)
 

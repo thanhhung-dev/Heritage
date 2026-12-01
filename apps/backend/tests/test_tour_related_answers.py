@@ -2,7 +2,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.api.public.chat.schemas import ChatRequest, TourContext, TourReplyContext
 from apps.backend.services.tour_chat import answer_in_area
@@ -10,6 +10,7 @@ from apps.backend.services.tour_chat import answer_in_area
 
 class RelatedTourAnswerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.evidence = SimpleNamespace(
             id="42", text="Khiêm Lăng bắt đầu được xây dựng năm 1864.",
             active_area_id="lang-tu-duc",

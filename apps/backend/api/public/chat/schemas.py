@@ -147,7 +147,7 @@ class ChatOutcome(BaseModel):
     resolution_status: str | None = None
     answer_type: str | None = Field(default=None, description=(
         "answered, conversation, insufficient_evidence, out_of_scope hoặc suggestion. "
-        "Chỉ answered có sources; conversation không yêu cầu bằng chứng lịch sử."
+        "Chỉ answered có sources; conversation gồm hội thoại và kiến thức model chưa kiểm chứng, không kèm nguồn."
     ))
     abstained: bool = False
     abstention_reason: Literal["insufficient_evidence", "out_of_scope", "service_unavailable"] | None = None
