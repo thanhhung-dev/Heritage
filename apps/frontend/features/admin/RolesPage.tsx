@@ -5,6 +5,7 @@ import { adminApi, jsonBody } from './api';
 import { useAdminAccess } from './AdminShell';
 import type { RoleRecord } from './types';
 import styles from './figma-ops.module.css';
+import { AdminIcon } from './AdminIcon';
 
 const DEFAULT_PERMISSIONS = [
   'admin.access',
@@ -251,7 +252,7 @@ export default function RolesPage() {
                 disabled={busy || selected.name === 'SUPER_ADMIN'}
                 onClick={() => void handleSavePermissions()}
               >
-                Save policy
+                <AdminIcon name="roles" size={16} />{busy ? 'Saving…' : 'Save policy'}
               </button>
             )}
           </div>

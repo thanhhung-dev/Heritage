@@ -5,6 +5,7 @@ import { adminApi, jsonBody, queryString } from './api';
 import { useAdminAccess } from './AdminShell';
 import type { MemberRecord, Page, RoleRecord } from './types';
 import styles from './figma-ops.module.css';
+import { AdminIcon } from './AdminIcon';
 
 interface EnrichedMember {
   id: number;
@@ -522,7 +523,7 @@ export default function MembersPage() {
               className={`${styles['btn']} ${styles['btn-primary']}`}
               onClick={() => setMode('create')}
             >
-              Create member
+              <AdminIcon name="plus" size={16} />Create member
             </button>
           )}
         </div>

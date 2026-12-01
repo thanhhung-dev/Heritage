@@ -1,8 +1,8 @@
 import {
   Activity, ArrowLeft, ArrowUpRight, AudioLines, Check, ChevronDown, ChevronRight,
   CircleAlert, CircleHelp, CircleUserRound, Clock3, Database, Eye, EyeOff, FileText,
-  FolderOpen, Globe, Landmark, LayoutDashboard, ListChecks, LogOut, PanelLeftClose,
-  PanelLeftOpen, Plus, RefreshCw, Search, ShieldCheck, Upload, UsersRound, Workflow,
+  FolderOpen, Globe, Info, Landmark, LayoutDashboard, ListChecks, LoaderCircle, LogOut, PanelLeftClose,
+  PanelLeftOpen, Plus, RefreshCw, Search, ShieldCheck, Upload, UsersRound, Workflow, X,
 } from 'lucide-react';
 import styles from './admin-icon.module.css';
 
@@ -14,6 +14,7 @@ const icons = {
   heritage: Landmark, dashboard: LayoutDashboard, review: ListChecks, logout: LogOut,
   collapse: PanelLeftClose, expand: PanelLeftOpen, plus: Plus, refresh: RefreshCw,
   search: Search, roles: ShieldCheck, upload: Upload, members: UsersRound, ingestion: Workflow,
+  info: Info, loading: LoaderCircle, close: X,
 };
 
 export type AdminIconName = keyof typeof icons;

@@ -5,6 +5,7 @@ import { AdminApiError, adminApi, queryString } from './api';
 import type { AuditRecord } from './types';
 import { filterAuditEvents, mapApiAudit, type AuditEvent } from './audit-data';
 import styles from './figma-ops.module.css';
+import { AdminIcon } from './AdminIcon';
 
 interface AuditPageData {
   items: AuditRecord[];
@@ -146,7 +147,7 @@ export default function AuditPage() {
         </div>
         <div className={styles['header-actions']}>
           <button type="button" className={styles['btn']} disabled={loading} onClick={() => void loadAudit()}>
-            {loading ? 'Loading…' : 'Refresh log'}
+            <AdminIcon name="refresh" size={16} />{loading ? 'Loading…' : 'Refresh log'}
           </button>
         </div>
       </header>
