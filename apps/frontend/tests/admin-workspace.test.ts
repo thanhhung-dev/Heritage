@@ -84,3 +84,17 @@ test('Admin mutations preserve errors and do not retry or erase the login sessio
   assert.equal(requests, 1);
   assert.equal(unauthorized, 0);
 });
+
+test('missing Members endpoints report the deployment gap without switching databases', async () => {
+  const calls: string[] = [];
+  const api = createAdminApi({ baseUrl: 'https://api.example/api', getToken: () => 'token',
+    fetchImpl: async input => {
+      calls.push(String(input));
+      return Response.json({ detail: 'Not Found' }, { status: 404 });
+    } });
+  for (const path of ['/members?limit=200', '/members/roles']) {
+    await assert.rejects(api(path), (error: unknown) => error instanceof AdminApiError
+      && error.status === 404 && error.message.includes('No local or sample accounts'));
+  }
+  assert.deepEqual(calls, ['https://api.example/api/admin/members?limit=200', 'https://api.example/api/admin/members/roles']);
+});

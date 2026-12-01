@@ -11,7 +11,7 @@ interface AccountRole { id: number; name: string }
 interface MemberPage extends Page<MemberRecord> { total: number }
 const roleLabel = (name: string) => name === 'ADMIN' ? 'Admin' : name === 'USER' ? 'Member' : name;
 const active = (row: MemberRecord) => row.is_active && (!row.locked_until || new Date(row.locked_until).getTime() <= Date.now());
-const updatedLabel = (value: string) => new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' });
+const updatedLabel = (value: string | null) => value ? new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' }) : 'Not recorded';
 const message = (error: unknown) => error instanceof Error ? error.message : 'Unable to complete the request.';
 
 export default function MembersPage() {
@@ -46,7 +46,12 @@ export default function MembersPage() {
       if (signal?.aborted) return;
       setRoles(catalog); setMembers(rows);
       setNewRole(current => current || String((catalog.find(role => role.name === 'USER') ?? catalog[0])?.id ?? ''));
-    } catch (failure) { if (!signal?.aborted) setError(message(failure)); }
+    } catch (failure) {
+      if (!signal?.aborted) {
+        setMembers([]); setRoles([]); setSelectedId(null);
+        setError(message(failure));
+      }
+    }
     finally { if (!signal?.aborted) setLoading(false); }
   }, []);
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);

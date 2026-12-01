@@ -10,7 +10,7 @@ export interface StorageEntry { kind: 'file' | 'folder'; key: string; name: stri
 export interface StoragePage { prefix: string; entries: StorageEntry[]; next_cursor: string | null }
 export interface RoleRecord { id: number; name: string; permissions: string[]; configured: boolean }
 export interface MemberRecord { id: number; email: string; username: string; is_active: boolean; role_id: number | null;
-  role: string; updated_at: string; locked_until: string | null }
+  role: string; updated_at: string | null; locked_until: string | null }
 export interface ReviewRecord { id: string; document_id: string; document_revision: number; status: string;
   note: string; submitted_by: number; decided_by: number | null; created_at: string; updated_at: string; title: string }
 export interface JobRecord { id: string; document_id: string; document_revision: number; state: string; stage: string;

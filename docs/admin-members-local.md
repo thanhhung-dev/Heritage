@@ -6,7 +6,43 @@ Admin and `USER` as Member; IDs and available assignments come from the database
 The existing Figma Members/Create member layout is retained. The timestamp column
 is **Updated (UTC)**: `updated_at` does not represent last sign-in.
 
-## Local development
+## Correct application data source
+
+The user confirmed `https://dev-api.worldheritagea.tech/api` as the application
+API on 2026-12-01. Admin must use that same API by default. The local override
+`NEXT_PUBLIC_ADMIN_API_URL=http://127.0.0.1:8001/api` was removed from the active
+frontend environment. The API, Chat and Heritage URLs all point to the confirmed
+dev API; home content mode is `heritage`.
+
+The earlier 14/15-account verification below used **a different local database**
+at `127.0.0.1:5432/heritagegraph`. It does not verify the database shown by the user,
+whose screenshot contains six accounts. No local accounts should be substituted
+when the application API lacks an endpoint.
+
+Live verification using ordinary Admin credentials against the confirmed API:
+
+| Request | Result |
+| --- | --- |
+| POST `/api/admin/login` | 200 |
+| GET `/api/auth/me` | 200, ADMIN account ID 1 |
+| GET `/api/admin/members` | 404 |
+| GET `/api/admin/members/roles` | 404 |
+| POST `/api/admin/logout` | 204; verification session revoked |
+
+The public OpenAPI contract likewise has no Members list/role catalog route.
+Backend code for these routes is present in this repository and mounted in
+`apps/backend/app.py`, but still needs deployment to the host serving the dev API.
+An API URL alone does not grant server deployment access. The actual backend host
+or deployment job is needed to complete that rollout; it has not been deployed
+from this workspace. The frontend reports that missing capability instead of
+showing a different database. No account data was changed in the dev database.
+
+The real table screenshot also shows NULL `updated_at` values. Members responses
+preserve those values, display "Not recorded", and require an explicit nullable
+`expected_updated_at` on mutation. After an update records its timestamp, replaying
+the old NULL version returns 409. This requires no schema migration.
+
+## Optional local development (different data source)
 
 From the repository root, using the project's Python environment:
 
@@ -14,11 +50,12 @@ From the repository root, using the project's Python environment:
 & 'C:/Capstone 1/.venv/Scripts/python.exe' -m apps.backend.members_app --port 8001
 ```
 
+Only use this server when its database target has been explicitly verified.
 The lightweight entry point loads the root `.env`, mounts the production auth and
 Members routers, and skips embedding/inference startup. The normal backend also
 mounts these Members routes. No migration runs automatically at startup.
 
-In `apps/frontend/.env.local`:
+For an intentionally separate local test environment only, in `apps/frontend/.env.local`:
 
 ```dotenv
 NEXT_PUBLIC_ADMIN_API_URL=http://127.0.0.1:8001/api
@@ -41,7 +78,7 @@ Responses use `Cache-Control: private, no-store`.
 | GET | `/api/admin/members?q=&cursor=&limit=100` | `{items, total, next_cursor}`; account ID cursor, maximum 200 per page |
 | GET | `/api/admin/members/roles` | Actual `{id, name}` role catalog |
 | POST | `/api/admin/members` | 201; `{email, username, password, role_id}` creates an active account |
-| PATCH | `/api/admin/members/{id}` | `{expected_updated_at, role_id?, is_active?, username?, email?}` updates an account |
+| PATCH | `/api/admin/members/{id}` | `{expected_updated_at, role_id?, is_active?, username?, email?}` updates an account; expected timestamp is required but may be NULL for legacy rows |
 
 Passwords require at least 12 characters and are stored as Argon2 hashes. API
 responses exclude password hashes and token versions. Duplicate accounts and
@@ -65,7 +102,7 @@ service returned all 14 active accounts and the two existing roles.
 & 'C:/Capstone 1/.venv/Scripts/python.exe' -m unittest apps.backend.tests.test_admin_members
 ```
 
-These six tests use isolated SQLite storage, real password hashing, and ordinary
+These seven tests use isolated SQLite storage, real password hashing, and ordinary
 login requests. They cover authorization, response privacy, pagination, creation,
 duplicate/invalid input, session invalidation, stale writes and self-protection.
 Existing real account records are not used for mutation tests.
