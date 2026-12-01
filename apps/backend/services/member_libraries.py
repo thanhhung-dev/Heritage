@@ -19,7 +19,12 @@ def library_storage():
     bucket = os.environ.get('R2_KNOWLEDGE_BUCKET', '').strip()
     if not bucket:
         raise HTTPException(503, 'Configure R2_KNOWLEDGE_BUCKET for member libraries.')
-    return R2Storage(bucket=bucket)
+    try:
+        return R2Storage(bucket=bucket)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, 'Object storage is unavailable for member libraries.') from exc
 
 
 def scope_key(bucket: str, prefix: str) -> str:
@@ -32,18 +37,26 @@ def library_catalog(prefix: str = '') -> list[dict]:
     prefix = canonical_prefix(prefix or root)
     if not prefix.startswith(root):
         raise HTTPException(422, 'Folder is outside the configured library.')
-    result = [{'bucket': storage.bucket, 'prefix': prefix, 'label': prefix.rstrip('/') or storage.bucket}]
+    entries: dict[str, dict] = {
+        prefix: {'bucket': storage.bucket, 'prefix': prefix, 'label': prefix.rstrip('/') or storage.bucket}
+    }
     cursor = None
     while True:
         args = {'Prefix': prefix, 'Delimiter': '/', 'MaxKeys': 1000}
         if cursor:
             args['ContinuationToken'] = cursor
         page = storage.call('list_objects_v2', **args)
-        result.extend({'bucket': storage.bucket, 'prefix': row['Prefix'], 'label': row['Prefix'].rstrip('/')}
-            for row in page.get('CommonPrefixes', []))
+        for row in page.get('CommonPrefixes', []):
+            folder_prefix = row.get('Prefix', '')
+            if folder_prefix and folder_prefix not in entries:
+                entries[folder_prefix] = {
+                    'bucket': storage.bucket,
+                    'prefix': folder_prefix,
+                    'label': folder_prefix.rstrip('/'),
+                }
         cursor = page.get('NextContinuationToken')
         if not cursor:
-            return result
+            return sorted(entries.values(), key=lambda item: (item['prefix'] != prefix, item['prefix']))
 
 
 def validate_library_scopes(scopes) -> list[dict]:
@@ -58,6 +71,9 @@ def validate_library_scopes(scopes) -> list[dict]:
             raise HTTPException(422, 'Library belongs to a different bucket or root.')
         if prefix and not storage.call('list_objects_v2', Prefix=prefix, MaxKeys=1).get('Contents'):
             raise HTTPException(422, 'The selected library folder no longer exists.')
-        result[scope_key(storage.bucket, prefix)] = {'bucket': storage.bucket, 'prefix': prefix,
-            'label': prefix.rstrip('/') or storage.bucket}
-    return list(result.values())
+        result[scope_key(storage.bucket, prefix)] = {
+            'bucket': storage.bucket,
+            'prefix': prefix,
+            'label': prefix.rstrip('/') or storage.bucket,
+        }
+    return sorted(result.values(), key=lambda item: item['prefix'])

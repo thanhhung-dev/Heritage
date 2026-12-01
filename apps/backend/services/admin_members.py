@@ -175,16 +175,6 @@ class Members:
         changes = data.model_dump(exclude_unset=True, exclude={'expected_updated_at'})
         if 'full_name' in changes or 'library_scopes' in changes:
             await self.require_workspace()
-        if 'full_name' in changes:
-            workspace = await self.db.get(MemberWorkspace, identifier)
-            if workspace is None:
-                workspace = MemberWorkspace(account_id=identifier)
-                self.db.add(workspace)
-            workspace.full_name = changes.pop('full_name')
-        grants_changed = 'library_scopes' in changes
-        if grants_changed:
-            changes.pop('library_scopes')
-            await self.replace_grants(identifier, data.library_scopes)
         current_role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
         target_role = await self.role(data.role_id) if data.role_id is not None else current_role
         role_changed = 'role_id' in changes and data.role_id != account.role_id
@@ -208,6 +198,16 @@ class Members:
                 AdminAccount.username == changes.get('username', account.username))))
             if duplicate is not None:
                 raise HTTPException(409, 'This email or username is already in use.')
+        if 'full_name' in changes:
+            workspace = await self.db.get(MemberWorkspace, identifier)
+            if workspace is None:
+                workspace = MemberWorkspace(account_id=identifier)
+                self.db.add(workspace)
+            workspace.full_name = changes.pop('full_name')
+        grants_changed = 'library_scopes' in changes
+        if grants_changed:
+            changes.pop('library_scopes')
+            await self.replace_grants(identifier, data.library_scopes)
         invalidate = grants_changed or role_changed or any(getattr(account, key) != value for key, value in changes.items() if key in {'email', 'is_active'})
         if data.is_active is True and account.locked_until is not None:
             account.locked_until = None
