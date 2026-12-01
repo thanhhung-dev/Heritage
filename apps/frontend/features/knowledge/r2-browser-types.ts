@@ -7,3 +7,5 @@ export interface R2BrowserPage {
   files: R2File[];
   nextCursor: string | null;
 }
+export type R2Space = 'knowledge' | 'heritage';
+

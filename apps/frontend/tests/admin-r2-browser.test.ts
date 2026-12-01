@@ -5,7 +5,7 @@ import { createR2BrowserHandler, mapR2Listing } from '../server/r2-browser';
 import type { R2BrowserPage } from '../features/knowledge/r2-browser-types';
 
 const page: R2BrowserPage = { bucket: 'knowledge-heritage', prefix: '', folders: [{ name: 'knowledge', prefix: 'knowledge/' }], files: [], nextCursor: null };
-const admin = { user: { account_id: '1', username: 'Admin', email: 'admin@example.com', role: 'ADMIN', permissions: ['admin.access', 'storage.read'] }, legacy: false };
+const admin = { user: { account_id: '1', username: 'Admin', email: 'admin@example.com', role: 'ADMIN', permissions: ['admin.access', 'knowledge.read', 'storage.read', 'heritage.read'] }, legacy: false };
 const request = (query = '', token = 'verified-token') => new Request('http://localhost/api/admin/r2/entries' + query, {
   headers: token ? { Authorization: `Bearer ${token}` } : {},
 });
@@ -55,4 +55,16 @@ test('R2 failures are shown as errors instead of demo folders or credential deta
   const result = await handler(request());
   assert.equal(result.status, 503);
   assert.doesNotMatch(await result.text(), /Sensitive upstream|vietnam\/|central/);
+});
+
+test('R2 listing selects only the fixed knowledge or heritage workspace and enforces its read grant', async () => {
+  let selectedSpace = '';
+  const handler = createR2BrowserHandler({ verify: async () => admin, list: async (_prefix, _cursor, _signal, space) => {
+    selectedSpace = space; return { ...page, bucket: space === 'heritage' ? 'heritage' : 'knowledge-heritage' };
+  } });
+  assert.equal((await (await handler(request('?space=heritage'))).json()).bucket, 'heritage');
+  assert.equal(selectedSpace, 'heritage');
+  assert.equal((await handler(request('?space=arbitrary-bucket'))).status, 400);
+  const denied = createR2BrowserHandler({ verify: async () => ({ ...admin, user: { ...admin.user, permissions: ['admin.access','knowledge.read','storage.read'] } }) });
+  assert.equal((await denied(request('?space=heritage'))).status, 403);
 });
