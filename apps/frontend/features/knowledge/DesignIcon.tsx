@@ -25,8 +25,8 @@ export function DesignIcon({ name, className, style }: { name: DesignAssetName; 
   </span>;
 }
 
-export function KnowledgeBrand() {
-  return <span className={styles.brand}>
+export function KnowledgeBrand({ large = false }: { large?: boolean } = {}) {
+  return <span className={`${styles.brand} ${large ? styles.brandLarge : ''}`}>
     <span className={styles.logoSlot} aria-hidden="true"><span className={styles.logoNative}>
       <img src={designAssets["library-Group1"].src} alt="" />
     </span></span>

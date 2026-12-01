@@ -32,6 +32,9 @@
   transform-origin: top left;
 }
 .logoNative img { display: block; max-width: none; }
+.brandLarge strong { font-size: 18px; }
+.brandLarge .logoSlot { width: 24px; height: 24px; }
+.brandLarge .logoNative { transform: scale(.375); }
 .page {
   min-height: 0;
   min-width: 0;

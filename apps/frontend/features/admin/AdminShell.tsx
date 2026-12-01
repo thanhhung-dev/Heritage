@@ -166,37 +166,50 @@ function Workspace({ children }: { children: ReactNode }) {
 
   return (
     <Access.Provider value={{ user, legacy }}>
-      <div className={styles['shell']}>
+      <div className={styles['shell']} data-sidebar-collapsed={collapsed}>
         <a className={styles['skip-link']} href="#admin-main">Skip to content</a>
         <aside className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ''}`}>
           <div className={styles['brand']}>
-            <Link className={styles['brand-link']} href="/admin" aria-label="Heritage Admin">
-              <KnowledgeBrand />
-            </Link>
-            <button
-              className={styles['icon-button']}
-              onClick={() => {
-                setSearchOpen(value => !value);
-                setSearch('');
-                setCollapsed(false);
-              }}
-              aria-label="Search navigation"
-              aria-expanded={searchOpen}
-            >
-              <DashboardIcon name="library-SearchIcon" />
-            </button>
-            <button
-              className={styles['icon-button']}
-              onClick={() => {
-                setCollapsed(value => !value);
-                setSearchOpen(false);
-                setSearch('');
-              }}
-              aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-              aria-expanded={!collapsed}
-            >
-              <AdminIcon name={collapsed ? 'expand' : 'collapse'} />
-            </button>
+            {collapsed ? (
+              <button type="button" className={styles['brand-link']} onClick={() => setCollapsed(false)}
+                aria-label="Expand navigation" aria-expanded={false} aria-controls="admin-navigation" title="Expand navigation">
+                <KnowledgeBrand large />
+              </button>
+            ) : (
+              <Link className={styles['brand-link']} href="/admin" aria-label="Heritage Admin">
+                <KnowledgeBrand large />
+              </Link>
+            )}
+            {!collapsed && (
+              <>
+                <button
+                  type="button"
+                  className={styles['icon-button']}
+                  onClick={() => {
+                    setSearchOpen(value => !value);
+                    setSearch('');
+                  }}
+                  aria-label="Search navigation"
+                  aria-expanded={searchOpen}
+                >
+                  <DashboardIcon name="library-SearchIcon" />
+                </button>
+                <button
+                  type="button"
+                  className={styles['icon-button']}
+                  onClick={() => {
+                    setCollapsed(true);
+                    setSearchOpen(false);
+                    setSearch('');
+                  }}
+                  aria-label="Collapse navigation"
+                  aria-expanded={true}
+                  aria-controls="admin-navigation"
+                >
+                  <AdminIcon name="collapse" />
+                </button>
+              </>
+            )}
           </div>
 
           {searchOpen && (
@@ -218,7 +231,7 @@ function Workspace({ children }: { children: ReactNode }) {
             </div>
           )}
 
-          <nav className={styles['navigation']} aria-label="Admin navigation">
+          <nav id="admin-navigation" className={styles['navigation']} aria-label="Admin navigation">
             {groups
               .filter(group => group.items.length > 0)
               .map(group => (
