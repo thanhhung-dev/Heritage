@@ -1,15 +1,17 @@
-/* eslint-disable @next/next/no-img-element -- Preserve the original Figma SVG dimensions. */
 import { DesignIcon } from '@/features/knowledge/DesignIcon';
 import type { DesignAssetName } from '@/features/knowledge/design-assets';
-import styles from './admin-shell.module.css';
+import { AdminIcon, type AdminIconName } from './AdminIcon';
 
-const dashboardIcons: Partial<Record<DesignAssetName, string>> = {
-  'library-DashboardIcon': 'dashboard', 'library-Files': 'documents',
+const dashboardIcons: Partial<Record<DesignAssetName, AdminIconName>> = {
+  'library-DashboardIcon': 'dashboard', 'library-Files': 'document',
   'library-Hash': 'ingestion', 'library-Users': 'members', 'library-Eye': 'activity',
-  'library-ArrowLeft': 'chat', 'library-SearchIcon': 'search',
+  'library-ArrowLeft': 'back', 'library-SearchIcon': 'search',
+  'library-FolderOpen': 'folder', 'library-ClipboardCheck': 'review',
+  'library-Database': 'audio', 'library-CircleUserRound': 'account',
+  'library-CollapseSidebar': 'collapse',
 };
 export function DashboardIcon({ name }: { name: DesignAssetName | 'help' }) {
-  const file = name === 'help' ? 'help' : dashboardIcons[name];
-  return file ? <span className={styles['icon']} aria-hidden="true"><img src={`/admin-dashboard/${file}.svg`} alt="" /></span>
+  const icon = name === 'help' ? 'help' : dashboardIcons[name];
+  return icon ? <AdminIcon name={icon} />
     : <DesignIcon name={name as DesignAssetName} />;
 }
