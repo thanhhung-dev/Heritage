@@ -1,10 +1,14 @@
 """Database-backed Members endpoints; use the existing verified Admin boundary."""
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_members import MemberCreate, MemberOut, MemberPage, MemberPatch, MemberRoleOut
 from apps.backend.services.admin_members import Members
+from apps.backend.services.member_schema import workspace_ready
+from apps.backend.services.member_capabilities import setup_email_ready
+from apps.backend.services.member_libraries import library_catalog
 
 router = APIRouter(prefix='/api/admin/members', tags=['Admin members'])
 
@@ -25,6 +29,18 @@ async def list_members(q: str = Query('', max_length=255), cursor: int = Query(0
 @router.get('/roles', response_model=list[MemberRoleOut])
 async def list_roles(members: Members = Depends(service)):
     return await members.roles()
+
+
+@router.get('/capabilities')
+async def capabilities(members: Members = Depends(service)):
+    ready = await workspace_ready(members.db)
+    return {'workspace_ready': ready, 'setup_email': ready and setup_email_ready(),
+        'library_permissions': ready, 'last_active': ready}
+
+
+@router.get('/libraries')
+async def libraries(prefix: str = Query('', max_length=1024), members: Members = Depends(service)):
+    return await run_in_threadpool(library_catalog, prefix)
 
 
 @router.post('', response_model=MemberOut, status_code=201)
