@@ -10,6 +10,8 @@ from apps.backend.ai.answering.conversation import (
     ConversationAnswer, dialogue_turns, evidence_cite_id, grounded_source_ids,
     is_dialogue_question, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
 )
+from apps.backend.common.config import chat_timeout_seconds
+from apps.backend.services.tour_follow_ups import propose_follow_ups
 from apps.backend.services.tour_scope import normalized, question_outside_area, resolve_area, scoped_refusal
 from apps.backend.services.web_research import (
     WEB_LABEL, ResearchResult, assess_evidence, research_heritage, web_search_requested,
@@ -44,13 +46,15 @@ def _assemble_evidence(internal, web) -> tuple[list, str]:
 async def answer_as_companion(
     request, generate, generation_details, *, reply_context=None, on_status=None, repository=None,
 ) -> dict:
+    suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
     question = request.message.strip()
     if not question:
         raise CompanionChatError(400, "message trống")
     force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
     area_id = request.active_area_id
-    viewing = {"area_title": resolve_area(area_id).title} if area_id else {}
+    area = resolve_area(area_id) if area_id else None
+    viewing = {"area_title": area.title} if area else {}
     if reply_context:
         viewing.update(reply_context.model_dump(include={
             "scene_id", "scene_key", "scene_title", "mode", "highlight_id", "highlight_title",
@@ -73,7 +77,6 @@ async def answer_as_companion(
                 and not is_social_turn(question) and not is_dialogue_question(question))
     if retrieve:
         question = await asyncio.to_thread(rewrite_followup, question, history, generate)
-        area = resolve_area(area_id) if area_id else None
         if area and (destination := question_outside_area(question, area)):
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
                     "sources": [], "active_area_id": area_id, "reply_context": snapshot,
@@ -174,10 +177,19 @@ async def answer_as_companion(
                     answer.answer_type, len(answer.source_ids), len(evidence))
         raise CompanionChatError(503, "AI chưa tạo được câu trả lời có trích dẫn hợp lệ. Bạn thử lại sau nhé.")
     spoken = visible_answer(answer.answer) if sources else answer.answer
+    questions = []
+    if area and sources and answer.answer_type == "answered":
+        questions = await propose_follow_ups(
+            question=question, answer=spoken, area=area,
+            focus=(reply_context.highlight_title or reply_context.scene_title) if reply_context else "",
+            dialogue=dialogue_turns(history), recent_suggestions=request.recent_suggestions,
+            evidence=evidence, generate=generate, generation_details=generation_details,
+            timeout=min(12.0, suggestion_deadline - asyncio.get_running_loop().time()),
+        )
     if any(source.get("source_type") == "web" for source in sources):
         spoken = f"{WEB_LABEL}\n\n{spoken}"
     return {
         "answer": spoken, "answer_type": "answered" if sources else "conversation", "sources": sources,
-        "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+        "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": questions,
         "resolution_status": "resolved" if sources else "unverified",
     }

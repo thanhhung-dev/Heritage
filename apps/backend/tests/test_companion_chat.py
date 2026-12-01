@@ -11,6 +11,7 @@ from apps.backend.common.config import chat_requires_sources
 from apps.backend.ai.answering.conversation import conversation_messages
 from apps.backend.api.public.chat.schemas import ChatRequest, TourReplyContext
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
+from apps.backend.services.web_research import EvidenceAssessment, ResearchResult, WebEvidence
 
 
 class CompanionPolicyTests(unittest.TestCase):
@@ -139,6 +140,104 @@ class CompanionServiceTests(unittest.IsolatedAsyncioTestCase):
                                       lambda: SimpleNamespace(truncated=False))
         self.assertEqual(caught.exception.status, 400)
         generate.assert_not_called()
+
+
+class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.request = ChatRequest(message='Đây là cái gì?', active_area_id='lang-tu-duc',
+            heritage_id=10, tour_context={'scene_id': 100, 'mode': 'standard', 'highlight_id': 5},
+            recent_suggestions=['Ai viết văn bia tại Lăng Tự Đức?'])
+        self.snapshot = TourReplyContext(scene_id=100, scene_key='s0', scene_title='Bi Đình',
+            mode='standard', highlight_id=5, highlight_title='Nhà bia', passage_links={'42': {}})
+        self.evidence = WebEvidence('42',
+            'Bi Đình ở Lăng Tự Đức là nhà bia, lưu giữ văn bia Khiêm Cung Ký.',
+            'Bi Đình', 'https://vi.wikipedia.org/wiki/Lang_Tu_Duc', 'lang-tu-duc')
+        self.repository = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(
+            evidence=[self.evidence, WebEvidence('foreign', 'Tư liệu khu khác.', 'Khu khác',
+                'https://vi.wikipedia.org/wiki/Other', 'lang-minh-mang')],
+        )))
+        self.details = lambda: SimpleNamespace(truncated=False)
+        self.answer = 'Đây là Bi Đình ở Lăng Tự Đức.'
+        self.question = 'Văn bia tại Lăng Tự Đức ghi lại những nội dung gì?'
+        self.enterContext(patch('apps.backend.services.companion_chat.assess_evidence',
+            AsyncMock(return_value=EvidenceAssessment('sufficient'))))
+
+    async def test_grounded_tour_answer_offers_only_supported_new_same_area_questions(self):
+        valid = {'question': self.question, 'topic': 'nội dung văn bia', 'source_ids': ['42'],
+                 'relevance': 3, 'novelty': 3, 'answered': False, 'answerable': True}
+        other = {**valid, 'question': 'Nhà bia tại Lăng Tự Đức dùng vật liệu gì?', 'topic': 'vật liệu'}
+        for invalid in (
+            {**other, 'source_ids': ['invented']},
+            {**other, 'source_ids': ['foreign']},
+            {**other, 'question': 'Văn bia ở Lăng Minh Mạng khác Lăng Tự Đức thế nào?'},
+            {**other, 'question': self.request.recent_suggestions[0]},
+            {**other, 'answered': True},
+        ):
+            def generate(**kwargs):
+                if 'follow_up_schema' in kwargs:
+                    return json.dumps({'intent': 'explore', 'candidates': [invalid, valid]})
+                return json.dumps({'answer_type': 'answered', 'answer': self.answer,
+                                   'source_ids': ['42'], 'follow_up_questions': ['Gợi ý chưa kiểm tra']})
+
+            with self.subTest(invalid=invalid):
+                result = await answer_as_companion(self.request, generate, self.details,
+                    reply_context=self.snapshot, repository=self.repository)
+                self.assertEqual(result['follow_up_questions'], [self.question])
+                self.assertEqual(result['sources'], [self.evidence.to_source()])
+                self.assertEqual(result['answer_type'], 'answered')
+                self.assertIn(self.answer, result['answer'])
+
+    async def test_optional_planner_failure_keeps_the_cited_answer(self):
+        for failure in (TimeoutError(), RuntimeError('private provider error'), 'invalid JSON'):
+            def generate(**kwargs):
+                if 'follow_up_schema' in kwargs:
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+                return json.dumps({'answer_type': 'answered', 'answer': self.answer, 'source_ids': ['42']})
+
+            with self.subTest(failure=type(failure).__name__):
+                result = await answer_as_companion(self.request, generate, self.details,
+                    reply_context=self.snapshot, repository=self.repository)
+                self.assertEqual(result['follow_up_questions'], [])
+                self.assertEqual(result['sources'], [self.evidence.to_source()])
+                self.assertIn(self.answer, result['answer'])
+
+    async def test_no_remaining_budget_returns_the_answer_without_suggestions(self):
+        def generate(**kwargs):
+            if 'follow_up_schema' in kwargs:
+                return json.dumps({'intent': 'explore', 'candidates': [{
+                    'question': self.question, 'topic': 'văn bia', 'source_ids': ['42'],
+                    'relevance': 3, 'novelty': 3, 'answered': False, 'answerable': True,
+                }]})
+            return json.dumps({'answer_type': 'answered', 'answer': self.answer, 'source_ids': ['42']})
+
+        with patch('apps.backend.services.companion_chat.chat_timeout_seconds', return_value=1):
+            result = await answer_as_companion(self.request, generate, self.details,
+                reply_context=self.snapshot, repository=self.repository)
+        self.assertEqual(result['follow_up_questions'], [])
+        self.assertEqual(result['sources'], [self.evidence.to_source()])
+        self.assertIn(self.answer, result['answer'])
+
+    async def test_missing_evidence_does_not_offer_model_invented_questions(self):
+        self.repository.search_evidence.return_value.evidence = []
+        with patch('apps.backend.services.companion_chat.research_heritage',
+                   AsyncMock(return_value=ResearchResult())):
+            result = await answer_as_companion(self.request,
+                lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
+                    'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
+                self.details, reply_context=self.snapshot, repository=self.repository)
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['follow_up_questions'], [])
+        self.assertEqual(result['sources'], [])
+
+    async def test_invalid_answer_citation_is_still_rejected(self):
+        with self.assertRaises(CompanionChatError) as caught:
+            await answer_as_companion(self.request,
+                lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
+                    'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
+                self.details, reply_context=self.snapshot, repository=self.repository)
+        self.assertEqual(caught.exception.status, 503)
 
 
 class CompanionAdapterTests(unittest.IsolatedAsyncioTestCase):
