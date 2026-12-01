@@ -1,5 +1,6 @@
 """Public member-management DTOs; credentials and session generations stay private."""
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
@@ -24,6 +25,19 @@ class MemberOut(BaseModel):
     last_active_at: datetime | None = None
     library_scopes: list[LibraryScope] = Field(default_factory=list)
     setup_required: bool = False
+
+
+class MemberCreateOut(MemberOut):
+    setup_email_status: Literal['not_requested', 'sent', 'failed'] = 'not_requested'
+
+
+class SetupEmailRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_updated_at: datetime | None = Field(...)
+
+
+class SetupEmailOut(BaseModel):
+    status: Literal['sent', 'failed']
 
 
 class MemberPage(BaseModel):

@@ -1,6 +1,7 @@
 """Member lifecycle against the existing account/roles tables."""
 from __future__ import annotations
 from datetime import datetime, timezone
+import secrets
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, func, or_, select, text
@@ -10,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import hash_password
 from apps.backend.models.admin import AccountRole, AdminAccount
 from apps.backend.models.member_workspace import MemberLibraryGrant, MemberWorkspace
+from apps.backend.services.member_capabilities import setup_email_ready
 from apps.backend.services.member_schema import workspace_ready
 from apps.backend.services.member_libraries import scope_key, validate_library_scopes
-from apps.backend.schemas.admin_members import MemberCreate, MemberOut, MemberPage, MemberPatch, MemberRoleOut
+from apps.backend.services.member_setup import deliver_setup_email
+from apps.backend.schemas.admin_members import MemberCreate, MemberCreateOut, MemberOut, MemberPage, MemberPatch, MemberRoleOut, SetupEmailOut
 
 
 def utc(value: datetime) -> datetime:
@@ -109,17 +112,20 @@ class Members:
         role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
         return (await self.enrich([member_out(account, role.name if role else None)]))[0]
 
-    async def create(self, data: MemberCreate) -> MemberOut:
+    async def create(self, data: MemberCreate) -> MemberCreateOut:
         if data.full_name or data.library_scopes or data.send_setup_email:
             await self.require_workspace()
+        if data.send_setup_email and not setup_email_ready():
+            raise HTTPException(503, 'Setup email is not configured on this server.')
         await self.role(data.role_id)
         email = str(data.email).strip().lower()
         existing = await self.db.scalar(select(AdminAccount.id).where(or_(
             func.lower(AdminAccount.email) == email, AdminAccount.username == data.username)))
         if existing is not None:
             raise HTTPException(409, 'This email or username is already in use.')
+        initial_secret = secrets.token_urlsafe(48) if data.send_setup_email else data.password
         account = AdminAccount(email=email, username=data.username or f'member_{uuid4().hex[:20]}',
-            password_hash=await run_in_threadpool(hash_password, data.password), role_id=data.role_id,
+            password_hash=await run_in_threadpool(hash_password, initial_secret), role_id=data.role_id,
             is_active=True, token_version=0, created_by=str(self.actor_id), updated_by=str(self.actor_id))
         self.db.add(account)
         if await self.workspace_available():
@@ -128,9 +134,34 @@ class Members:
             except IntegrityError:
                 await self.db.rollback()
                 raise HTTPException(409, 'This email or username is already in use.') from None
-            self.db.add(MemberWorkspace(account_id=account.id, full_name=data.full_name, setup_required=False))
+            self.db.add(MemberWorkspace(account_id=account.id, full_name=data.full_name, setup_required=bool(data.send_setup_email)))
             await self.replace_grants(account.id, data.library_scopes)
-        return await self.save(account)
+        member = await self.save(account)
+        email_status = 'not_requested'
+        if data.send_setup_email:
+            email_status = await deliver_setup_email(self.db, account, data.full_name)
+        return MemberCreateOut(**member.model_dump(), setup_email_status=email_status)
+
+    async def resend_setup_email(self, identifier: int, expected_updated_at: datetime | None) -> SetupEmailOut:
+        await self.require_workspace()
+        if not setup_email_ready():
+            raise HTTPException(503, 'Setup email is not configured on this server.')
+        await self.mutation_lock()
+        account = await self.db.get(AdminAccount, identifier, with_for_update=True)
+        if account is None:
+            raise HTTPException(404, 'Account not found.')
+        current_version = utc(account.updated_at) if account.updated_at is not None else None
+        expected_version = utc(expected_updated_at) if expected_updated_at is not None else None
+        if current_version != expected_version:
+            raise HTTPException(409, 'This account changed. Reload before continuing.')
+        now = datetime.now(timezone.utc)
+        if not account.is_active or (account.locked_until and utc(account.locked_until) > now):
+            raise HTTPException(409, 'Locked accounts cannot receive a setup email.')
+        workspace = await self.db.get(MemberWorkspace, identifier)
+        if workspace is None or not workspace.setup_required:
+            raise HTTPException(409, 'This account has already completed password setup.')
+        email_status = await deliver_setup_email(self.db, account, workspace.full_name)
+        return SetupEmailOut(status=email_status)
 
     async def patch(self, identifier: int, data: MemberPatch) -> MemberOut:
         await self.mutation_lock()

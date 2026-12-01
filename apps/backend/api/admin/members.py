@@ -4,7 +4,16 @@ from fastapi import APIRouter, Depends, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import get_auth_db, require_admin
-from apps.backend.schemas.admin_members import MemberCreate, MemberOut, MemberPage, MemberPatch, MemberRoleOut
+from apps.backend.schemas.admin_members import (
+    MemberCreate,
+    MemberCreateOut,
+    MemberOut,
+    MemberPage,
+    MemberPatch,
+    MemberRoleOut,
+    SetupEmailOut,
+    SetupEmailRequest,
+)
 from apps.backend.services.admin_members import Members
 from apps.backend.services.member_schema import workspace_ready
 from apps.backend.services.member_capabilities import setup_email_ready
@@ -43,9 +52,18 @@ async def libraries(prefix: str = Query('', max_length=1024), members: Members =
     return await run_in_threadpool(library_catalog, prefix)
 
 
-@router.post('', response_model=MemberOut, status_code=201)
+@router.post('', response_model=MemberCreateOut, status_code=201)
 async def create_member(data: MemberCreate, members: Members = Depends(service)):
     return await members.create(data)
+
+
+@router.post('/{account_id}/setup-email', response_model=SetupEmailOut)
+async def resend_member_setup_email(
+    account_id: Annotated[int, Path(gt=0, lt=2**63)],
+    data: SetupEmailRequest,
+    members: Members = Depends(service),
+):
+    return await members.resend_setup_email(account_id, data.expected_updated_at)
 
 
 @router.patch('/{account_id}', response_model=MemberOut)
