@@ -117,6 +117,7 @@ export default function DashboardPage() {
     <DashboardView
       data={usingFallback ? FALLBACK_DASHBOARD : query.data}
       loading={query.loading}
+      preview={usingFallback}
       error={null}
       onRetry={query.reload}
       can={can}
