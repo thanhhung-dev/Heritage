@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Button, message as antdMessage } from "antd";
 import { PUBLIC_AUTH_PROVIDERS } from "@/config/public-auth";
+import { HeritageLogo } from "@/components/Logo/HeritageLogo";
 import { loadGoogleScript, openGooglePopup } from "@/lib/googleAuth";
 import { handleGoogleLogin } from "@/services/authService";
 import styles from "./auth.module.css";
 
-export function SocialAuthButtons() {
+export function SocialAuthButtons({ showAdminSwitch = false }: { showAdminSwitch?: boolean }) {
   const router = useRouter();
   const [loadingProvider, setLoadingProvider] = useState<string | null>(null);
   const [googleReady, setGoogleReady] = useState(false);
@@ -110,6 +111,16 @@ export function SocialAuthButtons() {
             </Button>
           );
         })}
+        {showAdminSwitch ? (
+          <Button
+            className={styles.providerButton}
+            disabled={loadingProvider !== null}
+            onClick={() => router.push("/admin/login")}
+          >
+            <HeritageLogo size={18} />
+            <span>Continue to Admin Login</span>
+          </Button>
+        ) : null}
       </div>
     </div>
   );
