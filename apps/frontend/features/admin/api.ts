@@ -1,6 +1,6 @@
 import { API_BASE_URL } from '@/config/api';
 import { ApiError } from '@/lib/api';
-import { adminToken, clearAdminSession } from '@/features/admin-auth/admin-session';
+import { adminToken } from '@/features/admin-auth/admin-session';
 
 export class AdminApiError extends ApiError {
   constructor(message: string, status: number, readonly requestId: string | null = null) {
@@ -10,7 +10,7 @@ export class AdminApiError extends ApiError {
 
 /** A single backend, no implicit mutation retries and no bearer tokens on R2 requests. */
 export function createAdminApi({ baseUrl = API_BASE_URL, fetchImpl = fetch, getToken = adminToken,
-  onUnauthorized = clearAdminSession }: { baseUrl?: string; fetchImpl?: typeof fetch;
+  onUnauthorized = () => {} }: { baseUrl?: string; fetchImpl?: typeof fetch;
   getToken?: () => string | null; onUnauthorized?: () => void } = {}) {
   return async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw new Error('Invalid admin API path.');
