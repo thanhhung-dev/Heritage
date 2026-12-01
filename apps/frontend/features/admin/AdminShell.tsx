@@ -10,6 +10,7 @@ import { AdminIdentityError, readAdminIdentity, type AdminIdentity } from '@/fea
 import { adminLandingPath } from '@/features/admin-auth/landing';
 import { KnowledgeBrand } from '@/features/knowledge/DesignIcon';
 import { DashboardIcon } from './DashboardIcon';
+import { AdminIcon } from './AdminIcon';
 import { adminNavigation, hasPermissions, isNavItemActive, routePermissions } from './navigation';
 import { useAdminQuery } from './use-admin-query';
 import { AdminApiError } from './api';
@@ -145,6 +146,7 @@ function Workspace({ children }: { children: ReactNode }) {
       item.label.toLowerCase().includes(search.toLowerCase())
   );
 
+  const activeItem = adminNavigation.find(item => isNavItemActive(item, pathname));
   const groups = [
     { label: 'HERITAGE ADMIN', items: visibleItems.filter(item => item.group === 'main') },
     { label: 'ADMINISTRATION', items: visibleItems.filter(item => item.group === 'administration') },
@@ -162,6 +164,7 @@ function Workspace({ children }: { children: ReactNode }) {
   return (
     <Access.Provider value={{ user, legacy }}>
       <div className={styles['shell']}>
+        <a className={styles['skip-link']} href="#admin-main">Skip to content</a>
         <aside className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ''}`}>
           <div className={styles['brand']}>
             <Link className={styles['brand-link']} href="/admin" aria-label="Heritage Admin">
@@ -189,7 +192,7 @@ function Workspace({ children }: { children: ReactNode }) {
               aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
               aria-expanded={!collapsed}
             >
-              <DashboardIcon name="library-CollapseSidebar" />
+              <AdminIcon name={collapsed ? 'expand' : 'collapse'} />
             </button>
           </div>
 
@@ -227,7 +230,9 @@ function Workspace({ children }: { children: ReactNode }) {
                       aria-label={item.label}
                       aria-current={isNavItemActive(item, pathname) ? 'page' : undefined}
                     >
-                      <DashboardIcon name={item.icon} />
+                      {item.href === '/admin/heritages' ? <AdminIcon name="heritage" />
+                        : item.href === '/admin/roles' ? <AdminIcon name="roles" />
+                        : <DashboardIcon name={item.icon} />}
                       {!collapsed && <span>{item.label}</span>}
                     </Link>
                   ))}
@@ -265,7 +270,7 @@ function Workspace({ children }: { children: ReactNode }) {
                 {!collapsed && (
                   <span className={styles['account-info']}>
                     <strong>{name}</strong>
-                    <small>Default Workspace</small>
+                    <small>Heritage workspace</small>
                   </span>
                 )}
               </button>
@@ -273,7 +278,18 @@ function Workspace({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <main className={styles['workspace']}>
+        <div className={styles['main-column']}>
+          <header className={styles['topbar']}>
+            <nav className={styles['breadcrumbs']} aria-label="Breadcrumb">
+              <Link href="/admin">Workspace</Link><AdminIcon name="chevron" size={14} />
+              <span aria-current="page">{activeItem?.label ?? 'Administration'}</span>
+            </nav>
+            <div className={styles['topbar-actions']}>
+              <Link href="/" className={styles['site-link']} aria-label="View website"><AdminIcon name="globe" size={16} />View website<AdminIcon name="arrow" size={14} /></Link>
+              <button type="button" className={styles['topbar-help']} onClick={() => setHelpOpen(true)} aria-label="Workspace help"><AdminIcon name="help" size={18} /></button>
+            </div>
+          </header>
+        <main id="admin-main" tabIndex={-1} className={styles['workspace']}>
           {allowed ? (
             children
           ) : (
@@ -284,10 +300,7 @@ function Workspace({ children }: { children: ReactNode }) {
             />
           )}
         </main>
-
-        <button className={styles['help']} onClick={() => setHelpOpen(true)} aria-label="Dashboard help">
-          <DashboardIcon name="help" />
-        </button>
+        </div>
         <Modal
           title="Workspace help"
           open={helpOpen}
@@ -329,7 +342,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           colorBgElevated: '#ffffff',
           colorText: '#201f1c',
           borderRadius: 8,
-          fontFamily: 'Roboto, Arial, sans-serif',
+          fontFamily: 'Inter, Arial, sans-serif',
         },
       }}
     >
