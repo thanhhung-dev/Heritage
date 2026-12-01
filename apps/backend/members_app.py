@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apps.backend.api import auth
 from apps.backend.api.admin import auth as admin_auth
 from apps.backend.api.admin import members
+from apps.backend.api import member_library
 from apps.backend.core.config import cors_origins
 from apps.backend.db.base import configure_database, dispose_database
 
@@ -38,6 +39,7 @@ app.add_middleware(CORSMiddleware,
 app.include_router(auth.router)
 app.include_router(admin_auth.router)
 app.include_router(members.router)
+app.include_router(member_library.router)
 
 
 @app.get('/healthz')
