@@ -3,7 +3,8 @@ export function adminReturnPath(value: string | null): string {
   if (!value || !value.startsWith('/') || /[\\\u0000-\u0020]/.test(value)) return '/admin';
   try {
     const url = new URL(value, 'https://heritage.invalid');
-    if (url.origin !== 'https://heritage.invalid' || url.pathname.startsWith('/admin/login')) return '/admin';
+    if (url.origin !== 'https://heritage.invalid' || (url.pathname !== '/admin' && !url.pathname.startsWith('/admin/'))
+      || url.pathname.startsWith('/admin/login')) return '/admin';
     return url.pathname + url.search + url.hash;
   } catch { return '/admin'; }
 }

@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "@/config/api";
 import { clearAuth, getAccessToken, setAuthTokens, updateStoredUser, type User } from "@/lib/auth";
 import { AdminIdentityError, canAccessAdmin, readAdminIdentity } from './admin-identity';
+import { ADMIN_SESSION_COOKIE } from './admin-gate';
 export { canAccessAdmin } from './admin-identity';
 
 const KEY = "heritage_admin_access_token";
@@ -12,8 +13,6 @@ export function adminToken(): string | null {
 
 export function clearAdminSession() {
   if (typeof window === "undefined") return;
-  sessionStorage.removeItem(KEY);
-  localStorage.removeItem(KEY);
   clearAuth();
 }
 
@@ -28,6 +27,7 @@ export function saveAdminSession(value: unknown, remember: boolean): boolean {
     user: result.user as User,
   }, remember);
   (remember ? localStorage : sessionStorage).setItem(KEY, result.access_token);
+  document.cookie = `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(result.access_token)}; Path=/; SameSite=Lax${remember ? '; Max-Age=604800' : ''}${window.location.protocol === 'https:' ? '; Secure' : ''}`;
   return true;
 }
 
