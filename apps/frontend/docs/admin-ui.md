@@ -39,6 +39,12 @@ alongside status colors. Charts and counts must use API data or clearly labeled
 preview data; do not add simulated growth indicators. Provide visible keyboard
 focus, responsive tables, and reduced-motion behavior when adding animation.
 
+Sidebar open/collapsed preferences persist in `localStorage`, separately for
+desktop and mobile (`heritage:admin:sidebar:desktop:v1` and
+`heritage:admin:sidebar:mobile:v1`). Defaults are expanded on desktop and collapsed
+on mobile. Only explicit user toggles write a preference; storage failures leave
+navigation usable. These keys contain presentation preferences only.
+
 References: [Lucide global styling](https://lucide.dev/guide/lucide/advanced/global-styling)
 and [Lucide for React](https://lucide.dev/guide/react).
 

@@ -25,6 +25,10 @@ interface AccessContextValue {
 
 const Access = createContext<AccessContextValue>({ user: null, legacy: true });
 
+function sidebarPreferenceKey(mobile: boolean) {
+  return `heritage:admin:sidebar:${mobile ? 'mobile' : 'desktop'}:v1`;
+}
+
 async function loadWorkspaceIdentity(_path: string, options: RequestInit): Promise<AdminIdentity> {
   const token = adminToken();
   if (!token) throw new AdminApiError('Please sign in to continue.', 401);
@@ -62,8 +66,24 @@ function Workspace({ children }: { children: ReactNode }) {
   const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
-    if (window.matchMedia('(max-width: 640px)').matches) setCollapsed(true);
+    const mobile = window.matchMedia('(max-width: 640px)').matches;
+    try {
+      const preference = window.localStorage.getItem(sidebarPreferenceKey(mobile));
+      setCollapsed(preference === 'collapsed' ? true : preference === 'expanded' ? false : mobile);
+    } catch {
+      setCollapsed(mobile);
+    }
   }, []);
+
+  function changeSidebarCollapsed(value: boolean) {
+    setCollapsed(value);
+    try {
+      const mobile = window.matchMedia('(max-width: 640px)').matches;
+      window.localStorage.setItem(sidebarPreferenceKey(mobile), value ? 'collapsed' : 'expanded');
+    } catch {
+      // Keep navigation usable if the browser blocks storage or its quota is full.
+    }
+  }
 
   useEffect(() => {
     function visible() {
@@ -171,7 +191,7 @@ function Workspace({ children }: { children: ReactNode }) {
         <aside className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ''}`}>
           <div className={styles['brand']}>
             {collapsed ? (
-              <button type="button" className={styles['brand-link']} onClick={() => setCollapsed(false)}
+              <button type="button" className={styles['brand-link']} onClick={() => changeSidebarCollapsed(false)}
                 aria-label="Expand navigation" aria-expanded={false} aria-controls="admin-navigation" title="Expand navigation">
                 <KnowledgeBrand large />
               </button>
@@ -198,7 +218,7 @@ function Workspace({ children }: { children: ReactNode }) {
                   type="button"
                   className={styles['icon-button']}
                   onClick={() => {
-                    setCollapsed(true);
+                    changeSidebarCollapsed(true);
                     setSearchOpen(false);
                     setSearch('');
                   }}
