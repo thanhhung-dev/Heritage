@@ -1,10 +1,12 @@
 # Kế hoạch cache câu trả lời AI — MVP HeritageGraph
 
-Mục tiêu là giảm xử lý lặp cho câu hỏi kiến thức công khai trong tour, không làm sai ngữ cảnh hoặc trộn lịch sử giữa khách. Người dùng đã chốt cache **1 giờ cố định, không gia hạn theo lượt hỏi**, duyệt hướng kỹ thuật và triển khai store Redis trước. Store đã có source/test cục bộ; chưa nối vào pipeline hoặc bật cache cho người dùng.
+Mục tiêu là giảm xử lý lặp cho câu hỏi kiến thức công khai trong tour, không làm sai ngữ cảnh hoặc trộn lịch sử giữa khách. Người dùng đã chốt cache **1 giờ cố định, không gia hạn theo lượt hỏi**. Store Redis và pipeline bước 1–2 đã có; **bước 3 đã bổ sung và chạy kiểm thử cục bộ, chưa nghiệm thu đầy đủ trên stack thật**. Chưa bật runtime.
 
 Ngày lập: 30/11/2026. Nguồn quyết định: [phiên vấn đáp](https://ampcode.com/threads/T-01a22d5c-47aa-7791-83f5-f615dbb221d7). Tài liệu liên quan: [lưu/khôi phục và bộ nhớ hội thoại](chat-conversation-mvp.md).
 
-**Trạng thái đợt này:** hoàn thành source và kiểm thử cô lập **bước 1 — store Redis**: 10/10 test qua; coverage có branch của riêng module store đạt 98%; Ruff qua. Bước 2–4 chưa triển khai, điều kiện bật dùng thật ở bước 0 còn thiếu danh mục câu hỏi công khai/revision vận hành. Không tạo/chạy migration, không khởi động Redis/Docker/model, không cài dependency, không commit/push/deploy. Các thay đổi lưu/khôi phục có sẵn trong worktree không thuộc task cache này.
+**Trạng thái cập nhật 01/12/2026 sau kiểm chứng Redis thật:** 9/9 nhóm kiểm chứng trên Redis container riêng qua, đã dọn container và xác minh cổng thử đóng. Lượt trước có 23/23 test cache qua; hồi quy targeted mở rộng 41 test có 38 qua, 2 fail + 1 error trùng ba lỗi tour baseline. Coverage lượt trước có branch: store 98%, service tour 81%, gộp hai module 85%; không phải toàn backend và lượt đo vẫn có test lỗi. Đợt Redis này chỉ cập nhật tài liệu, không sửa production code hoặc test giữ lại. Chưa bật answer cache của ứng dụng, chưa chạy migration, model, toàn bộ Compose, cài dependency, commit/push/deploy. Danh mục công khai/revision vận hành và nghiệm thu đầy đủ bước 3 vẫn còn thiếu.
+
+**Trạng thái Git quan sát cuối đợt:** checkout được commit/merge từ bên ngoài trong lúc agent làm việc; source cache đã nằm trong [commit triển khai](https://github.com/thanhhung-dev/Heritage/commit/2b1a357) và `origin/develop`. Test bước 3 tại `test_tour_context.py`, `test_chat_conversation.py` và cập nhật tài liệu này vẫn chưa commit. Có code trên remote không chứng minh cache đã được bật hoặc deploy; đợt này không xác minh trạng thái production.
 
 ## 1. Quyết định đã chốt và phần cần duyệt
 
@@ -14,11 +16,11 @@ Ngày lập: 30/11/2026. Nguồn quyết định: [phiên vấn đáp](https://a
 | Gia hạn khi đọc | Đã chốt: không gia hạn, không ghi lại entry để giữ sống kết quả. |
 | Hết hạn | Đã chốt: không dùng entry cũ; lượt hỏi tiếp theo xử lý lại và có thể tạo entry mới. |
 | Quan hệ với lịch sử | Cache độc lập với lịch sử; hết hạn cache không xóa tin nhắn. Không đổi chính sách khách 7 ngày. |
-| Nơi lưu | Đã duyệt hướng kỹ thuật và triển khai store Redis độc lập; không thêm dịch vụ hay bảng DB. Chưa xác minh Redis runtime. |
-| Phạm vi MVP | Đề xuất: chat tour có ngữ cảnh đã được backend xác minh, không có lịch sử, câu hỏi công khai đã duyệt; không cache mọi câu hỏi tự do. |
-| Vị trí cache | Đề xuất: sau khi lấy và dựng evidence hiện tại, trước inference tạo câu trả lời chính. Không bỏ qua retrieval. |
-| Cách khớp | Đề xuất: exact-match sau chuẩn hóa Unicode NFC và khoảng trắng; giữ hoa/thường, dấu và dấu câu. Chưa semantic cache. |
-| Gợi ý hỏi tiếp | Đề xuất: cache hit trả `follow_up_questions=[]`, không lấy gợi ý của người trước và không gọi planner để bù. Cache miss giữ hành vi hiện tại. |
+| Nơi lưu | Store Redis độc lập, không thêm bảng DB hoặc dịch vụ vận hành. Đã kiểm chứng với Redis thử nghiệm riêng; không suy ra production đã bật cache. |
+| Phạm vi MVP | Đã nối: chat tour có ngữ cảnh đã được backend xác minh, không có lịch sử, câu hỏi công khai đã duyệt; không cache mọi câu hỏi tự do. Danh mục thật chưa có dữ liệu. |
+| Vị trí cache | Đã nối: sau khi lấy và dựng evidence hiện tại, trước inference tạo câu trả lời chính. Không bỏ qua retrieval. |
+| Cách khớp | Đã nối: exact-match sau chuẩn hóa Unicode NFC và khoảng trắng; giữ hoa/thường, dấu và dấu câu. Chưa semantic cache. |
+| Gợi ý hỏi tiếp | Đã nối: cache hit trả `follow_up_questions=[]`, không lấy gợi ý của người trước và không gọi planner để bù. Cache miss giữ hành vi hiện tại. |
 
 Ví dụ hạn cố định: lưu thành công lúc 09:00 thì hết hạn lúc 10:00. Khách B hỏi lúc 09:15 và C hỏi lúc 09:59 không đổi mốc đó. Sau 10:00, một kết quả mới được tạo và lưu thành công lúc 10:05 sẽ có hạn riêng đến 11:05.
 
@@ -65,7 +67,7 @@ Chỉ xét cache khi đồng thời thỏa các điều kiện sau:
 
 **Cổng duyệt nội dung công khai:** lịch sử rỗng không chứng minh câu hỏi không chứa dữ liệu riêng; hash câu hỏi cũng không ẩn danh phần đáp án. Không dựa riêng vào regex tìm tên/email hoặc một model phân loại để cam kết không rò rỉ dữ liệu.
 
-Đề xuất MVP dùng các câu hỏi chuẩn do server/biên tập viên duyệt, ưu tiên tái sử dụng `GuideStory.question` cùng scope và mapping nguồn đã duyệt. Đây là điều kiện an toàn bổ sung cần được duyệt, chưa phải yêu cầu người dùng đã chốt. `GUIDE_STORIES` hiện rỗng nên phải có nội dung thật được duyệt trước khi nghiệm thu cache hit trên sản phẩm; không tự bịa story/source ID hoặc mở cache toàn bộ free-form để tăng hit rate. Khi chưa có danh mục phù hợp, cache tắt/bypass và chat vẫn hoạt động như cũ.
+MVP đã nối cổng duyệt câu hỏi bằng `GuideStory.question` cùng scope và nguồn đã duyệt. Người dùng duyệt hướng kỹ thuật và bước nối pipeline, chưa cung cấp nội dung danh mục thật. `GUIDE_STORIES` hiện rỗng nên phải có nội dung thật được duyệt trước khi nghiệm thu cache hit trên sản phẩm; không tự bịa story/source ID hoặc mở cache toàn bộ free-form để tăng hit rate. Khi chưa có danh mục phù hợp, cache tắt/bypass và chat vẫn hoạt động như cũ.
 
 Không cần đợi câu hỏi đạt N lần mới cache: câu hỏi đủ điều kiện có thể tạo entry ngay lần đầu; các lần sau trong hạn mới hưởng lợi. Đếm tần suất chỉ để đánh giá hiệu quả, chưa cần bảng thống kê hay job warm-up.
 
@@ -132,7 +134,7 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 | Nội dung chỉ vừa cập nhật trong DB/index nhưng chưa được retrieval nhìn thấy | Cache phản ánh view nguồn mà pipeline đang thấy; không cam kết nhất quán mạnh hơn refresh/indexing hiện tại. |
 | Cần ngừng dùng cache khẩn cấp | Tắt feature flag hoặc đổi revision namespace sau phê duyệt vận hành; không `FLUSHALL`, không đụng lịch sử. |
 
-Đã bổ sung parser `ANSWER_CACHE_ENABLED` mặc định false và `ANSWER_CACHE_REVISION` là revision phát hành không bí mật. Cấu hình sai bị bỏ qua kèm log mã kỹ thuật; chưa cấu hình Redis thì không tạo store. Parser không làm app ngừng khởi động. TTL 3.600 giây là hằng số của MVP, không mở cấu hình thay đổi tùy ý. Chưa gọi factory trong lifecycle/pipeline ứng dụng hoặc thay đổi biến môi trường runtime.
+Đã bổ sung parser `ANSWER_CACHE_ENABLED` mặc định false và `ANSWER_CACHE_REVISION` là revision phát hành không bí mật. Cấu hình sai bị bỏ qua kèm log mã kỹ thuật; chưa cấu hình Redis thì không tạo store. Parser không làm app ngừng khởi động. TTL 3.600 giây là hằng số của MVP, không mở cấu hình thay đổi tùy ý. Bước 2 đã gắn factory vào lifespan của router chat: giữ store theo ứng dụng, đóng client khi shutdown, không tạo pool mỗi request. Không thay đổi biến môi trường runtime; nếu thiếu cấu hình hợp lệ thì không có store để đọc/ghi.
 
 Đổi revision không xóa ngay entry cũ; entry không còn được tra và tự hết hạn theo TTL cũ. Không sửa biến môi trường đang chạy, Compose hoặc hạ tầng trong bước viết code nếu chưa được duyệt riêng.
 
@@ -142,7 +144,7 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 
 - [x] Khảo sát các đường tour, Redis và giới hạn response từ source; ghi kế hoạch này.
 - [x] Ghi nhận TTL cố định 1 giờ đã được người dùng chốt.
-- [x] Người dùng duyệt hướng kỹ thuật; phạm vi thực thi hiện tại là store Redis trước, chưa nối cache vào pipeline.
+- [x] Người dùng duyệt hướng kỹ thuật, store Redis trước, sau đó duyệt tiếp bước 2 nối pipeline; chưa cho phép bật runtime hoặc chạy migration.
 - [ ] Duyệt tập câu hỏi công khai đủ điều kiện; xác định ai cung cấp/duyệt câu hỏi và mapping nguồn thật. Danh mục hiện rỗng là điều kiện chưa đủ để bật tính năng, không phải lỗi để tự điền dữ kiện lịch sử.
 - [ ] Đối chiếu cách phát hành model/prompt để chốt revision tin cậy. Không có revision thì giữ cache tắt.
 
@@ -154,7 +156,7 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 - [x] Bổ sung parsing enable/revision tại `apps/backend/common/config.py` theo pattern sẵn có; không sửa bản cấu hình legacy.
 - [x] Thêm và chạy `apps/backend/tests/test_answer_cache.py`: TTL biên, đọc nhiều lần, concurrent write không gia hạn, JSON/schema lỗi, config thiếu và Redis lỗi, dùng fake clock/Redis giả lập.
 
-**Đầu ra đã có:** store độc lập, chưa được pipeline gọi dù đặt flag. Không có thay đổi hành vi chat thực tế, chưa bật env ngoài test, không cài thêm dependency.
+**Đầu ra bước 1:** store độc lập; thời điểm hoàn thành bước 1 chưa có caller. Bước 2 bên dưới đã nối caller và lifecycle, vẫn không bật env ngoài test hoặc cài thêm dependency.
 
 **Chi tiết thực thi và kiểm chứng ngày 30/11/2026:**
 
@@ -162,7 +164,7 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 - `RedisAnswerStore.load/save` nhận fingerprint JSON do caller cung cấp. Store serialize ổn định và hash cùng revision; chưa tự dựng snapshot tour, chuẩn hóa câu hỏi hoặc quyết định eligibility thay cho pipeline. Đổi revision/nội dung fingerprint tạo khóa khác; không sắp xếp lại list evidence.
 - Ghi atomic `SET NX EX 3600`; load chỉ `GET`. Kiểm thử đọc ở giây 3.599 và đúng giây 3.600, ghi trễ không overwrite/gia hạn và entry mới sau expiry có TTL riêng. Kiểm thử hai writer bằng Redis giả lập; chưa coi đó là bằng chứng concurrency của Redis server thật.
 - Read/write/close đều có timeout tổng cho thao tác bất đồng bộ 0,2 giây, thêm socket connect/read timeout 0,2 giây và Redis retry bằng 0. Lỗi Redis kích hoạt bypass 5 giây theo từng store, sau đó có thể phục hồi. Cancellation từ request vẫn được truyền ra, không bị biến thành cache miss/thành công.
-- Factory chỉ tạo client lazy khi enable/revision/Redis config hợp lệ; không connect lúc khởi tạo. Caller sau này phải giữ một store theo lifecycle ứng dụng và gọi `aclose()` lúc kết thúc, không tạo pool mới mỗi lượt chat. Chưa thêm lifecycle hook vì chưa được yêu cầu nối pipeline.
+- Factory chỉ tạo client lazy khi enable/revision/Redis config hợp lệ; không connect lúc khởi tạo. Caller giữ một store theo lifecycle ứng dụng và gọi `aclose()` lúc kết thúc, không tạo pool mới mỗi lượt chat. Hook này được bổ sung ở bước 2.
 - Test đọc cả Redis response dạng chuỗi và bytes; payload sai JSON/version/schema, quá lớn hoặc Unicode lỗi được coi là miss. Log không in nội dung exception có thể chứa câu hỏi/credential.
 - 10/10 test qua. Đã thực hiện RED vì thiếu implementation, rồi GREEN; kiểm tra bytes response cũng đã tái hiện lỗi trước khi sửa. Ruff kiểm tra ba file Python liên quan qua; diff không có lỗi whitespace.
 - Coverage có branch: **98% của riêng `apps/backend/services/answer_cache.py`**, không phải toàn backend. Log kiểm thử và coverage tại `.amp/in/artifacts/answer-cache-store-tests.log` và `answer-cache-store-coverage.log`; log RED giữ riêng cùng thư mục.
@@ -170,28 +172,70 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 
 ### Bước 2 — Nối vào service tour, giữ Answer Gate
 
-- [ ] Tại `apps/backend/services/tour_chat.py`, tách đúng đoạn xử lý cần thiết để cả hit và miss đi qua điều kiện gate chung; không nhân bản Answer Gate hoặc đổi retrieval.
-- [ ] Dùng snapshot server và context/evidence thực tế để tạo khóa; eligibility kiểm tra lịch sử thật và danh mục công khai đã duyệt.
-- [ ] Cache miss giữ nguyên inference/retry hiện có, rồi mới ghi kết quả hợp lệ. Hit không gọi inference chính/planner và không lấy metadata của phiên cũ.
-- [ ] Giữ nguyên hai router, HTTP/SSE response và luồng lưu tin nhắn. Chỉ sửa adapter/service persistence nếu kiểm chứng có yêu cầu tích hợp thật sự; nếu vượt phạm vi này thì trình duyệt bổ sung.
-- [ ] Ghi trạng thái cache bằng observation/log kỹ thuật có sẵn: hit/miss/bypass/error, lý do bypass hữu hạn, thời gian lookup/write. Không log query/history/raw answer, key theo người dùng hoặc gắn digest thành nhãn metric cardinality cao.
+- [x] Tại `apps/backend/services/tour_chat.py`, dùng gate chung cho nội dung/citation của hit và miss; không đổi retrieval hoặc nới Answer Gate.
+- [x] Dùng snapshot server và context/evidence thực tế để tạo khóa; eligibility kiểm tra lịch sử thật và danh mục `GuideStory.question` đúng scope.
+- [x] Cache miss giữ nguyên inference/retry hiện có, rồi mới ghi kết quả hợp lệ. Hit không gọi inference chính/planner và không lấy metadata của phiên cũ.
+- [x] Giữ nguyên HTTP/SSE schema và luồng lưu tin nhắn. Sửa hai router để quản lý lifespan/truyền store, và `api/conversations.py` để chuyển store qua adapter có lịch sử server; không đổi `ConversationService`.
+- [x] Log kỹ thuật hit/miss/rejected, bypass theo lý do hữu hạn, thời gian lookup/write; lỗi Redis do store log. Không log query/history/raw answer hoặc digest làm nhãn metric.
 
-**Đầu ra:** câu hỏi công khai đủ điều kiện tái sử dụng được đáp án, nhưng mỗi khách/tài khoản vẫn có lịch sử và IDs riêng.
+**Đầu ra đã kiểm tra bằng fixture:** câu hỏi công khai đủ điều kiện tái sử dụng được đáp án, nhưng mỗi tài khoản vẫn có lịch sử và IDs riêng. Không thêm câu hỏi/lịch sử thật vào catalog, không bật cache cho người dùng.
+
+**Chi tiết thực thi và kiểm chứng 01/12/2026:**
+
+- Fingerprint chứa câu hỏi NFC/khoảng trắng, heritage/area, snapshot server, `passage_links` lấy trực tiếp, story công khai cùng nguồn bắt buộc, scene/narration/completed stories, context cuối, accepted graph và evidence có thứ tự. Metadata nguồn trừ `score` tham gia khóa; nguồn trả về được dựng từ evidence hiện tại, nên score mới vẫn được trả dù cache hit.
+- Bypass khi có lịch sử thực trong pipeline, thiếu snapshot xác minh, câu hỏi ngoài danh mục, thiếu evidence/nguồn bắt buộc, có web evidence, hoặc research không phải `disabled`/`not_needed`. Bỏ qua cả trường hợp đã tra web nhưng không tìm thấy nguồn. Development fallback nằm ngoài nhánh ghi cache; không cache kết quả fallback.
+- Hit phải có mọi source ID thuộc evidence hiện tại, đủ nguồn của story công khai và qua cùng gate định dạng/citation hiện có. Payload bị từ chối trở thành miss; không tự xóa/overwrite entry hoặc gia hạn. Gate này không phải bộ kiểm chứng ngữ nghĩa mọi câu lịch sử; không nâng cam kết chất lượng vượt pipeline hiện tại.
+- Hai router dùng `answer_cache_lifespan`; store chỉ được tạo khi cấu hình opt-in hợp lệ, đóng bằng `aclose()` lúc kết thúc. JSON/SSE truyền cùng store tới tour service, kể cả adapter persisted. Không đưa cache vào repository retrieval hoặc trộn với context cache.
+- 20/20 test tập trung qua: 10 store, 8 pipeline, 2 bài tích hợp cùng kịch bản chạy trên hai router. Kiểm tra hit trả nội dung/citation hiện tại, gợi ý rỗng, không phát `synthesizing`, đổi nội dung/mapping/ngữ cảnh/graph/thứ tự nguồn phải miss, biến thể Unicode/khoảng trắng được khớp nhưng không bỏ dấu/đổi hoa thường, history/web bypass, Redis lỗi và cancellation, đáp án bị cắt/citation sai không được lưu.
+- Bài HTTP dùng JWT và SQLite in-memory có transaction/ràng buộc thật: hai tài khoản nhận conversation/message ID riêng; không đọc/lưu chéo tài khoản; commit lỗi sau hit vẫn rollback và SSE không có result thành công; lượt tiếp theo lấy lịch sử server phải bypass. Kiểm tra guest JSON trên hai router và guest SSE ở router legacy. Retrieval/model, catalog, xác minh snapshot được fixture hóa; chưa gọi PostgreSQL, Redis server, model hoặc OpenSearch thật.
+- **Giới hạn kiểm thử transport:** test mới cố định `Request.is_disconnected=False`, vẫn chạy wrapper nhưng không kiểm chứng disconnect. Khi thử polling thật trong TestClient, request treo tại cleanup watcher `_watch_llama_disconnect` hiện có; stack chẩn đoán được giữ ở `.amp/in/artifacts/answer-cache-http-diagnostic.log`. Không sửa watcher trong task cache. Cancellation ở store/pipeline đã được test riêng, không thay thế kiểm thử disconnect HTTP thật.
+- Hồi quy mở rộng 38 test: **35 qua, 2 fail + 1 error**, trùng baseline 10 test tour trước khi sửa. Các test còn lỗi: `test_followup_uses_history_without_a_second_model_call` (planner làm tăng số gọi), `test_reviewed_story_requires_its_evidence_and_keeps_original_context` (gợi ý rỗng), `test_selected_badge_keeps_partial_answers_grounded_and_deselection_returns_to_p1` (đọc `context` từ lần gọi planner). Không sửa các test này để tạo kết quả xanh.
+- Coverage có branch sau lượt hồi quy: **store 98%, tour service 80%, gộp hai module 85%**. Ruff qua cho `answer_cache.py`, `common/config.py`, `test_answer_cache.py`; lint phạm vi rộng chưa sạch ở import/Depends/broad exception và các đoạn test cũ, không thực hiện dọn style ngoài task. `git diff --check` qua.
+- Log: `.amp/in/artifacts/answer-cache-pipeline-red.log`, `answer-cache-step2-tests.log`, `answer-cache-tour-baseline.log`, `answer-cache-step2-regression.log`, `answer-cache-step2-coverage.log`. RED đã quan sát khi pipeline chưa nhận store; không tạo checkpoint commit vì chưa được yêu cầu commit.
+- Python 3.12 dùng wheel sẵn có, không cài dependency. Pydantic 2.13.5, Redis 8.1.0, FastAPI 0.141.1, SQLAlchemy 2.0.54 đúng pin dự án; TestClient dùng Starlette 1.7.0, AnyIO 4.9.0 và HTTPX 0.28.1. Có cảnh báo deprecation từ Starlette; chưa thay dependency runtime.
 
 ### Bước 3 — Kiểm thử contract, tích hợp và hiệu năng
 
-- [ ] Mở rộng test tại `apps/backend/tests/test_tour_context.py` cho pipeline tour và `test_chat_conversation.py` cho persistence/auth; thêm `test_answer_cache.py` cho TTL/store nếu không có file hiện hữu sở hữu hành vi đó.
-- [ ] Kiểm tra cả router legacy/refactored, JSON và SSE liên quan; flag tắt không đổi kết quả hiện tại. Không tiện tay sửa khác biệt repository/provider ngoài task.
-- [ ] Khi được phép chạy môi trường thật, xác minh TTL bằng Redis thật trên namespace/instance thử nghiệm; không dùng Redis production hoặc xóa dữ liệu dùng chung.
+- [x] Thêm/chạy targeted tests tại `test_tour_context.py`, `test_chat_conversation.py`; chạy lại store tests, bằng fixture như mục bước 2.
+- [x] Bổ sung TTL xuyên pipeline ở giây 3.599/3.600, revision mới, gỡ câu hỏi khỏi catalog, thiếu nguồn bắt buộc và deadline chung cho cả đọc/ghi Redis.
+- [x] Mở rộng kịch bản HTTP trên hai router: guest hit với xác minh scene từ SQLite, từ chối scene giả và di sản draft khi cache đã có entry; kiểm tra request lỗi không thêm lịch sử và lỗi commit thật sự được kích hoạt.
+- [ ] Hoàn tất nghiệm thu hồi quy/transport trên stack thật. Luồng cache JSON/SSE của hai router đã kiểm tra bằng fixture, nhưng còn 3 lỗi baseline tour và giới hạn polling disconnect nêu trên; không tuyên bố toàn bộ backend xanh.
+- [x] Theo phê duyệt bổ sung, xác minh TTL gán đúng 3.600 giây, không trượt, ghi atomic và hết hạn trên Redis thử nghiệm riêng; nhánh hết hạn được tăng tốc có ghi rõ bên dưới. Không dùng Redis production hoặc xóa dữ liệu dùng chung.
 - [ ] Đo cùng bộ câu hỏi đã duyệt, cùng model/corpus/config cho cache tắt, cold miss và warm hit; tách lần khởi động model khỏi kết quả latency.
 - [ ] Phân loại kết quả theo web research/GraphRAG bật hoặc tắt và theo lượng request đủ điều kiện. Không thay config vận hành hoặc chạy load test nặng nếu chưa được duyệt.
 
-**Đầu ra dự kiến:** bằng chứng đúng/sai và số đo, không chỉ khẳng định nhanh hơn vì mock không gọi model. Bước 3 chưa thực hiện; đợt store chỉ chạy các test cô lập ghi ở bước 1.
+**Kết quả thực hiện bước 3 ngày 01/12/2026:**
+
+- **23/23 test tập trung qua:** 10 store + 11 pipeline + 2 kịch bản HTTP cho hai router. Lượt cuối hoàn tất trong 1,310 giây; đây là thời gian chạy test bằng fixture, không phải latency sản phẩm hoặc số đo tăng tốc.
+- **41 test hồi quy targeted: 38 qua, 2 fail + 1 error.** Nhóm chạy gồm toàn bộ `test_answer_cache`, `test_tour_context`, riêng `test_tour_scope.ScopeContractTests` và hai test cache HTTP. Ba lỗi vẫn đúng tên và biểu hiện baseline đã ghi ở bước 2; không sửa planner hoặc test cũ để tạo kết quả xanh.
+- TTL qua pipeline: hit tại t0+3.599 trả đáp án cũ, đúng t0+3.600 tạo đáp án mới dù vừa đọc trước đó; đổi revision phải tạo đáp án riêng khi entry trước vẫn sống. Các mốc trong bài unittest này dùng clock giả lập, không chờ một giờ; kết quả Redis thật bổ sung được ghi riêng bên dưới.
+- Xóa câu khỏi catalog phải bypass entry đã có. Catalog yêu cầu hai nguồn nhưng retrieval chỉ có một, hoặc model chỉ trích một trong hai nguồn, vẫn không được ghi đáp án dùng chung. Không thay catalog production.
+- Redis GET hoặc SET bị treo không được kéo dài deadline chat: test đặt deadline 0,03 giây và quan sát lỗi 504, không có entry giả. Hủy khi đang đọc không được rơi xuống generation. Store tests vẫn kiểm tra lỗi Redis fail-open theo timeout riêng.
+- HTTP guest hit dùng `resolve_tour_context` truy vấn SQLite thật sau các lượt ghi thành công; scene không tồn tại bị từ chối ở guest và account, di sản draft bị từ chối ở guest. Các lượt ghi account vẫn dùng snapshot fixture để không mở hai session độc lập trên cùng connection SQLite trong transaction ghi. PostgreSQL và disconnect HTTP thật vẫn chưa được kiểm chứng.
+- Bổ sung assertion lỗi commit đã thực sự được kích hoạt, rồi kiểm tra rollback và SSE không phát result. Trong lần thử fixture ban đầu, validation dùng session SQLite thứ hai làm transaction ghi gặp IntegrityError trước commit; đã sửa cách bố trí fixture và chạy lại, lỗi được bơm ở commit hiện là SQLAlchemyError như dự định. Không coi lần chạy trước đó là bằng chứng kiểm thử commit.
+- Một lượt chạy rộng hơn vô tình gồm cả `test_tour_scope.AreaApiTests` có thêm lỗi fixture và không tiến triển tại `test_dialogue_answer_is_kept_instead_of_an_area_refusal`. Đã dừng sau hai lần kiểm tra không có output mới, giữ log `answer-cache-step3-regression-partial.log`; lượt bị dừng không được tính vào kết quả 41 test hoặc báo là hoàn tất. Không kết luận nguyên nhân lần treo này khi chưa có stack riêng.
+- Coverage branch: **store 98%, tour service 81%, gộp 85%** trên đúng hai module từ lượt 41 test có ba lỗi nói trên. Ruff qua cho store/config/store test; hai file test rộng còn lint cũ, không dọn ngoài scope. `git diff --check` qua. Không thay dependency; dùng Python 3.12 và wheel có sẵn như bước 2.
+- Log tại `.amp/in/artifacts/answer-cache-step3-tests.log`, `answer-cache-step3-regression.log`, `answer-cache-step3-coverage.log`. Helper chạy test và dữ liệu coverage tạm được dọn sau khi hoàn tất; giữ lại log để đối chiếu.
+
+**Kiểm chứng Redis thật theo phê duyệt bổ sung ngày 01/12/2026:**
+
+- Người dùng duyệt Redis thử nghiệm riêng, vẫn không bật cache runtime và không chạy migration. Dùng image có sẵn `redis:7-alpine`, server **Redis 7.4.11**, Python client **redis 8.1.0**; không tải image hoặc cài dependency. Container chỉ bind `127.0.0.1:60755`, root filesystem read-only, `/data` là tmpfs, không volume, tắt RDB/AOF và giới hạn RAM 64 MiB. Không gắn dữ liệu hoặc dùng Redis hiện có.
+- Kiểm chứng **9/9 nhóm qua**: factory khi flag tắt; TTL cố định/đọc/ghi trễ; ghi đồng thời; tách revision/scope/evidence; từ chối payload lỗi; hết hạn và tạo entry mới; pipeline cold/warm/expired; server chậm và phục hồi; server dừng nhưng pipeline vẫn trả đáp án. Đây là nhóm validation bằng script tạm, không cộng vào số test unittest hoặc coverage của lượt trước.
+- Store được tạo bằng factory thật với dictionary cấu hình chỉ dùng trong process kiểm chứng; không sửa `os.environ`, `.env`, Compose hoặc khởi động ứng dụng. Dictionary có enable chỉ phục vụ kết nối thử. Nhánh flag false trả `None`, không tạo store.
+- Sau lần save đầu, Redis trả `PTTL=3600000` ms. Đọc năm lần và một writer đến sau không đổi `PEXPIRETIME`: mốc đầu/cuối đều `1796101189114` ms; đáp án cũ không bị overwrite. Payload Redis đúng ba trường `version`, `answer`, `source_ids`.
+- **8 lượt ghi đồng thời qua 2 client độc lập, đúng 1 lượt thắng**; đọc lại được nguyên đáp án của lượt thắng. Không coi đây là cam kết chỉ một inference trong cold burst: cache vẫn không có single-flight.
+- Đổi revision, scene hoặc text evidence tạo miss, trong khi fingerprint gốc vẫn hit. Payload thêm trường `history` bị từ chối mà không đổi mốc hết hạn của key.
+- **Không chờ đủ một giờ.** Sau khi đã đo TTL thật 3.600 giây và chứng minh mốc không trượt, chỉ rút hạn entry thử bằng `PEXPIRE 250`. Sau 350 ms, store trả miss và Redis `PTTL=-2` (key không còn). Save mới trả TTL `3599999` ms và đáp án mới đúng. Không đổi hằng số `ANSWER_TTL_SECONDS=3600`; chưa chứng minh độ ổn định bằng một lượt soak đủ giờ, restart/AOF hoặc eviction.
+- Pipeline `answer_in_area` dùng Redis thật với fixture tour hiện có: ba lượt cold/warm/expired cho đúng nội dung/citation; warm trả gợi ý rỗng, tổng hai lần gọi generator giả lập. Retrieval, model, snapshot và catalog ở đây vẫn là fixture; không gọi model/OpenSearch/PostgreSQL thật hoặc chạy HTTP server. Lượt expired cũng tăng tốc TTL 250 ms, không giả lập đồng hồ Redis.
+- `CLIENT PAUSE 450 ALL` trên container riêng làm lookup trả miss sau **200,93 ms** trong lượt đo; sau khi server phản hồi lại, store còn bypass trong cooldown rồi đọc lại đáp án thành công sau khi chờ 5,05 giây. Đây là một số đo failure path, không phải p50/p95 hay tốc độ chat. Dừng container thật rồi gọi pipeline vẫn nhận đúng đáp án/citation bằng nhánh xử lý bình thường, không lỗi chỉ vì Redis không kết nối được.
+- Đã đóng client, dừng và tự xóa container `--rm`; kiểm tra Docker không còn container đó và kết nối thử tới cổng 60755 bị từ chối. Không xóa volume/dữ liệu dùng chung. Helper và file ID tạm được dọn; log kiểm chứng giữ tại `.amp/in/artifacts/answer-cache-real-redis.log`, log dọn tài nguyên tại `answer-cache-real-redis-cleanup.log`. `git diff --check` qua.
+
+**Đầu ra còn thiếu:** disconnect HTTP thật, nghiệm thu PostgreSQL/model/corpus thật, đánh giá ba lỗi baseline và số đo tốc độ cache tắt/cold/warm. Kiểm chứng store với Redis thật không thay thế các phần này; chưa hứa mức tăng tốc hoặc tuyên bố toàn bộ bước 3 hoàn tất. Không bật answer cache của ứng dụng, không chạy model/toàn bộ Compose hoặc migration.
 
 ### Bước 4 — Tài liệu, nghiệm thu và điều kiện phát hành
 
 - [ ] Cập nhật `apps/backend/CHAT_API.md` về cache nội bộ, các nhánh bypass, gợi ý có thể rỗng và persistence không đổi; không thêm field API chỉ để lộ cache internals.
-- [ ] Cập nhật tiến độ/checklist trong tài liệu này theo bước thực sự đã làm.
+- [x] Cập nhật tiến độ/checklist trong tài liệu này theo bước thực sự đã làm, gồm các giới hạn kiểm thử và việc chưa bật runtime.
 - [ ] Chỉ đề nghị bật flag sau khi có danh mục công khai, revision, test và số đo đạt yêu cầu. Bật/deploy là hành động riêng cần duyệt.
 - [ ] Cách rollback là tắt answer cache hoặc đổi revision; không rollback bằng xóa lịch sử, drop bảng hay thay model.
 
@@ -237,6 +281,6 @@ Không triển khai summary, semantic cache, lưu câu trả lời vĩnh viễn,
 
 Các rủi ro chính: retrieval/web/planner có thể chiếm phần lớn latency; snapshot/evidence biến động làm giảm hit rate; Redis dùng chung có thể gây eviction context; danh mục câu hỏi công khai hiện chưa có dữ liệu; model thay nóng không có revision làm invalidation thiếu tin cậy. Đo và báo lại thay vì mở rộng phạm vi để ép cache có hiệu quả.
 
-**Đã duyệt và thực hiện:** hướng kỹ thuật, store Redis trước và cập nhật tiến độ trong tài liệu. **Chưa thực hiện:** nối pipeline, kiểm thử tích hợp/đo model và bật tính năng. Trước bước tiếp theo cần chốt danh mục câu hỏi công khai và revision triển khai thật; không tự mở cache toàn bộ free-form hoặc đổi phạm vi dùng dữ liệu riêng. TTL cố định 1 giờ đã chốt, không cần hỏi lại.
+**Đã duyệt và thực hiện:** store Redis, nối pipeline bước 2, kiểm thử cục bộ bước 3 và kiểm chứng Redis container riêng đã dọn, cập nhật tài liệu. **Bước 3 chưa hoàn tất:** còn nghiệm thu transport/stack đầy đủ và benchmark model. Chưa bật tính năng. Trước khi bật cần chốt danh mục câu hỏi công khai, revision triển khai, xử lý/đánh giá các giới hạn kiểm thử còn lại; không tự mở cache toàn bộ free-form hoặc đổi phạm vi dùng dữ liệu riêng. TTL cố định 1 giờ đã chốt, không cần hỏi lại.
 
-Việc duyệt kế hoạch không tự cho phép thay cấu hình dùng chung, chạy migration của task trước, khởi động Docker/model, benchmark nặng, push hoặc deploy.
+Phê duyệt bổ sung chỉ cho phép Redis thử nghiệm riêng đã thực hiện và dọn xong. Không tự cho phép thay cấu hình dùng chung, chạy migration của task trước, bật cache runtime, khởi động thêm dịch vụ/model, benchmark nặng, push hoặc deploy.

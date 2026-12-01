@@ -170,10 +170,22 @@ class ChatConversationTests(unittest.TestCase):
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
     def test_answer_cache_hit_keeps_account_ids_auth_history_and_commits_separate(self):
+        from fastapi import HTTPException
+
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
         from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.services.tour_guide import resolve_tour_context
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory
+
+        async def validate(request):
+            database = AsyncTestSession(self.engine)
+            try:
+                return await resolve_tour_context(request, database)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            finally:
+                database.session.close()
 
         redis = RedisMemory()
         store = RedisAnswerStore(redis, revision="test-http")
@@ -211,16 +223,26 @@ class ChatConversationTests(unittest.TestCase):
                 **payload, "conversation_id": first.json()["conversation_id"],
             })
             self.assertEqual(denied.status_code, 403, denied.text)
-            guest = client.post("/api/chat", json=payload)
-            self.assertEqual(guest.status_code, 200, guest.text)
-            self.assertEqual(guest.json()["answer"], first.json()["answer"])
+            # Use relational validation after the successful writes. Independent
+            # sessions must not share SQLite's single connection during a write.
+            with patch.object(chat_api, "validated_tour_context", side_effect=validate):
+                guest = client.post("/api/chat", json=payload)
+                self.assertEqual(guest.status_code, 200, guest.text)
+                self.assertEqual(guest.json()["answer"], first.json()["answer"])
+                # A warm answer cannot authorize a forged scene or draft tour.
+                for path, headers in (("/api/chat", {}), ("/api/chat/message", self.headers())):
+                    invalid = client.post(path, headers=headers, json={**payload, "tour_context": {"scene_id": 999}})
+                    self.assertEqual(invalid.status_code, 422, invalid.text)
+                unpublished = client.post("/api/chat", json={**payload, "heritage_id": 11})
+                self.assertEqual(unpublished.status_code, 422, unpublished.text)
             self.assertEqual(self.counts(), (2, 4, 2))
             if "/api/chat/stream" in client.app.openapi()["paths"]:
                 stream = client.post("/api/chat/stream", json=payload)
                 self.assertIn('"type": "result"', stream.text)
                 self.assertNotIn('"stage": "synthesizing"', stream.text)
-            with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")):
+            with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")) as commit:
                 failed = client.post("/api/chat/message/stream", headers=self.headers(2), json={**payload, "start_new": True})
+            commit.assert_awaited_once()
             self.assertIn('"type": "error"', failed.text)
             self.assertNotIn('"type": "result"', failed.text)
             self.assertEqual(self.counts(), (2, 4, 2))

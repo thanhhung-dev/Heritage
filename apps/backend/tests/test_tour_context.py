@@ -393,6 +393,59 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["follow_up_questions"], [])
         self.assertNotIn("synthesizing", stages)
 
+    async def test_pipeline_hit_does_not_extend_ttl_and_expiry_generates_fresh_answer(self):
+        original = self.text
+        self.assertEqual((await self.ask())["answer"], original)
+        self.text = "Đáp án mới được tạo sau khi entry trước hết hạn."
+        self.redis.now += 3599
+        self.assertEqual((await self.ask())["answer"], original)
+        self.redis.now += 1
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.assertEqual((await self.ask())["sources"], [self.source])
+        # A new release must not use the still-live answer of the old revision.
+        self.cache = type(self.cache)(self.redis, revision="test-tour-v2")
+        self.text = "Đáp án của revision mới."
+        self.assertEqual((await self.ask())["answer"], self.text)
+
+    async def test_catalog_removal_and_missing_required_sources_cannot_reuse_or_save(self):
+        from apps.backend.services.tour_guide import GUIDE_STORIES
+
+        await self.ask()
+        original_entries = dict(self.redis.entries)
+        self.text = "Đáp án lượt hiện tại, không dùng lại entry cũ."
+        with patch.dict(GUIDE_STORIES, {}, clear=True):
+            self.assertEqual((await self.ask())["answer"], self.text)
+        key = ("lang-tu-duc", "Cảnh bia", "Bia Khiêm Cung Ký")
+        GUIDE_STORIES[key] = (GUIDE_STORIES[key][0].model_copy(update={"source_ids": ["p42", "p87"]}),)
+        # Retrieval lacks one required source: answer normally, but never share it.
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.assertEqual(self.redis.entries, original_entries)
+        self.snapshot.passage_links["p87"] = {"content_hash": "approved-other"}
+        self.result.evidence.append(SimpleNamespace(
+            id="p87", text="Tư liệu công khai thứ hai.", active_area_id="lang-tu-duc",
+            to_source=lambda: {"passage_id": "p87", "doc": "Nguồn hai"},
+        ))
+        # Both sources exist, but an answer citing only one still cannot be cached.
+        self.assertEqual((await self.ask())["answer"], self.text)
+        self.assertEqual(self.redis.entries, original_entries)
+
+    async def test_cache_io_obeys_the_existing_chat_deadline(self):
+        from apps.backend.services.tour_chat import TourChatError
+
+        async def blocked(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        for operation in ("get", "set"):
+            with self.subTest(operation=operation), patch.object(self.redis, operation, side_effect=blocked), \
+                    patch("apps.backend.services.tour_chat.chat_timeout_seconds", return_value=0.03):
+                self.generate.reset_mock()
+                with self.assertRaises(TourChatError) as raised:
+                    await asyncio.wait_for(self.ask(), timeout=1)
+                self.assertEqual(raised.exception.status, 504)
+                self.assertFalse(self.redis.entries)
+                if operation == "get":
+                    self.generate.assert_not_called()
+
     async def test_changed_content_mapping_or_snapshot_cannot_reuse_old_answer(self):
         await self.ask()
         old = self.text
@@ -473,7 +526,7 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ask())["answer_type"], "insufficient_evidence")
         self.assertFalse(self.redis.entries)
 
-    async def test_graph_source_metadata_and_evidence_order_invalidate_but_scores_do_not(self):
+    async def test_graph_source_metadata_and_evidence_order_invalidate(self):
         self.snapshot.passage_links["p87"] = {"content_hash": "approved-other"}
         other = SimpleNamespace(id="p87", text="Tư liệu thử nghiệm thứ hai.", active_area_id="lang-tu-duc",
                                 to_source=lambda: {"passage_id": "p87", "doc": "Nguồn hai"})
@@ -503,12 +556,14 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.redis.get = blocked_get
+        self.generate.reset_mock()
         task = asyncio.create_task(self.ask())
         await waiting.wait()
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.assertFalse(self.redis.entries)
+        self.generate.assert_not_called()
 
 
 class FollowupRewriteTests(unittest.TestCase):
