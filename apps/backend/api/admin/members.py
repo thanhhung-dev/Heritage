@@ -1,5 +1,5 @@
 """Database-backed Members endpoints; use the existing verified Admin boundary."""
-from typing import Annotated
+from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import get_auth_db, require_admin
@@ -16,8 +16,10 @@ def service(response: Response, db: AsyncSession = Depends(get_auth_db), actor: 
 
 @router.get('', response_model=MemberPage)
 async def list_members(q: str = Query('', max_length=255), cursor: int = Query(0, ge=0, lt=2**63),
-                       limit: int = Query(100, ge=1, le=200), members: Members = Depends(service)):
-    return await members.list(q.strip(), cursor, limit)
+                       limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0, le=1000000),
+                       role_id: int | None = Query(None, gt=0, lt=2**63),
+                       status: Literal['', 'active', 'locked'] = '', members: Members = Depends(service)):
+    return await members.list(q.strip(), cursor, limit, offset, role_id, status)
 
 
 @router.get('/roles', response_model=list[MemberRoleOut])

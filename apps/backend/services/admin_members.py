@@ -25,14 +25,24 @@ class Members:
     def __init__(self, db: AsyncSession, actor_id: int):
         self.db, self.actor_id = db, actor_id
 
-    async def list(self, q: str = '', after: int = 0, limit: int = 100) -> MemberPage:
+    async def list(self, q: str = '', after: int = 0, limit: int = 100,
+                   offset: int = 0, role_id: int | None = None, status: str = '') -> MemberPage:
         base = select(AdminAccount, AccountRole.name).outerjoin(AccountRole, AccountRole.id == AdminAccount.role_id)
         if q:
             base = base.where(or_(AdminAccount.username.icontains(q, autoescape=True), AdminAccount.email.icontains(q, autoescape=True)))
-        total = await self.db.scalar(select(func.count()).select_from(base.subquery()))
-        rows = (await self.db.execute(base.where(AdminAccount.id > after).order_by(AdminAccount.id).limit(limit + 1))).all()
+        if role_id is not None:
+            base = base.where(AdminAccount.role_id == role_id)
+        if status:
+            available = AdminAccount.is_active.is_(True) & or_(AdminAccount.locked_until.is_(None),
+                AdminAccount.locked_until <= datetime.now(timezone.utc).replace(tzinfo=None))
+            base = base.where(available if status == 'active' else ~available)
+        filtered = base.subquery()
+        total = await self.db.scalar(select(func.count()).select_from(filtered)) or 0
+        admins = await self.db.scalar(select(func.count()).select_from(filtered).where(func.upper(filtered.c.name) == 'ADMIN')) or 0
+        rows = (await self.db.execute(base.where(AdminAccount.id > after).order_by(AdminAccount.id).offset(offset).limit(limit + 1))).all()
         items = [member_out(account, role) for account, role in rows[:limit]]
-        return MemberPage(items=items, total=total or 0, next_cursor=str(items[-1].id) if len(rows) > limit else None)
+        return MemberPage(items=items, total=total, offset=offset, has_more=len(rows) > limit,
+            admin_count=admins, member_count=total-admins, next_cursor=str(items[-1].id) if len(rows) > limit else None)
 
     async def roles(self) -> list[MemberRoleOut]:
         rows = (await self.db.scalars(select(AccountRole).order_by(AccountRole.id))).all()

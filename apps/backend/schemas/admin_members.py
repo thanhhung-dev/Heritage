@@ -19,6 +19,10 @@ class MemberPage(BaseModel):
     items: list[MemberOut]
     next_cursor: str | None
     total: int
+    offset: int = 0
+    has_more: bool = False
+    admin_count: int = 0
+    member_count: int = 0
 
 
 class MemberRoleOut(BaseModel):

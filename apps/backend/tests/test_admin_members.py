@@ -44,6 +44,17 @@ class AdminMembersTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/admin/members', headers=self.headers(user)).status_code, 403)
         self.assertEqual(self.client.get('/api/admin/members/roles', headers=self.headers(user)).status_code, 403)
 
+    def test_database_filters_offset_and_exact_counts(self):
+        result = self.client.get('/api/admin/members?offset=1&limit=1', headers=self.admin).json()
+        self.assertEqual([row['id'] for row in result['items']], [2])
+        self.assertEqual((result['total'], result['admin_count'], result['member_count']), (2, 1, 1))
+        self.assertFalse(result['has_more'])
+        self.assertEqual(self.client.get('/api/admin/members?role_id=2', headers=self.admin).json()['total'], 1)
+        self.sql('UPDATE account SET is_active=0 WHERE id=2')
+        self.assertEqual(self.client.get('/api/admin/members?status=locked', headers=self.admin).json()['items'][0]['id'], 2)
+        self.assertEqual(self.client.get('/api/admin/members?status=active', headers=self.admin).json()['total'], 1)
+        self.assertEqual(self.client.get('/api/admin/members?q=%25', headers=self.admin).json()['total'], 0)
+
     def test_create_uses_database_role_and_hashed_initial_password(self):
         data = {'email': 'new.member@example.com', 'username': 'New Member', 'password': self.password, 'role_id': 1}
         response = self.client.post('/api/admin/members', json=data, headers=self.admin)
