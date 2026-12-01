@@ -8,6 +8,7 @@ import { adminToken, clearAdminSession, signOutAdmin, verifyAdmin } from '@/feat
 import { resetDocuments } from '@/features/admin-documents/mock-documents';
 import {
   DashboardOutlined,
+  CopyOutlined,
   SoundOutlined,
   FileTextOutlined,
   AuditOutlined,
@@ -68,7 +69,13 @@ function HeritageLogo({ size = 24 }: { size?: number }) {
 
 const ADMIN_NAV = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
-  { key: '/admin/documents', label: 'Document library', icon: <FileTextOutlined /> },
+  {
+    key: '/admin/heritages',
+    label: 'Tours di sản',
+    icon: <CopyOutlined />,
+    matchPrefixes: ['/admin/heritages', '/admin/tours', '/admin/studio'],
+  },
+  { key: '/admin/documents', label: 'Document library', icon: <FileTextOutlined />, matchPrefixes: ['/admin/documents'] },
   { key: '/admin/review-queue', label: 'Pending review', icon: <AuditOutlined /> },
   { key: '/admin/ingestion', label: 'Ingestion', icon: <NumberOutlined /> },
   { key: '/admin/audio-transcript', label: 'Audio & Transcript', icon: <SoundOutlined /> },
@@ -277,7 +284,9 @@ export default function AdminLayout({
               )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 {ADMIN_NAV.map((item) => {
-                  const active = pathname === item.key;
+                  const active = item.matchPrefixes
+                    ? item.matchPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+                    : pathname === item.key;
                   return (
                     <Link
                       key={item.key}

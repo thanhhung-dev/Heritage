@@ -1,0 +1,352 @@
+'use client';
+
+import { useMemo, useRef, useState } from 'react';
+import {
+  formatVttTime,
+  type AudioTrackItem,
+  type TranscriptCueItem,
+} from './content-adapter';
+import styles from './studio/studio.module.css';
+
+interface AudioPanelProps {
+  sceneId: number;
+  heritageId: number;
+  tracks: AudioTrackItem[];
+  onChange: (next: AudioTrackItem[]) => void;
+}
+
+export function detectCueConflicts(cues: TranscriptCueItem[]): string[] {
+  const conflicts: string[] = [];
+  for (let i = 1; i < cues.length; i += 1) {
+    const prev = cues[i - 1];
+    const curr = cues[i];
+    if (curr.start_sec < prev.end_sec) {
+      const diff = (prev.end_sec - curr.start_sec).toFixed(1);
+      conflicts.push(
+        `Cue ${String(i + 1).padStart(2, '0')} bắt đầu trước khi Cue ${String(i).padStart(2, '0')} kết thúc (${diff}s)`
+      );
+    }
+  }
+  return conflicts;
+}
+
+export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
+  const lines = ['WEBVTT', ''];
+  cues.forEach((cue, idx) => {
+    lines.push(String(idx + 1));
+    lines.push(`00:${formatVttTime(cue.start_sec)}00 --> 00:${formatVttTime(cue.end_sec)}00`);
+    lines.push(cue.text_vi);
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+
+export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProps) {
+  const [selectedId, setSelectedId] = useState<number>(tracks[0]?.id ?? 0);
+  const [playhead, setPlayhead] = useState(6);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<1 | 1.5>(1);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const active = useMemo(
+    () => tracks.find(t => t.id === selectedId) ?? tracks[0] ?? null,
+    [tracks, selectedId]
+  );
+
+  const conflicts = useMemo(
+    () => (active ? detectCueConflicts(active.cues) : []),
+    [active]
+  );
+
+  function updateTrack(patch: Partial<AudioTrackItem>) {
+    if (!active) return;
+    onChange(tracks.map(t => (t.id === active.id ? { ...t, ...patch } : t)));
+  }
+
+  function updateCue(cueId: string, patch: Partial<TranscriptCueItem>) {
+    if (!active) return;
+    updateTrack({
+      cues: active.cues.map(c => (c.id === cueId ? { ...c, ...patch } : c)),
+    });
+  }
+
+  function addCueAtPlayhead() {
+    if (!active) return;
+    const newCue: TranscriptCueItem = {
+      id: `cue-${Date.now()}`,
+      start_sec: playhead,
+      end_sec: Math.min(active.duration_sec, playhead + 5),
+      speaker: 'Thuyết minh',
+      text_vi: 'Nội dung phụ đề mới tại vị trí playhead.',
+      text_en: 'New caption cue at playhead.',
+    };
+    const sorted = [...active.cues, newCue].sort((a, b) => a.start_sec - b.start_sec);
+    updateTrack({ cues: sorted });
+  }
+
+  function exportVtt() {
+    if (!active) return;
+    const content = serializeCuesToVtt(active.cues);
+    const blob = new Blob([content], { type: 'text/vtt;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `scene-${sceneId}-${active.language}.vtt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function addNarratorTrack() {
+    const name = window.prompt('Nhập tên giọng đọc mới (ví dụ: Minh · Nam miền Bắc · vi-VN):');
+    if (!name?.trim()) return;
+    const nextId = tracks.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+    const created: AudioTrackItem = {
+      id: nextId,
+      scene_id: sceneId,
+      voice_id: nextId,
+      narrator_name: name.trim(),
+      language: 'vi',
+      audio_url: `audio/scene-${sceneId}-voice-${nextId}.mp3`,
+      captions_url: `captions/scene-${sceneId}-voice-${nextId}.vtt`,
+      duration_sec: 30,
+      volume: 80,
+      bubble_text: '',
+      sort_order: tracks.length,
+      cues: [],
+      signature: `aud-${nextId}`,
+    };
+    onChange([...tracks, created]);
+    setSelectedId(created.id);
+  }
+
+  if (!active) {
+    return (
+      <div className={styles['panel-workspace']}>
+        <section className={styles['card']}>
+          <p>Chưa có bản thuyết minh nào cho phân cảnh này.</p>
+          <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} onClick={addNarratorTrack}>
+            + Thêm giọng đọc
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles['panel-workspace']}>
+      <div className={styles['split-2']}>
+        {/* Left: Narration audio + BubbleText */}
+        <section className={styles['card']}>
+          <div className={styles['inspector-head']}>
+            <div>
+              <h2 className={styles['inspector-title']}>Narration audio</h2>
+              <small style={{ color: '#928f86' }}>Chọn giọng đọc hoặc thay thế tệp âm thanh phân cảnh.</small>
+            </div>
+            <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} onClick={addNarratorTrack}>
+              + Giọng đọc
+            </button>
+          </div>
+
+          <div className={styles['field']}>
+            <label>Voice selector</label>
+            <select
+              className={styles['select']}
+              value={active.id}
+              onChange={e => setSelectedId(Number(e.target.value))}
+            >
+              {tracks.map(t => (
+                <option key={t.id} value={t.id}>
+                  {t.narrator_name} ({t.language.toUpperCase()})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles['section-box']}>
+            <div className={styles['inspector-head']}>
+              <div>
+                <div className={styles['section-label']}>{active.audio_url || 'Chưa có tệp âm thanh'}</div>
+                <small style={{ color: '#928f86' }}>
+                  {formatVttTime(active.duration_sec)} · MP3, WAV or M4A · Max 50 MB
+                </small>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="audio/*"
+                style={{ display: 'none' }}
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (file) updateTrack({ audio_url: `r2://audio/${file.name}` });
+                }}
+              />
+              <button
+                type="button"
+                className={`${styles['btn']} ${styles['btn-xs']}`}
+                onClick={() => fileRef.current?.click()}
+              >
+                Replace audio
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
+                onClick={() => setPlaying(p => !p)}
+              >
+                {playing ? 'Pause' : 'Play'}
+              </button>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                {formatVttTime(playhead)} / {formatVttTime(active.duration_sec)}
+              </span>
+              <button
+                type="button"
+                className={`${styles['btn']} ${styles['btn-xs']}`}
+                onClick={() => setSpeed(s => (s === 1 ? 1.5 : 1))}
+              >
+                {speed}x
+              </button>
+              <span style={{ fontSize: 12, color: '#615f57' }}>Âm lượng {active.volume}%</span>
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={active.duration_sec}
+              step={0.5}
+              value={playhead}
+              onChange={e => setPlayhead(Number(e.target.value))}
+              className={styles['timeline-slider']}
+            />
+          </div>
+
+          <div className={styles['field']}>
+            <label>BubbleText · Giới thiệu hiển thị trước khi phát</label>
+            <textarea
+              className={styles['textarea']}
+              maxLength={240}
+              value={active.bubble_text}
+              onChange={e => updateTrack({ bubble_text: e.target.value })}
+            />
+            <small style={{ color: '#928f86' }}>
+              {active.bubble_text.length} / 240 characters · {active.language === 'vi' ? 'Vietnamese' : 'English'}
+            </small>
+          </div>
+        </section>
+
+        {/* Right: Caption Cues Editor */}
+        <section className={styles['card']}>
+          <div className={styles['inspector-head']}>
+            <div>
+              <h2 className={styles['inspector-title']}>
+                Caption cues ({active.cues.length})
+              </h2>
+              <small style={{ color: '#928f86' }}>
+                Nhấn trực tiếp vào timestamp hoặc nội dung phụ đề để chỉnh sửa.
+              </small>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} onClick={exportVtt}>
+                Export VTT
+              </button>
+              <button
+                type="button"
+                className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
+                onClick={addCueAtPlayhead}
+              >
+                + Add cue at playhead
+              </button>
+            </div>
+          </div>
+
+          {conflicts.length > 0 && (
+            <div className={styles['warn-banner']}>
+              ! {conflicts.length} xung đột thời gian · {conflicts[0]}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {active.cues.map((cue, idx) => {
+              const isPlayingNow = playhead >= cue.start_sec && playhead <= cue.end_sec;
+              const isOverlapping = idx > 0 && cue.start_sec < active.cues[idx - 1].end_sec;
+              return (
+                <div
+                  key={cue.id}
+                  className={styles['keyframe-item']}
+                  style={{
+                    borderColor: isOverlapping
+                      ? '#c9372c'
+                      : isPlayingNow
+                        ? '#fa500f'
+                        : undefined,
+                    background: isPlayingNow ? '#fff8f5' : '#ffffff',
+                  }}
+                >
+                  <div className={styles['keyframe-top']}>
+                    <span>
+                      #{String(idx + 1).padStart(2, '0')}
+                      {isPlayingNow ? ' · NOW PLAYING' : ''}
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      {isOverlapping && (
+                        <span className={styles['error-text']}>Trùng thời gian với cue trước</span>
+                      )}
+                      <button
+                        type="button"
+                        className={`${styles['btn']} ${styles['btn-xs']}`}
+                        onClick={() => setPlayhead(cue.start_sec)}
+                      >
+                        Nhảy tới
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles['btn']} ${styles['btn-xs']}`}
+                        onClick={() =>
+                          updateTrack({ cues: active.cues.filter(c => c.id !== cue.id) })
+                        }
+                      >
+                        Xóa
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className={styles['vec3-grid']} style={{ gridTemplateColumns: '110px 110px minmax(0,1fr)' }}>
+                    <div className={styles['field']}>
+                      <label>Start (s)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        className={styles['input']}
+                        value={cue.start_sec}
+                        onChange={e => updateCue(cue.id, { start_sec: Number(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div className={styles['field']}>
+                      <label>End (s)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        className={styles['input']}
+                        value={cue.end_sec}
+                        onChange={e => updateCue(cue.id, { end_sec: Number(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div className={styles['field']}>
+                      <label>Caption text (VI)</label>
+                      <input
+                        className={styles['input']}
+                        value={cue.text_vi}
+                        onChange={e => updateCue(cue.id, { text_vi: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
