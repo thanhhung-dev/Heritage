@@ -9,12 +9,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from apps.backend.api import admin_knowledge, auth, chat, health, heritage, profile
+from apps.backend.api import admin_highlights, admin_knowledge, auth, chat, health, heritage, profile
 from apps.backend.api.admin.auth import router as admin_auth_router
 from apps.backend.api.admin.accounts import router as admin_accounts_router
 from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
 from apps.backend.api.admin.scene_config import router as admin_scene_config_router
+from apps.backend.core import embedding
 from apps.backend.core.assets import configure_asset_policy
 from apps.backend.core.config import cors_origins, validate_startup_config
 from apps.backend.core.email import EmailConfig, init_email_service
