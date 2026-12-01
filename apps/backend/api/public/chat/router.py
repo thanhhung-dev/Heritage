@@ -13,7 +13,7 @@ from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, related_follow_ups, evidence_cite_id, grounded_source_ids,
     dialogue_turns, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
 )
-from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse
+from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.ai.providers.llm import generate_response, get_generation_details
@@ -22,6 +22,7 @@ from apps.backend.common.search.opensearch import PassageStore, SearchError
 from apps.backend.ai.retrieval.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
 from apps.backend.services.tour_chat import TourChatError, answer_in_area
+from apps.backend.services.tour_suggestions import suggest_tour_questions
 from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
@@ -35,6 +36,36 @@ router = APIRouter(lifespan=answer_cache_lifespan)
 async def get_repository():
     async with PassageStore() as store:
         yield PassageRepository(store)
+
+
+@router.post("/chat/suggestions", response_model=ChatSuggestionsResponse)
+async def chat_suggestions(
+    req: ChatRequest, request: Request, repository: PassageRepository = Depends(get_repository),
+):
+    """Generate optional opening chips from server-validated tour evidence."""
+    if req.active_area_id is None or req.heritage_id is None or req.tour_context is None:
+        raise HTTPException(422, "Gợi ý tham quan cần đầy đủ ngữ cảnh tour.")
+    reply_context = await validated_tour_context(req)
+    if reply_context is None:
+        raise HTTPException(422, "Không thể xác minh ngữ cảnh tham quan.")
+    try:
+        async with abort_llama_on_disconnect(request):
+            suggestions = await asyncio.wait_for(
+                suggest_tour_questions(
+                    request=req,
+                    repository=repository,
+                    reply_context=reply_context,
+                    area_id=req.active_area_id,
+                    generate=generate_response,
+                    generation_details=get_generation_details,
+                    answer_cache=getattr(request.app.state, "answer_cache", None),
+                    timeout=min(chat_timeout_seconds(), 8.0),
+                ),
+                timeout=min(chat_timeout_seconds(), 8.5),
+            )
+    except TimeoutError:
+        suggestions = []
+    return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 
 
 @router.post("/chat", response_model=ChatResponse, responses={

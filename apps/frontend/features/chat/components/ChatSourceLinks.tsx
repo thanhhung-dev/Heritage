@@ -5,7 +5,7 @@ import type { Source } from "@/features/chat/types";
 import { safeSourceUrl } from "@/lib/safe-source-url";
 import styles from "@/features/chat/chat-overlay.module.css";
 
-function SourceLink({ url, source }: { url: string; source: Source }) {
+function SourceLink({ url, source, iconOnly }: { url: string; source: Source; iconOnly: boolean }) {
   const [iconFailed, setIconFailed] = useState(false);
   const website = new URL(url);
   const hostname = website.hostname.replace(/^www\./, "");
@@ -14,7 +14,8 @@ function SourceLink({ url, source }: { url: string; source: Source }) {
 
   return (
     <a
-      className={styles.sourceLink}
+      className={`${styles.sourceLink} ${iconOnly ? styles.sourceLinkIconOnly : ""}`}
+      title={label}
       href={url}
       target="_blank"
       rel="noopener noreferrer"
@@ -39,15 +40,17 @@ function SourceLink({ url, source }: { url: string; source: Source }) {
           />
         )}
       </span>
-      <span className={styles.sourceTitle}>{title}</span>
+      {!iconOnly && <span className={styles.sourceTitle}>{title}</span>}
     </a>
   );
 }
 
 export function ChatSourceLinks({
   sources = [],
+  iconOnly = false,
 }: {
   sources?: readonly Source[];
+  iconOnly?: boolean;
 }) {
   const urls = new Set<string>();
   const links = sources.flatMap((source) => {
@@ -65,7 +68,7 @@ export function ChatSourceLinks({
       aria-label="Nguồn của câu trả lời"
     >
       {links.map(({ url, source }) => (
-        <SourceLink key={url} url={url} source={source} />
+        <SourceLink key={url} url={url} source={source} iconOnly={iconOnly} />
       ))}
     </span>
   );

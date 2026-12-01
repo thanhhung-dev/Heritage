@@ -79,13 +79,36 @@ for (const [name, render] of Object.entries(views)) {
   });
 }
 
-// The tour overlay keeps answer content and actions without source-link chips.
-test("tour: does not display source-link chips", () => {
+// The overlay shows clickable website icons without long source-title labels.
+test("tour: displays clickable source icons without title labels", () => {
   const html = renderToStaticMarkup(React.createElement(ChatMessageList, {
     messages: [{ ...message([{ doc: "Tư liệu Wikipedia", url: wikiUrl, source_type: "web" }]), id: "mila-welcome" }],
     sending: false, progress: null, hideWelcome: false, onSend() {},
   }));
   assert.match(html, /Câu trả lời từ tư liệu/);
-  assert.doesNotMatch(html, /aria-label="Nguồn của câu trả lời"/);
-  assert.ok(!html.includes(`href="${wikiUrl}"`));
+  assert.match(html, /aria-label="Nguồn của câu trả lời"/);
+  assert.ok(html.includes(`href="${wikiUrl}"`));
+  assert.match(html, /favicon\.ico/);
+  assert.doesNotMatch(html, /class="sourceTitle"/);
+  assert.match(html, /target="_blank"/);
+});
+
+
+test("tour: shows website icons only for web-research sources", () => {
+  const render = (sources: Source[]) => renderToStaticMarkup(React.createElement(ChatMessageList, {
+    messages: [{ ...message(sources), id: "mila-welcome" }],
+    sending: false, progress: null, hideWelcome: false, onSend() {},
+  }));
+  for (const sources of [[], [{ url: wikiUrl, source_type: "kb" }], [{ url: wikiUrl }]] as Source[][]) {
+    const html = render(sources);
+    assert.doesNotMatch(html, /aria-label="Nguồn của câu trả lời"/);
+    assert.ok(!html.includes(`href="${wikiUrl}"`));
+  }
+  const internalUrl = "https://example.com/internal-source";
+  const mixed = render([
+    { url: internalUrl, source_type: "kb" },
+    { url: wikiUrl, source_type: "web" },
+  ]);
+  assert.ok(mixed.includes(`href="${wikiUrl}"`));
+  assert.ok(!mixed.includes(`href="${internalUrl}"`));
 });

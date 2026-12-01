@@ -175,6 +175,14 @@ class ChatResponse(ChatOutcome):
     ))
 
 
+class ChatSuggestionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    active_area_id: str
+    suggestions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=3,
+    )
+
+
 class MessageCitationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID

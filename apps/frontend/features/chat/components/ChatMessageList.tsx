@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import { ChatSourceLinks } from "@/features/chat/components/ChatSourceLinks";
 import { ChatMarkdown } from "@/features/chat/components/ChatMarkdown";
 import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
@@ -58,7 +59,8 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
             )}
             <div className={styles.messageText}>
               {message.role === "assistant" ? (
-                <ChatMarkdown content={message.content} animate={message.id !== "mila-welcome"} />
+                <ChatMarkdown content={message.content} animate={message.id !== "mila-welcome"}
+                  trailing={message.sources?.length ? <ChatSourceLinks sources={message.sources.filter((source) => source.source_type === "web")} iconOnly /> : undefined} />
               ) : (
                 <p>{message.content}</p>
               )}

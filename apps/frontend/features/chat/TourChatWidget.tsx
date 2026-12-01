@@ -6,10 +6,10 @@ import { useHeritageTour } from "@/context/heritage-tour";
 import { AUTH_CHANGE_EVENT, getAccessToken } from "@/lib/auth";
 import { sceneConversationScope } from "@/lib/conversation-storage";
 import { resolveTourArea } from "@/lib/tour-chat-scope";
-import { buildSceneChatSuggestions } from "@/lib/scene-chat-suggestions";
 import { ChatOverlayWidget } from "@/features/chat/components/ChatOverlayWidget";
 import type { ChatOverlayMessage } from "@/features/chat/types/chatOverlay";
 import { useConversationSession } from "@/hooks/useConversationSession";
+import { getTourSuggestions } from "@/services/chatService";
 import type { Message } from "./types";
 
 function initialTourMessages(): Message[] { return []; }
@@ -40,6 +40,7 @@ export function TourChatWidget() {
 function AreaTourChat() {
   const { payload, heritageSlug, currentSceneKey, currentScene, chatMode,
     selectedHighlight, narrationStatus, chatOpen, setChatOpen } = useHeritageTour();
+  const [openingQuestions, setOpeningQuestions] = useState<string[]>([]);
   const area = resolveTourArea(heritageSlug);
   const hasIdentity = !!currentScene && currentScene.id > 0 && payload.heritage.id > 0;
   const chatContext = useMemo(() => ({
@@ -73,10 +74,31 @@ function AreaTourChat() {
     disabled: !area || !hasIdentity,
     context: chatContext,
   });
-  const sceneSuggestions = useMemo(
-    () => buildSceneChatSuggestions(area, currentScene, currentSceneKey, selectedHighlight, chat.completedStoryIds),
-    [area, currentScene, currentSceneKey, selectedHighlight, chat.completedStoryIds],
-  );
+  const hasConversation = chat.messages.some((message) => message.role === "user");
+
+  useEffect(() => {
+    setOpeningQuestions([]);
+    if (!chatOpen || hasConversation || !area || !hasIdentity || !chat.ready || chat.loadingOlder
+        || !chatContext.tour_context) return;
+
+    const controller = new AbortController();
+    void getTourSuggestions({
+      ...chatContext,
+      active_area_id: area.id,
+      message: "",
+      tour_context: {
+        ...chatContext.tour_context,
+        story_id: null,
+        completed_story_ids: chat.completedStoryIds,
+      },
+      recent_suggestions: [],
+    }, controller.signal)
+      .then((questions) => setOpeningQuestions(questions))
+      .catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setOpeningQuestions([]);
+      });
+    return () => controller.abort();
+  }, [area, chat.completedStoryIds, chat.loadingOlder, chat.ready, chatContext, chatOpen, hasConversation, hasIdentity]);
 
   const overlayMessages = useMemo<ChatOverlayMessage[]>(() => chat.messages.map((message) => ({
     id: message.id, role: message.role, content: message.content,
@@ -94,11 +116,10 @@ function AreaTourChat() {
     onRetryRestore={!chat.ready && !chat.restoring && area ? () => void chat.retryRestore() : undefined}
     hasOlder={chat.hasOlder} loadingOlder={chat.loadingOlder} onLoadOlder={() => void chat.loadOlder()}
     areaLabel={area?.title}
-    sceneLabel={`${sceneSuggestions.contextLabel ?? area?.title ?? ""} · ${chatMode === "scene" ? "Theo cảnh" : chatMode === "walk" ? "Đi bộ 3D" : "Khám phá 3D"}`}
-    suggestions={sceneSuggestions.suggestions}
+    sceneLabel={`${currentScene?.title ?? area?.title ?? ""} · ${chatMode === "scene" ? "Theo cảnh" : chatMode === "walk" ? "Đi bộ 3D" : "Khám phá 3D"}`}
+    suggestions={openingQuestions.map((question) => ({ label: question, value: question }))}
     error={area ? chat.error : "Tour này chưa có khu vực hướng dẫn được xác nhận. Chat tạm khóa để tránh trả lời sai phạm vi."}
-    onInputChange={chat.setInput} onSend={(text) => void chat.send(text,
-      text ? sceneSuggestions.suggestions.find((item) => item.value === text)?.storyId : undefined,
-    )} onNewConversation={() => void chat.startNewConversation()}
+    onInputChange={chat.setInput} onSend={(text) => void chat.send(text)}
+    onNewConversation={() => void chat.startNewConversation()}
   />;
 }

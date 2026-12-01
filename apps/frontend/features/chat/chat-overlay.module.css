@@ -760,6 +760,13 @@
   text-decoration: none;
 }
 
+.sourceLinkIconOnly {
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 6px;
+}
+
 .messageText .sourceLink { color: var(--text-secondary); text-decoration: none; }
 
 .sourceLink:hover {
