@@ -10,6 +10,7 @@ import { saveAdminSession } from "./admin-session";
 import { adminReturnPath } from "./redirect";
 import { adminLandingPath } from './landing';
 import styles from "./admin-sign-in.module.css";
+import { AdminIcon } from '@/features/admin/AdminIcon';
 
 export function AdminSignIn() {
   const router = useRouter();
@@ -42,7 +43,20 @@ export function AdminSignIn() {
 
   return (
     <main className={styles.screen} lang={language}>
-      <div className={styles.visual} aria-hidden="true" />
+      <aside className={styles.visual}>
+        <div className={styles.visualLabel}><AdminIcon name="heritage" size={22} />HERITAGE WORKSPACE</div>
+        <div className={styles.visualCopy}>
+          <span className={styles.visualEyebrow}>{vi ? 'KHÔNG GIAN QUẢN TRỊ DI SẢN' : 'A WORKSPACE FOR CULTURAL HERITAGE'}</span>
+          <h2>{vi ? 'Gìn giữ tri thức. Kết nối di sản.' : 'Preserve knowledge. Connect heritage.'}</h2>
+          <p>{vi ? 'Quản lý tài liệu, phối hợp kiểm duyệt và xây dựng trải nghiệm di sản trong một không gian.' : 'Bring your documents, review workflows, and heritage experiences together in one place.'}</p>
+          <div className={styles.visualFeatures}>
+            <span><AdminIcon name="folder" size={17} />{vi ? 'Thư viện tri thức' : 'Knowledge library'}</span>
+            <span><AdminIcon name="review" size={17} />{vi ? 'Quy trình kiểm duyệt' : 'Review workflows'}</span>
+            <span><AdminIcon name="heritage" size={17} />{vi ? 'Trải nghiệm di sản' : 'Heritage experiences'}</span>
+          </div>
+        </div>
+        <div className={styles.visualFooter}><AdminIcon name="roles" size={16} />{vi ? 'Dành cho tài khoản được cấp quyền quản trị' : 'For authorized workspace administrators'}</div>
+      </aside>
       <section className={styles.panel} aria-labelledby="admin-heading">
         <div className={styles.languages} aria-label="Language"><button type="button" aria-pressed={!vi} onClick={()=>setLanguage('en')}>EN</button><span aria-hidden="true">|</span><button type="button" aria-pressed={vi} onClick={()=>setLanguage('vi')}>VI</button></div>
         <div className={styles.content}>
@@ -58,7 +72,7 @@ export function AdminSignIn() {
             <div className={styles.field}><label htmlFor="admin-password">{vi?'Mật khẩu':'Password'}</label>
             <div className={styles.password}>
               <input id="admin-password" type={visible ? "text" : "password"} autoComplete="current-password" placeholder={vi?'Nhập mật khẩu':'Enter your password'} maxLength={1024} value={password} onChange={e => setPassword(e.target.value)} required />
-              <button type="button" className={styles.eye} onClick={() => setVisible(!visible)} aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible}><Image src="/admin-auth/eye-off.svg" alt="" width={16} height={16} /></button>
+              <button type="button" className={styles.eye} onClick={() => setVisible(!visible)} aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible}><AdminIcon name={visible ? 'eye-off' : 'eye'} size={18} /></button>
             </div></div>
             <div className={styles.options}><label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />{vi?'Ghi nhớ đăng nhập':'Remember me'}</label><Link href="/forgot-password" className={styles.unavailable}>{vi?'Quên mật khẩu?':'Forgot password?'}</Link></div>
             {error && <p className={styles.error} role="alert">{error}</p>}
