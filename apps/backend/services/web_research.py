@@ -329,13 +329,14 @@ async def research_heritage(
             # Page-level identity matches cannot establish who an excerpt is about.
             # Validate each retained excerpt against the question before any caller
             # can cite it, including strict standalone and tour chat.
-            checks = await asyncio.gather(*(
-                assess_evidence(
+            # The local llama.cpp provider shares a non-reentrant model instance.
+            checks = [
+                await assess_evidence(
                     coverage.resolved_question or question,
                     context=f"[Passage {item.id}]\n{item.text}", area_title=area_title, focus="",
                     generate=generate, generation_details=generation_details,
                 ) for item in result.evidence
-            ))
+            ]
             retained = tuple(item for item, check in zip(result.evidence, checks)
                              if check.coverage in {"sufficient", "partial"})
             result = ResearchResult(retained, "available" if retained else "not_found")
