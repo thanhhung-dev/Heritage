@@ -34,6 +34,13 @@ export const adminNavigation: readonly AdminNavItem[] = [
     matchPrefixes: ['/admin/documents'],
   },
   {
+    href: '/admin/storage',
+    label: 'R2 storage',
+    icon: 'library-Database',
+    group: 'main',
+    permissions: ['storage.read'],
+  },
+  {
     href: '/admin/review-queue',
     label: 'Pending review',
     icon: 'library-ClipboardCheck',

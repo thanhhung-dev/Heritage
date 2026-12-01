@@ -27,6 +27,7 @@ into the registry instead of loading the entire icon set dynamically.
 | Reviews, ingestion, members, roles and activity log | Respective `features/admin/*Page.tsx` and `figma-ops.module.css` |
 | Heritage tour list and editing forms | `features/admin/heritages/heritages.module.css` |
 | Document Library and upload workflows | `features/knowledge/knowledge.module.css` |
+| Complete R2 bucket browser | `features/knowledge/R2BucketBrowser.tsx` and `r2-browser.module.css` |
 | Admin sign-in | `features/admin-auth/AdminSignIn.tsx` and `admin-sign-in.module.css` |
 
 The shell scopes `--admin-text`, `--admin-muted`, `--admin-border`,
@@ -57,3 +58,22 @@ mobile navigation. Dashboard/login screenshots cover 1440 px desktop and 390 px
 mobile widths; the dashboard had no page-level horizontal overflow or uncaught
 JavaScript exceptions. This fixture run does not validate a deployed backend or
 real R2 writes.
+
+## Complete R2 bucket browser
+
+`/admin/storage` lists the root and nested prefixes of the configured knowledge
+bucket, including folders outside the backend's writable knowledge prefix. The
+same-origin `/api/admin/r2/entries` Node route verifies the bearer token against
+the configured identity API and requires `storage.read` on modern identities.
+Legacy identities must still be verified as Admin by that API. Folder queries
+cannot select a different bucket. The route only lists objects; upload, deletion,
+and other mutation workflows continue to use the existing document administration API.
+
+Set `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and
+`R2_KNOWLEDGE_BUCKET` in the frontend server environment (`.env.local` locally),
+then restart Next.js. `R2_BUCKET` is accepted as a fallback bucket name. All R2
+keys are server-only and must never use a `NEXT_PUBLIC_` prefix or be committed.
+The UI shows genuine errors for missing credentials, API denials and R2 outages;
+it does not replace bucket listings with sample files. Grid/list views, folder
+breadcrumbs, filtering loaded entries, cursor pagination and file metadata are
+available without changing objects on R2.
