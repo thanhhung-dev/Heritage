@@ -44,21 +44,28 @@ The assistant can discuss heritage, ordinary life, general knowledge, translatio
 writing and other topics using model knowledge and the supplied conversation.
 It should admit uncertainty and never pretend to have browsed or verified sources.
 
-- Default companion requests do not invoke retrieval, web research, answer cache,
-  question rewriting or the follow-up planner. There is one answer-generation pass.
-- JSON responses and persisted history use the existing `answer_type=conversation`,
-  `sources=[]`, `follow_up_questions=[]`, `resolution_status=unverified` contract.
-  This also applies to historical answers without evidence; it is not proof that
-  those answers are factually correct. No fake citation records are stored.
-- Tour/scene identity, JWT ownership, server history, cancellation and deadlines
-  remain enforced. Scene/highlight labels locate the subject; they do not prove facts.
-- Unknown visitor rules can receive useful, qualified guidance instead of the
-  generic “ask more clearly” fallback. Provider/JSON failures remain service errors.
-- `CHAT_REQUIRE_SOURCES=true` restores the existing source-required RAG mode,
-  including its stricter area and citation gates. Prior RAG tests explicitly opt
-  in to that mode; their source/isolation assertions have not been weakened.
-- This mode change requires no schema migration or frontend API change. Container
-  deployments must rebuild the backend image to load the source changes.
+- `CHAT_REQUIRE_SOURCES=false` controls mandatory citations, not whether search is
+  available. Factual questions query the internal repository first (unless
+  `use_rag=false`), then grade coverage and search the web for missing details.
+- Follow-up questions are resolved using bounded conversation history before both
+  RAG and web retrieval. Prior assistant turns identify the subject only; their
+  historical claims never become evidence.
+- Greetings, conversation recall and explicit translation/creative tasks retain
+  ordinary companion responses. Retrieved answers use `answer_type=answered`,
+  verified citation IDs and `resolution_status=resolved`; plain conversation uses
+  `answer_type=conversation`, `sources=[]`, `resolution_status=unverified`.
+- Both standalone and tour chat can use bounded Tavily research. It requires
+  `TAVILY_API_KEY` and `WEB_RESEARCH_ENABLED=true` (the default). Explicit requests
+  to search the web bypass a sufficient-coverage decision, but retain tour scope,
+  approved HTTPS domains, extraction limits and the existing research deadline.
+- Web sources remain marked `source_type=web`, `verification_status=unreviewed`;
+  they are never ingested into the internal knowledge base. Failed or disabled
+  search is reported accurately rather than presented as successful research.
+- Tour identity, same-area passage/highlight filters, JWT ownership, server
+  history, cancellation and deadlines remain enforced. Scene labels are not evidence.
+- `CHAT_REQUIRE_SOURCES=true` retains strict source-required answers, with web
+  supplementation also available for standalone chat. No migration or frontend
+  schema change is required. A running deployment must reload the backend code.
 - The older sections below describe source-required mode unless stated otherwise.
 
 ## Endpoints

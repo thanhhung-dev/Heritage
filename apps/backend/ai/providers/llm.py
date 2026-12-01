@@ -173,7 +173,7 @@ def generate_response_with_details(
         schema = GRADE_SCHEMA
         max_tokens = min(max_tokens, 256)
     elif rewrite:
-        messages = rewrite_messages(question, user_history or [])
+        messages = rewrite_messages(question, user_history or [], dialogue=dialogue)
         schema = None
         max_tokens = min(max_tokens, 256)
     elif conversation:

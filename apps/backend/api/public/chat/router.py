@@ -26,6 +26,7 @@ from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_li
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
+from apps.backend.services.web_research import WEB_LABEL, research_heritage, web_search_requested
 
 log = logging.getLogger(__name__)
 router = APIRouter(lifespan=answer_cache_lifespan)
@@ -87,7 +88,7 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
     if not chat_requires_sources():
         try:
             return ChatResponse(**await answer_as_companion(
-                req, generate_response, get_generation_details, on_status=on_status,
+                req, generate_response, get_generation_details, on_status=on_status, repository=repository,
             ))
         except CompanionChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None
@@ -136,6 +137,13 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
             answer_type="suggestion",
         )
     missing = "Tôi không tìm thấy bằng chứng phù hợp trong dữ liệu hiện có."
+    research = await research_heritage(
+        asked, "", (), area_id="", context="\n\n".join(item.text for item in result.evidence)[:4800],
+        focus="", generate=generate_response, generation_details=get_generation_details,
+        on_status=on_status, force=web_search_requested(question),
+    )
+    if research.evidence:
+        result = PassageSearch(result.query, [*research.evidence, *result.evidence], result.graph_context)
     if not result.evidence:
         return ChatResponse(
             answer=missing, sources=[], resolution_status="not_found", answer_type="insufficient_evidence",
@@ -200,7 +208,8 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
     )
     correction = query.corrections[0] if query.corrections and selected else {}
     return ChatResponse(
-        answer=visible_answer(parsed.answer), sources=[item.to_source() for item in selected],
+        answer=(WEB_LABEL + "\n\n" if any(item.to_source().get("source_type") == "web" for item in selected) else "")
+            + visible_answer(parsed.answer), sources=[item.to_source() for item in selected],
         corrected_from=correction.get("original", ""),
         corrected_to=correction.get("suggested", ""),
         intent=",".join(sorted(query.intent)) if selected else "",

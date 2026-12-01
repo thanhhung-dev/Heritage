@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
-    dialogue_turns, is_dialogue_question, is_social_turn, prior_user_questions, visible_answer,
+    dialogue_turns, is_dialogue_question, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
 )
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
@@ -22,7 +22,7 @@ from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
     question_outside_area, resolve_area, scoped_missing, scoped_refusal,
 )
-from apps.backend.services.web_research import WEB_LABEL, research_heritage
+from apps.backend.services.web_research import WEB_LABEL, research_heritage, web_search_requested
 
 
 class TourChatError(RuntimeError):
@@ -59,7 +59,7 @@ async def _answer_in_area(
     if not chat_requires_sources():
         try:
             return await answer_as_companion(request, generate, generation_details,
-                reply_context=reply_context, on_status=on_status)
+                reply_context=reply_context, on_status=on_status, repository=repository)
         except CompanionChatError as error:
             raise TourChatError(error.status, error.detail) from None
     suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
@@ -68,7 +68,11 @@ async def _answer_in_area(
     if not question:
         raise TourChatError(400, "message trống")
 
+    force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
+    if history and re.match(r"^(?:ong|ba|nguoi ay|ho|no|lang nay|tim tren mang|search)\b", normalized(question)):
+        # Resolve the same subject before both internal and web retrieval.
+        question = await asyncio.to_thread(rewrite_followup, question, history, generate)
     user_history = prior_user_questions(history)
     dialogue = dialogue_turns(history)
     selected_marker = bool(reply_context and reply_context.highlight_id is not None)
@@ -153,10 +157,10 @@ async def _answer_in_area(
     if not social and destination is None and not is_dialogue_question(question):
         research_options = {"on_status": on_status} if on_status is not None else {}
         research = await research_heritage(
-            question, area.title, area.names, area_id=area.id,
+            question, area.title, (*area.names, area.title.removeprefix("Lăng ")), area_id=area.id,
             context="\n\n".join(item.text for item in evidence)[:4800],
             focus=focus.title if focus else "", generate=generate, generation_details=generation_details,
-            **research_options,
+            force=force_web, **research_options,
         )
         web_evidence = research.evidence
         research_status = research.status
