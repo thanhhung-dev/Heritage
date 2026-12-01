@@ -1,7 +1,8 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
-export const ADMIN_API_BASE_URL = process.env.NEXT_PUBLIC_ADMIN_API_URL || API_BASE_URL;
+// Admin identity and member records must come from the same application API.
+export const ADMIN_API_BASE_URL = API_BASE_URL;
 
 const FALLBACK_API_BASE_URL = "http://localhost:8000/api";
 
