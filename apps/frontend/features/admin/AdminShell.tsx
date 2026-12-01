@@ -267,7 +267,6 @@ function Workspace({ children }: { children: ReactNode }) {
                       aria-current={isNavItemActive(item, pathname) ? 'page' : undefined}
                     >
                       {item.href === '/admin/heritages' ? <AdminIcon name="heritage" />
-                        : item.href === '/admin/storage' ? <AdminIcon name="storage" />
                         : item.href === '/admin/roles' ? <AdminIcon name="roles" />
                         : <DashboardIcon name={item.icon} />}
                       {!collapsed && <span>{item.label}</span>}

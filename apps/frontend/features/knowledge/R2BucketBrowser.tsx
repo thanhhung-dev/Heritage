@@ -3,17 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Drawer } from 'antd';
+import { Drawer, Input, Modal } from 'antd';
 import { adminToken } from '@/features/admin-auth/admin-session';
 import { AdminIcon } from '@/features/admin/AdminIcon';
-import type { R2BrowserPage, R2File } from './r2-browser-types';
+import { useAdminAccess } from '@/features/admin/AdminShell';
+import type { R2BrowserPage, R2File, R2Folder, R2Space } from './r2-browser-types';
 import { formatFileSize } from './file-policy';
 import styles from './r2-browser.module.css';
 
-async function readFolder(prefix: string, signal: AbortSignal, cursor?: string): Promise<R2BrowserPage> {
+async function readFolder(prefix: string, signal: AbortSignal, cursor?: string, space: R2Space = 'knowledge'): Promise<R2BrowserPage> {
   const token = adminToken();
   if (!token) throw new Error('Please sign in again to browse R2 storage.');
-  const query = new URLSearchParams({ prefix });
+  const query = new URLSearchParams({ prefix, space });
   if (cursor) query.set('cursor', cursor);
   const response = await fetch(`/api/admin/r2/entries?${query}`, {
     headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal,
@@ -30,10 +31,14 @@ function dateLabel(value: string | null) {
   return value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 }
 
-export default function R2BucketBrowser() {
+export default function R2BucketBrowser({ space = 'knowledge' }: { space?: R2Space }) {
   const router = useRouter();
   const query = useSearchParams();
   const prefix = query.get('prefix') ?? '';
+  const { can } = useAdminAccess();
+  const basePath = space === 'heritage' ? '/admin/heritages' : '/admin/documents';
+  const title = space === 'heritage' ? 'Tours di sản' : 'Document library';
+  const canManage = space === 'heritage' ? can('heritage.read', 'heritage.manage') : can('knowledge.read', 'storage.read', 'storage.manage');
   const [data, setData] = useState<R2BrowserPage | null>(null);
   const [root, setRoot] = useState<R2BrowserPage | null>(null);
   const [error, setError] = useState('');
@@ -42,13 +47,18 @@ export default function R2BucketBrowser() {
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [selected, setSelected] = useState<R2File | null>(null);
   const [revision, setRevision] = useState(0);
+  const [folderDialog, setFolderDialog] = useState<{ mode: 'create' | 'rename' | 'delete'; folder?: R2Folder } | null>(null);
+  const [folderName, setFolderName] = useState('');
+  const [folderError, setFolderError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const request = new AbortController();
     controller.current = request;
     setLoading(true); setError(''); setData(null); setSelected(null); setSearch('');
-    void readFolder(prefix, request.signal).then(page => {
+    void readFolder(prefix, request.signal, undefined, space).then(page => {
       if (request.signal.aborted) return;
       setData(page);
       if (prefix === '') setRoot(page);
@@ -56,17 +66,17 @@ export default function R2BucketBrowser() {
       if (!request.signal.aborted) setError(error instanceof Error ? error.message : 'Unable to load folder.');
     }).finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [prefix, revision]);
+  }, [prefix, revision, space]);
 
   useEffect(() => {
     if (prefix === '' || root) return;
     const request = new AbortController();
-    void readFolder('', request.signal).then(page => { if (!request.signal.aborted) setRoot(page); }).catch(() => {});
+    void readFolder('', request.signal, undefined, space).then(page => { if (!request.signal.aborted) setRoot(page); }).catch(() => {});
     return () => request.abort();
-  }, [prefix, root]);
+  }, [prefix, root, space]);
 
   function openFolder(value: string) {
-    router.push('/admin/storage' + (value ? '?' + new URLSearchParams({ prefix: value }) : ''));
+    router.push(basePath + (value ? '?' + new URLSearchParams({ prefix: value }) : ''));
   }
   async function loadMore() {
     if (!data?.nextCursor || loading) return;
@@ -74,7 +84,7 @@ export default function R2BucketBrowser() {
     controller.current?.abort(); controller.current = request;
     setLoading(true); setError('');
     try {
-      const next = await readFolder(prefix, request.signal, data.nextCursor);
+      const next = await readFolder(prefix, request.signal, data.nextCursor, space);
       if (request.signal.aborted) return;
       setData(previous => previous ? { ...next,
         folders: Array.from(new Map([...previous.folders, ...next.folders].map(folder => [folder.prefix, folder])).values()),
@@ -88,18 +98,41 @@ export default function R2BucketBrowser() {
   // Abort pagination as soon as navigation changes, as well as the initial request.
   useEffect(() => () => controller.current?.abort(), [prefix]);
 
+  function editFolder(mode: 'create' | 'rename' | 'delete', folder?: R2Folder) {
+    setFolderDialog({ mode, folder }); setFolderName(mode === 'rename' ? folder?.name ?? '' : ''); setFolderError('');
+  }
+  async function saveFolder() {
+    if (!folderDialog || !canManage || saving) return;
+    setSaving(true); setFolderError('');
+    try {
+      const token = adminToken();
+      if (!token) throw new Error('Please sign in again before changing folders.');
+      const response = await fetch('/api/admin/r2/folders', {
+        method: folderDialog.mode === 'create' ? 'POST' : folderDialog.mode === 'rename' ? 'PATCH' : 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ space, parent: prefix, prefix: folderDialog.folder?.prefix, name: folderName }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Folder operation failed.');
+      setNotice(folderDialog.mode === 'create' ? 'Folder created on R2.' : folderDialog.mode === 'rename' ? 'Folder renamed on R2.' : 'Empty folder deleted from R2.');
+      setFolderDialog(null); setRoot(null); setRevision(value => value + 1);
+    } catch (error) { setFolderError(error instanceof Error ? error.message : 'Unable to update folder.'); }
+    finally { setSaving(false); }
+  }
+
   const needle = search.trim().toLocaleLowerCase();
   const folders = (data?.folders ?? []).filter(folder => folder.name.toLocaleLowerCase().includes(needle));
   const files = (data?.files ?? []).filter(file => file.name.toLocaleLowerCase().includes(needle));
   const parts = prefix.split('/').filter(Boolean);
-  const bucket = data?.bucket ?? root?.bucket ?? 'Knowledge bucket';
+  const bucket = data?.bucket ?? root?.bucket ?? (space === 'heritage' ? 'Heritage bucket' : 'Knowledge bucket');
   const entriesLoaded = (data?.folders.length ?? 0) + (data?.files.length ?? 0);
 
-  return <section className={styles.page} aria-label="R2 storage browser" aria-busy={loading}>
-    <header className={styles.header}><div><span className={styles.eyebrow}>ORIGINAL FILES & FOLDERS</span><h1>R2 storage</h1><p>Explore the complete folder structure of your knowledge bucket.</p></div>
-      <div className={styles.actions}><Link className={styles.button} href="/admin/documents"><AdminIcon name="document" size={16} />Document library</Link><button type="button" className={styles.button} disabled={loading} onClick={() => { setRoot(null); setRevision(value => value + 1); }}><AdminIcon name="refresh" size={16} />Refresh</button></div>
+  return <section className={styles.page} aria-label={title} aria-busy={loading}>
+    <header className={styles.header}><div><span className={styles.eyebrow}>{space === 'heritage' ? 'HERITAGE TOUR ASSETS' : 'KNOWLEDGE FILES & FOLDERS'}</span><h1>{title}</h1><p>{space === 'heritage' ? 'Browse and organize the original tour resources in your Heritage R2 bucket.' : 'Browse and organize the real documents and folders in your Knowledge R2 bucket.'}</p></div>
+      <div className={styles.actions}><Link className={styles.button} href={space === 'heritage' ? '/admin/heritages/manage' : '/admin/documents/library'}><AdminIcon name={space === 'heritage' ? 'heritage' : 'document'} size={16} />{space === 'heritage' ? 'Tours & scene editor' : 'Document workflows'}</Link>{canManage && <button type="button" className={`${styles.button} ${styles.primary}`} disabled={loading || !data} onClick={() => editFolder('create')}><AdminIcon name="plus" size={16} />New folder</button>}<button type="button" className={styles.button} disabled={loading || saving} onClick={() => { setRoot(null); setRevision(value => value + 1); }}><AdminIcon name="refresh" size={16} />Refresh</button></div>
     </header>
-    <div className={styles.bucketBar}><span className={styles.bucketIcon}><AdminIcon name="storage" size={24} /></span><div><strong>{bucket}</strong><p>Cloudflare R2 · Original objects</p></div><span className={styles.readOnly}>Browse only</span></div>
+    <div className={styles.bucketBar}><span className={styles.bucketIcon}><AdminIcon name={space === 'heritage' ? 'heritage' : 'storage'} size={24} /></span><div><strong>{bucket}</strong><p>Cloudflare R2 · {space === 'heritage' ? 'Heritage resources' : 'Knowledge documents'}</p></div><span className={styles.readOnly}>{canManage ? 'Folder management' : 'Read access'}</span></div>
+    {notice && <div className={styles.notice} role="status">{notice}</div>}
     <div className={styles.layout}>
       <aside className={styles.tree} aria-label="Bucket folders"><span className={styles.treeLabel}>BUCKET EXPLORER</span>
         <button type="button" className={styles.treeButton} aria-current={prefix === '' ? 'location' : undefined} onClick={() => openFolder('')}><AdminIcon name="storage" size={17} /><span>{bucket}</span></button>
@@ -118,11 +151,11 @@ export default function R2BucketBrowser() {
         {data && <>
           <div className={styles.counts}>{data.folders.length} folders · {data.files.length} files loaded{data.nextCursor ? ' · More entries available' : ''}</div>
           {view === 'grid' ? <>
-            {folders.length > 0 && <div className={styles.folderGrid}>{folders.map(folder => <button type="button" className={styles.folderCard} key={folder.prefix} title={folder.prefix} onClick={() => openFolder(folder.prefix)}><span className={styles.folderIcon}><AdminIcon name="folder" size={28} /></span><strong>{folder.name}</strong><span>Folder<AdminIcon name="chevron" size={14} /></span></button>)}</div>}
+            {folders.length > 0 && <div className={styles.folderGrid}>{folders.map(folder => <div className={styles.folderCard} key={folder.prefix}><button type="button" className={styles.folderOpen} title={folder.prefix} onClick={() => openFolder(folder.prefix)}><span className={styles.folderIcon}><AdminIcon name="folder" size={28} /></span><strong>{folder.name}</strong><span>Folder<AdminIcon name="chevron" size={14} /></span></button>{canManage && <div className={styles.folderActions}><button type="button" onClick={() => editFolder('rename', folder)} aria-label={`Rename folder ${folder.name}`}>Rename</button><button type="button" onClick={() => editFolder('delete', folder)} aria-label={`Delete folder ${folder.name}`}>Delete</button></div>}</div>)}</div>}
             {files.length > 0 && <div className={styles.fileGrid}>{files.map(file => <button type="button" key={file.key} title={file.name} className={styles.fileCard} onClick={() => setSelected(file)}><AdminIcon name="document" size={25} /><strong>{file.name}</strong><span>{formatFileSize(file.size)}</span></button>)}</div>}
-          </> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Last modified</th></tr></thead><tbody>
-            {folders.map(folder => <tr key={folder.prefix}><td><button type="button" onClick={() => openFolder(folder.prefix)}><AdminIcon name="folder" size={18} />{folder.name}</button></td><td>Folder</td><td>—</td><td>—</td></tr>)}
-            {files.map(file => <tr key={file.key}><td><button type="button" onClick={() => setSelected(file)}><AdminIcon name="document" size={18} />{file.name}</button></td><td>{file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : 'File'}</td><td>{formatFileSize(file.size)}</td><td>{dateLabel(file.updatedAt)}</td></tr>)}
+          </> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Last modified</th>{canManage && <th>Actions</th>}</tr></thead><tbody>
+            {folders.map(folder => <tr key={folder.prefix}><td><button type="button" onClick={() => openFolder(folder.prefix)}><AdminIcon name="folder" size={18} />{folder.name}</button></td><td>Folder</td><td>—</td><td>—</td>{canManage && <td><div className={styles.folderActions}><button type="button" onClick={() => editFolder('rename', folder)}>Rename</button><button type="button" onClick={() => editFolder('delete', folder)}>Delete</button></div></td>}</tr>)}
+            {files.map(file => <tr key={file.key}><td><button type="button" onClick={() => setSelected(file)}><AdminIcon name="document" size={18} />{file.name}</button></td><td>{file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : 'File'}</td><td>{formatFileSize(file.size)}</td><td>{dateLabel(file.updatedAt)}</td>{canManage && <td>—</td>}</tr>)}
           </tbody></table></div>}
           {!folders.length && !files.length && <div className={styles.empty}><AdminIcon name="folder" size={32} /><h2>{needle ? 'No matching entries' : 'This folder is empty'}</h2><p>{needle ? 'Try a different filename or folder name.' : 'No objects were returned for this folder.'}</p></div>}
           <footer className={styles.footer}><span>{entriesLoaded} entries loaded · {prefix || '/'}</span>{data.nextCursor && <button type="button" className={styles.button} disabled={loading} onClick={() => void loadMore()}>{loading ? 'Loading…' : 'Load more'}</button>}</footer>
@@ -130,6 +163,15 @@ export default function R2BucketBrowser() {
         <Drawer title="File details" open={selected !== null} onClose={() => setSelected(null)} width="min(420px, 100vw)">
           {selected && <article className={styles.fileDetails} aria-label="Selected file details"><dl><div><dt>Name</dt><dd>{selected.name}</dd></div><div><dt>Object key</dt><dd>{selected.key}</dd></div><div><dt>Size</dt><dd>{formatFileSize(selected.size)}</dd></div><div><dt>Last modified</dt><dd>{dateLabel(selected.updatedAt)}</dd></div></dl></article>}
         </Drawer>
+        <Modal title={folderDialog?.mode === 'create' ? 'New folder' : folderDialog?.mode === 'rename' ? 'Rename folder' : 'Delete empty folder'} open={folderDialog !== null}
+          onCancel={() => { if (!saving) setFolderDialog(null); }} onOk={() => void saveFolder()} confirmLoading={saving} closable={!saving} maskClosable={!saving}
+          okText={folderDialog?.mode === 'delete' ? 'Delete folder' : 'Save folder'} okButtonProps={{ danger: folderDialog?.mode === 'delete', disabled: folderDialog?.mode === 'delete' ? folderName !== folderDialog.folder?.name : !folderName.trim() }} cancelButtonProps={{ disabled: saving }}>
+          <p className={styles.dialogNote}>{folderDialog?.mode === 'create' ? `Create in ${bucket}/${prefix}` : `Selected: ${folderDialog?.folder?.prefix}`}</p>
+          {folderDialog?.mode === 'delete' ? <p className={styles.dialogNote}>Only empty folders can be deleted. Type <strong>{folderDialog.folder?.name}</strong> to confirm.</p> : folderDialog?.mode === 'rename' && <p className={styles.dialogNote}>Only empty folders can be renamed. Folders with files or subfolders will be protected.</p>}
+          <label className={styles.dialogLabel} htmlFor="r2-folder-name">{folderDialog?.mode === 'delete' ? 'Confirm folder name' : 'Folder name'}</label>
+          <Input id="r2-folder-name" autoFocus value={folderName} disabled={saving} onChange={event => setFolderName(event.target.value)} onPressEnter={() => { if (folderDialog?.mode !== 'delete' && folderName.trim()) void saveFolder(); }} />
+          {folderError && <div className={styles.error} role="alert">{folderError}</div>}
+        </Modal>
       </div>
     </div>
   </section>;

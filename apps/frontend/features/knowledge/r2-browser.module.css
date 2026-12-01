@@ -9,6 +9,9 @@
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 8px 13px; border: 1px solid #e4e7ec; border-radius: 8px; background: #fff; color: #344054; font: 500 12px/20px Inter, Arial, sans-serif; text-decoration: none; cursor: pointer; }
 .button:hover { background: #f9fafb; }
 .button:disabled { opacity: .5; cursor: wait; }
+.primary { background: #c84311; border-color: #c84311; color: #fff; }
+.primary:hover { background: #a9360c; }
+.notice { margin: -10px 0 20px; padding: 10px 14px; border: 1px solid #bce1cb; border-radius: 8px; background: #f1faf5; color: #246341; font-size: 12px; }
 .page :where(button, a, input):focus-visible { outline: 3px solid #f5b995; outline-offset: 3px; }
 .bucketBar { display: flex; align-items: center; gap: 14px; padding: 18px 20px; background: linear-gradient(110deg,#fff7f1,#fffcf9); border: 1px solid #f0dfd0; border-radius: 12px; margin-bottom: 28px; }
 .bucketIcon { display: grid; place-items: center; width: 46px; height: 46px; flex-shrink: 0; border: 1px solid #f0d4c3; border-radius: 12px; background: #fff; color: #c84311; }
@@ -39,11 +42,16 @@
 .viewToggle button[aria-pressed='true'] { background: #f2f4f7; color: #344054; }
 .counts { color: #667085; font-size: 11px; margin-bottom: 18px; }
 .folderGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(160px,1fr)); gap: 14px; margin-bottom: 24px; }
-.folderCard { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 20px 16px 14px; border: 1px solid #eadfcf; border-radius: 11px; background: #fffdf9; color: #344054; font: inherit; text-align: left; cursor: pointer; }
+.folderCard { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 20px 16px 14px; border: 1px solid #eadfcf; border-radius: 11px; background: #fffdf9; color: #344054; font: inherit; text-align: left; }
+.folderOpen { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; border: 0; padding: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.folderActions { display: flex; gap: 14px; flex-wrap: wrap; }
+.folderActions button { border: 0; padding: 4px 0; color: #8c6a56; background: transparent; font: 500 10px/16px Inter, Arial, sans-serif; cursor: pointer; }
+.folderActions button:last-child { color: #b42318; }
+.folderActions button:hover { text-decoration: underline; }
 .folderCard:hover { border-color: #d5ae83; background: #fff8ec; }
 .folderIcon { color: #c69a4a; }
 .folderCard strong { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 600; }
-.folderCard > span:last-child { display: flex; justify-content: space-between; align-items: center; width: 100%; font-size: 10px; color: #9b855f; }
+.folderOpen > span:last-child { display: flex; justify-content: space-between; align-items: center; width: 100%; font-size: 10px; color: #9b855f; }
 .fileGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(160px,1fr)); gap: 14px; }
 .fileCard { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 18px 16px; border: 1px solid #e7e9ee; border-radius: 10px; background: #fff; color: #8598b7; font: inherit; text-align: left; cursor: pointer; }
 .fileCard:hover { background: #fafbff; border-color: #c9d3e6; }
@@ -66,5 +74,7 @@
 .fileDetails dl { display: grid; grid-template-columns: minmax(0,1fr); gap: 24px; margin: 0; }
 .fileDetails dt { color: #98a2b3; font-size: 10px; margin-bottom: 4px; }
 .fileDetails dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
+.dialogNote { margin: 0 0 14px; color: #667085; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.dialogLabel { display: block; font-size: 12px; font-weight: 600; margin-bottom: 7px; }
 @media(max-width:1050px) { .layout { grid-template-columns: 175px minmax(0,1fr); gap: 20px; } }
 @media(max-width:760px) { .page { padding: 24px 18px; } .layout { grid-template-columns: minmax(0,1fr); } .tree { display: none; } .folderGrid, .fileGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } .readOnly { display: none; } .fileDetails dl { grid-template-columns: minmax(0,1fr); } }

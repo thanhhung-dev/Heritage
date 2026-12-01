@@ -109,7 +109,7 @@ export function DocumentLibrary() {
           <p>Manage original files, metadata, review status, and ingestion in one place.</p>
         </div>
         <div className={styles.actions}>
-          <Link className={styles.figmaBtn} href="/admin/storage"><DesignIcon name="library-Database" />Browse R2 bucket</Link>
+          <Link className={styles.figmaBtn} href="/admin/documents"><DesignIcon name="library-Database" />Browse R2 files</Link>
           <button
             type="button"
             className={styles.figmaBtn}

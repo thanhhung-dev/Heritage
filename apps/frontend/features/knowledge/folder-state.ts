@@ -45,7 +45,7 @@ export async function readKnowledgePage(api: KnowledgeApi, prefix?: string, curs
 }
 
 export function libraryHref(prefix?: string): string {
-  return "/admin/documents" + (prefix === undefined ? "" : "?" + new URLSearchParams({ prefix }));
+  return "/admin/documents/library" + (prefix === undefined ? "" : "?" + new URLSearchParams({ prefix }));
 }
 
 export function uploadHref(prefix?: string): string {

@@ -1,6 +1,5 @@
-import { Suspense } from 'react';
-import R2BucketBrowser from '@/features/knowledge/R2BucketBrowser';
+import { redirect } from 'next/navigation';
 
-export default function StoragePage() {
-  return <Suspense><R2BucketBrowser /></Suspense>;
+export default function StoragePage({ searchParams }: { searchParams: { prefix?: string } }) {
+  redirect('/admin/documents' + (searchParams.prefix ? '?' + new URLSearchParams({ prefix: searchParams.prefix }) : ''));
 }
