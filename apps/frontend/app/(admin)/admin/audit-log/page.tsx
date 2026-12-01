@@ -1,5 +1,3 @@
-import ActionHistoryView from '@/features/action-history/ActionHistoryView';
+import AuditPage from '@/features/admin/AuditPage';
 
-export default function AuditLogPage() {
-  return <ActionHistoryView />;
-}
+export default AuditPage;
