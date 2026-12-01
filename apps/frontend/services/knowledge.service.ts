@@ -63,6 +63,7 @@ function fallbackList(prefix = ''): KnowledgePage {
   if (!normalized || normalized === 'vietnam/') {
     return {
       bucket: DEMO_BUCKET,
+      preview: true,
       prefix: normalized || 'vietnam/',
       folders: DEMO_FOLDERS,
       files: [],
@@ -71,6 +72,7 @@ function fallbackList(prefix = ''): KnowledgePage {
   }
   return {
     bucket: DEMO_BUCKET,
+    preview: true,
     prefix: normalized,
     folders: [],
     files: DEMO_FILES.filter(file => file.key === normalized + file.name),

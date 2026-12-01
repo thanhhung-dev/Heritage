@@ -2,6 +2,8 @@
 export interface KnowledgeFolder { name: string; prefix: string }
 export interface KnowledgeFile { name: string; key: string; size: number; lastModified: string }
 export interface KnowledgePage {
+  /** Frontend fixture marker; absent on backend responses. */
+  preview?: boolean;
   bucket: string;
   prefix: string;
   folders: KnowledgeFolder[];

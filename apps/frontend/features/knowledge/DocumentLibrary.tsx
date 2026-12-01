@@ -69,6 +69,7 @@ export function DocumentLibrary() {
   }, [listing.prefix]);
 
   const files = listing.page?.files;
+  const preview = listing.page?.preview === true;
   const subFolders = useMemo(
     () => (listing.page?.folders ?? []).filter(folder =>
       folder.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
@@ -125,10 +126,10 @@ export function DocumentLibrary() {
         </div>
       </header>
 
-      <div className={styles.contextBar}>
-        <span className={styles.contextBadge}>CLOUDFLARE R2</span>
+      <div className={`${styles.contextBar} ${preview ? styles.previewContext : ''}`}>
+        <span className={styles.contextBadge}>{preview ? 'PREVIEW LIBRARY' : 'CLOUDFLARE R2'}</span>
         <span className={styles.contextText}>
-          Connected to bucket <code>{listing.page?.bucket ?? '?'}</code> · Prefix: <code>{listing.prefix || "/"}</code> · Storage completion is separate from review and RAG indexing
+          {preview ? 'Illustrative folders and files while the storage service is unavailable.' : <>Connected to bucket <code>{listing.page?.bucket ?? '?'}</code></>} · Prefix: <code>{listing.prefix || "/"}</code>
         </span>
         <Link href={uploadHref(listing.prefix)} className={styles.rowActionLink}>
           Open full upload page

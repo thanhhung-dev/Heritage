@@ -119,6 +119,7 @@ export default function RolesPage() {
   }, []);
 
   const selected = roles.find(r => r.id === selectedId) ?? roles[0] ?? null;
+  const permissionGroups = Array.from(new Set(registry.map(permission => permission.split('.')[0])));
 
   function selectRole(role: RoleRecord) {
     setSelectedId(role.id);
@@ -257,29 +258,15 @@ export default function RolesPage() {
             )}
           </div>
 
-          <div className={styles['meta-grid-3']}>
-            {registry.map(perm => (
-              <label
-                key={perm}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '8px 10px',
-                  border: '1px solid rgba(0,0,0,0.08)',
-                  borderRadius: 8,
-                  cursor: selected.name === 'SUPER_ADMIN' ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  disabled={busy || !can('role.manage') || selected.name === 'SUPER_ADMIN'}
-                  checked={draftGrants.includes(perm)}
-                  onChange={() => toggleGrant(perm)}
-                />
-                <span style={{ fontSize: 13 }}>{perm}</span>
-              </label>
-            ))}
+          <div className={styles['permission-groups']}>
+            {permissionGroups.map(group => <fieldset className={styles['permission-group']} key={group}>
+              <legend>{group === 'admin' ? 'Workspace access' : group.replaceAll('_', ' ')}</legend>
+              {registry.filter(permission => permission.split('.')[0] === group).map(permission => <label className={styles['permission-choice']} key={permission}>
+                <input type="checkbox" disabled={busy || !can('role.manage') || selected.name === 'SUPER_ADMIN'}
+                  checked={draftGrants.includes(permission)} onChange={() => toggleGrant(permission)} />
+                <span>{permission.slice(permission.indexOf('.') + 1).replaceAll('_', ' ')}<small>{permission}</small></span>
+              </label>)}
+            </fieldset>)}
           </div>
         </article>
       )}

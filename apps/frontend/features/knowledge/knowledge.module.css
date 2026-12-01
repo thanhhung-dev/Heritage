@@ -66,6 +66,8 @@
   flex-wrap: wrap;
 }
 .contextBadge { font-weight: 600; color: var(--knowledge-secondary); white-space: nowrap; text-transform: uppercase; }
+.previewContext { background: #fffbf3; border: 1px solid #f3e4c8; border-radius: 9px; padding: 10px 14px; }
+.previewContext .contextBadge, .previewContext .contextText { color: #90662b; }
 .contextText { font-weight: 500; color: var(--knowledge-muted); flex: 1; min-width: 200px; }
 .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .figmaBtn {
