@@ -1,2 +1,3 @@
-import { DocumentWorkspace } from "@/features/admin-documents/DocumentWorkspace";
-export default function DocumentsPage() { return <DocumentWorkspace />; }
+import { Suspense } from 'react';
+import { DocumentLibrary } from '@/features/knowledge/DocumentLibrary';
+export default function DocumentsPage() { return <Suspense><DocumentLibrary /></Suspense>; }
