@@ -1,16 +1,21 @@
-.screen { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; background: var(--admin-login-background); color: var(--admin-login-text); font-family: var(--font-brand); color-scheme: light; }
+.screen { --admin-login-background: #fff; --admin-login-text: #201f1c; --admin-login-border: #e5e2dc; --admin-login-placeholder: #928f86; --admin-login-secondary: #615f57; --admin-login-gradient: linear-gradient(160.61deg,#ff9b2d 0%,#fa500f 100%); min-height: 100dvh; display: grid; grid-template-columns: 1fr 1fr; background: var(--admin-login-background); color: var(--admin-login-text); font-family: var(--font-brand), Inter, Arial, sans-serif; color-scheme: light; }
 .visual { background: var(--admin-login-gradient); }
 .panel { min-width: 0; position: relative; display: flex; align-items: center; justify-content: center; padding: 90px 32px; }
 .languages { position: absolute; top: 32px; right: 32px; font-size: 14px; }
 .languages span { color: var(--admin-login-placeholder); margin-left: 8px; }
+.languages button { border: 0; padding: 8px; background: transparent; color: #928f86; cursor: pointer; font: inherit; }
+.languages button[aria-pressed='true'] { color: #201f1c; font-weight: 600; }
 .content { width: 100%; max-width: 480px; }
 .brandRow { display: flex; align-items: center; gap: 24px; margin-bottom: 48px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; }
 .brand img { width: 100px; height: auto; }
 .dashboard { font-size: 16px; font-weight: 700; }
-.content h1 { font-size: 22px; line-height: 1.5; font-weight: 700; margin-bottom: 32px; }
+.content h1 { font-size: clamp(23px,2vw,30px); line-height: 1.35; font-weight: 650; margin: 0 0 12px; letter-spacing: -.6px; }
+.subtitle { color: #615f57; font-size: 14px; line-height: 1.7; margin: 0 0 30px; }
+.field { display: flex; flex-direction: column; gap: 8px; }
+.field > label { font-size: 13px; font-weight: 600; }
 .form { display: flex; flex-direction: column; gap: 20px; }
-.form input:not([type="checkbox"]) { width: 100%; height: 47px; padding: 0 15px; border: 1px solid var(--admin-login-border); border-radius: 4px; color: var(--admin-login-text); background: var(--admin-login-background); font: inherit; font-size: 14px; }
+.form input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; height: 48px; padding: 0 15px; border: 1px solid var(--admin-login-border); border-radius: 8px; color: var(--admin-login-text); background: var(--admin-login-background); font: inherit; font-size: 14px; transition: border-color .15s; }
 .form input::placeholder { color: var(--admin-login-placeholder); }
 .form input:focus-visible, .form button:focus-visible { outline: 2px solid var(--auth-focus); outline-offset: 2px; }
 .password { position: relative; }
@@ -21,7 +26,8 @@
 .options input { width: 20px; height: 20px; accent-color: var(--accent); }
 .unavailable { color: var(--admin-login-placeholder); font-size: 12px; }
 .agreement, .contact { color: var(--admin-login-secondary); font-size: 12px; }
-.submit { width: 100%; min-height: 51px; border: 0; border-radius: 4px; background: var(--accent); color: var(--auth-on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.submit { width: 100%; min-height: 51px; border: 0; border-radius: 8px; background: #fa500f; color: #fff; font: inherit; font-weight: 600; cursor: pointer; transition: background .15s; }
+.submit:hover:enabled { background: #dc430a; }
 .submit:disabled { opacity: .6; cursor: wait; }
 .error { color: var(--auth-error); font-size: 14px; }
 .contact { margin-top: 32px; padding-top: 32px; border-top: 1px solid var(--admin-login-border); line-height: 1.8; }

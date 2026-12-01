@@ -6,6 +6,7 @@ export interface User {
   email: string;
   username: string;
   role: string;
+  permissions?: string[];
   /** Display name supplied by the identity provider (e.g. Google). */
   display_name?: string;
   /** Avatar URL supplied by the identity provider (e.g. Google `picture`). */
@@ -66,6 +67,17 @@ export function getUser(): User | null {
   } catch {
     return null;
   }
+}
+
+/** Update presentation data only for the session that supplied the response. */
+export function updateStoredUser(patch: Partial<User>, expectedToken = getAccessToken()): void {
+  if (typeof window === 'undefined' || !expectedToken || getAccessToken() !== expectedToken) return;
+  const current = getUser();
+  if (!current || (patch.account_id != null && String(patch.account_id) !== String(current.account_id))) return;
+  const next = JSON.stringify({ ...current, ...patch });
+  if (localStorage.getItem(USER_KEY) === next) return;
+  localStorage.setItem(USER_KEY, next);
+  notifyAuthChange();
 }
 
 /**
