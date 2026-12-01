@@ -21,3 +21,11 @@ async def touch_last_active(db: AsyncSession, account_id: int) -> None:
     else:
         workspace.last_active_at = now
     await db.flush()
+
+
+async def is_setup_required(db: AsyncSession, account_id: int) -> bool:
+    """Return True when the account must complete first-time password setup before login."""
+    if not await workspace_ready(db):
+        return False
+    workspace = await db.get(MemberWorkspace, account_id)
+    return bool(workspace and workspace.setup_required)
