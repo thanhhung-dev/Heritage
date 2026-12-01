@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '@/config/api';
+import { ADMIN_API_BASE_URL } from '@/config/api';
 import type { AuthTokens } from '@/lib/auth';
 import { AdminIdentityError, readAdminIdentity } from './admin-identity';
 
@@ -14,7 +14,7 @@ export class AdminLoginError extends Error {
 /** The old and current login contracts use the same configured API server. */
 export async function requestAdminLogin(email: string, password: string, fetchImpl: typeof fetch = fetch): Promise<AuthTokens> {
   let response: Response;
-  const base = API_BASE_URL.replace(/\/+$/, '');
+  const base = ADMIN_API_BASE_URL.replace(/\/+$/, '');
   const options: RequestInit = {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ email, password }), signal: AbortSignal.timeout(15000),

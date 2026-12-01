@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '@/config/api';
+import { ADMIN_API_BASE_URL } from '@/config/api';
 import { ApiError } from '@/lib/api';
 import { adminToken } from '@/features/admin-auth/admin-session';
 
@@ -9,7 +9,7 @@ export class AdminApiError extends ApiError {
 }
 
 /** A single backend, no implicit mutation retries and no bearer tokens on R2 requests. */
-export function createAdminApi({ baseUrl = API_BASE_URL, fetchImpl = fetch, getToken = adminToken,
+export function createAdminApi({ baseUrl = ADMIN_API_BASE_URL, fetchImpl = fetch, getToken = adminToken,
   onUnauthorized = () => {} }: { baseUrl?: string; fetchImpl?: typeof fetch;
   getToken?: () => string | null; onUnauthorized?: () => void } = {}) {
   return async function request<T>(path: string, options: RequestInit = {}): Promise<T> {

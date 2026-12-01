@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "@/config/api";
+import { ADMIN_API_BASE_URL } from "@/config/api";
 import { clearAuth, getAccessToken, setAuthTokens, updateStoredUser, type User } from "@/lib/auth";
 import { AdminIdentityError, canAccessAdmin, readAdminIdentity } from './admin-identity';
 import { ADMIN_SESSION_COOKIE } from './admin-gate';
@@ -46,7 +46,7 @@ export async function signOutAdmin(): Promise<boolean> {
   const token = adminToken();
   try {
     if (!token) return true;
-    const response = await fetch(`${API_BASE_URL}/admin/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    const response = await fetch(`${ADMIN_API_BASE_URL}/admin/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
     return response.ok || response.status === 401;
   } catch { return false; }
   finally { clearAdminSession(); }

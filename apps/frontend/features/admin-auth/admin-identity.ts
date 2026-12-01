@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '@/config/api';
+import { ADMIN_API_BASE_URL } from '@/config/api';
 import type { User } from '@/lib/auth';
 
 export interface AdminIdentity { user: User; legacy: boolean }
@@ -20,7 +20,7 @@ export function canAccessAdmin(user: unknown): boolean {
 }
 
 /** Verify a bearer token on the configured server; never trust browser-stored roles. */
-export async function readAdminIdentity(token: string, { fetchImpl = fetch, baseUrl = API_BASE_URL, signal }:
+export async function readAdminIdentity(token: string, { fetchImpl = fetch, baseUrl = ADMIN_API_BASE_URL, signal }:
   { fetchImpl?: typeof fetch; baseUrl?: string; signal?: AbortSignal } = {}): Promise<AdminIdentity> {
   // Next 14's Edge Runtime has AbortController but no AbortSignal.any().
   const controller = new AbortController();
