@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Drawer } from 'antd';
 import { adminToken } from '@/features/admin-auth/admin-session';
 import { AdminIcon } from '@/features/admin/AdminIcon';
 import type { R2BrowserPage, R2File } from './r2-browser-types';
@@ -117,8 +118,8 @@ export default function R2BucketBrowser() {
         {data && <>
           <div className={styles.counts}>{data.folders.length} folders · {data.files.length} files loaded{data.nextCursor ? ' · More entries available' : ''}</div>
           {view === 'grid' ? <>
-            {folders.length > 0 && <div className={styles.folderGrid}>{folders.map(folder => <button type="button" className={styles.folderCard} key={folder.prefix} onClick={() => openFolder(folder.prefix)}><span className={styles.folderIcon}><AdminIcon name="folder" size={28} /></span><strong>{folder.name}</strong><span>Folder<AdminIcon name="chevron" size={14} /></span></button>)}</div>}
-            {files.length > 0 && <div className={styles.fileGrid}>{files.map(file => <button type="button" key={file.key} className={styles.fileCard} onClick={() => setSelected(file)}><AdminIcon name="document" size={25} /><strong>{file.name}</strong><span>{formatFileSize(file.size)}</span></button>)}</div>}
+            {folders.length > 0 && <div className={styles.folderGrid}>{folders.map(folder => <button type="button" className={styles.folderCard} key={folder.prefix} title={folder.prefix} onClick={() => openFolder(folder.prefix)}><span className={styles.folderIcon}><AdminIcon name="folder" size={28} /></span><strong>{folder.name}</strong><span>Folder<AdminIcon name="chevron" size={14} /></span></button>)}</div>}
+            {files.length > 0 && <div className={styles.fileGrid}>{files.map(file => <button type="button" key={file.key} title={file.name} className={styles.fileCard} onClick={() => setSelected(file)}><AdminIcon name="document" size={25} /><strong>{file.name}</strong><span>{formatFileSize(file.size)}</span></button>)}</div>}
           </> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Last modified</th></tr></thead><tbody>
             {folders.map(folder => <tr key={folder.prefix}><td><button type="button" onClick={() => openFolder(folder.prefix)}><AdminIcon name="folder" size={18} />{folder.name}</button></td><td>Folder</td><td>—</td><td>—</td></tr>)}
             {files.map(file => <tr key={file.key}><td><button type="button" onClick={() => setSelected(file)}><AdminIcon name="document" size={18} />{file.name}</button></td><td>{file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : 'File'}</td><td>{formatFileSize(file.size)}</td><td>{dateLabel(file.updatedAt)}</td></tr>)}
@@ -126,7 +127,9 @@ export default function R2BucketBrowser() {
           {!folders.length && !files.length && <div className={styles.empty}><AdminIcon name="folder" size={32} /><h2>{needle ? 'No matching entries' : 'This folder is empty'}</h2><p>{needle ? 'Try a different filename or folder name.' : 'No objects were returned for this folder.'}</p></div>}
           <footer className={styles.footer}><span>{entriesLoaded} entries loaded · {prefix || '/'}</span>{data.nextCursor && <button type="button" className={styles.button} disabled={loading} onClick={() => void loadMore()}>{loading ? 'Loading…' : 'Load more'}</button>}</footer>
         </>}
-        {selected && <article className={styles.fileDetails} aria-label="Selected file details"><header><h2>File details</h2><button type="button" className={styles.iconButton} aria-label="Close file details" onClick={() => setSelected(null)}><AdminIcon name="close" size={18} /></button></header><dl><div><dt>Name</dt><dd>{selected.name}</dd></div><div><dt>Object key</dt><dd>{selected.key}</dd></div><div><dt>Size</dt><dd>{formatFileSize(selected.size)}</dd></div><div><dt>Last modified</dt><dd>{dateLabel(selected.updatedAt)}</dd></div></dl></article>}
+        <Drawer title="File details" open={selected !== null} onClose={() => setSelected(null)} width="min(420px, 100vw)">
+          {selected && <article className={styles.fileDetails} aria-label="Selected file details"><dl><div><dt>Name</dt><dd>{selected.name}</dd></div><div><dt>Object key</dt><dd>{selected.key}</dd></div><div><dt>Size</dt><dd>{formatFileSize(selected.size)}</dd></div><div><dt>Last modified</dt><dd>{dateLabel(selected.updatedAt)}</dd></div></dl></article>}
+        </Drawer>
       </div>
     </div>
   </section>;

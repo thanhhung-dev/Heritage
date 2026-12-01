@@ -19,7 +19,7 @@
 .tree { min-width: 0; padding-right: 18px; border-right: 1px solid #e7e9ee; }
 .treeLabel { padding: 4px 10px; }
 .treeButton { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: #667085; font: 500 11px/18px Inter, Arial, sans-serif; text-align: left; cursor: pointer; }
-.treeButton span { min-width: 0; overflow-wrap: anywhere; }
+.treeButton span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .treeButton:hover { background: #f9fafb; }
 .treeButton[aria-current='location'] { background: #fff1e9; color: #c84311; }
 .treeChild { padding-left: 23px; font-size: 10px; }
@@ -42,12 +42,12 @@
 .folderCard { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 20px 16px 14px; border: 1px solid #eadfcf; border-radius: 11px; background: #fffdf9; color: #344054; font: inherit; text-align: left; cursor: pointer; }
 .folderCard:hover { border-color: #d5ae83; background: #fff8ec; }
 .folderIcon { color: #c69a4a; }
-.folderCard strong { width: 100%; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
+.folderCard strong { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 600; }
 .folderCard > span:last-child { display: flex; justify-content: space-between; align-items: center; width: 100%; font-size: 10px; color: #9b855f; }
 .fileGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(160px,1fr)); gap: 14px; }
 .fileCard { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 18px 16px; border: 1px solid #e7e9ee; border-radius: 10px; background: #fff; color: #8598b7; font: inherit; text-align: left; cursor: pointer; }
 .fileCard:hover { background: #fafbff; border-color: #c9d3e6; }
-.fileCard strong { color: #344054; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
+.fileCard strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #344054; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
 .fileCard > span { color: #98a2b3; font-size: 10px; }
 .tableWrap { overflow-x: auto; border: 1px solid #e7e9ee; border-radius: 9px; }
 .table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 11px; }
@@ -62,11 +62,8 @@
 .empty p { font-size: 12px; }
 .error { display: flex; gap: 9px; padding: 13px; margin: 16px 0; border: 1px solid #fecdca; border-radius: 8px; background: #fff6f5; color: #b42318; font-size: 12px; }
 .error button { display: block; border: 0; margin-top: 6px; padding: 0; background: transparent; color: #b42318; font: inherit; text-decoration: underline; cursor: pointer; }
-.fileDetails { margin-top: 24px; border: 1px solid #e7e9ee; border-radius: 10px; padding: 18px; }
-.fileDetails header { display: flex; justify-content: space-between; align-items: center; }
-.fileDetails h2 { font-size: 14px; font-weight: 600; }
-.iconButton { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 5px; background: #f9fafb; color: #667085; cursor: pointer; }
-.fileDetails dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; margin: 18px 0 0; }
+.fileDetails { color: #182230; font-family: Inter, Arial, sans-serif; }
+.fileDetails dl { display: grid; grid-template-columns: minmax(0,1fr); gap: 24px; margin: 0; }
 .fileDetails dt { color: #98a2b3; font-size: 10px; margin-bottom: 4px; }
 .fileDetails dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
 @media(max-width:1050px) { .layout { grid-template-columns: 175px minmax(0,1fr); gap: 20px; } }
