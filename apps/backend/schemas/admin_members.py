@@ -12,7 +12,7 @@ class MemberOut(BaseModel):
     is_active: bool
     locked_until: datetime | None
     created_at: datetime
-    updated_at: datetime
+    updated_at: datetime | None
 
 
 class MemberPage(BaseModel):
@@ -41,7 +41,7 @@ class MemberCreate(BaseModel):
 
 class MemberPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    expected_updated_at: datetime
+    expected_updated_at: datetime | None = Field(...)
     email: EmailStr | None = None
     username: str | None = Field(default=None, min_length=1, max_length=255)
     role_id: int | None = Field(default=None, gt=0, lt=2**63)

@@ -89,3 +89,13 @@ class AdminMembersTests(unittest.TestCase):
         unlocked = self.patch({'is_active': True})
         self.assertEqual(unlocked.status_code, 200, unlocked.text)
         self.assertIsNone(unlocked.json()['locked_until'])
+
+    def test_legacy_null_updated_at_is_preserved_and_updates_are_still_guarded(self):
+        self.sql('UPDATE account SET updated_at=NULL WHERE id=2')
+        self.assertIsNone(self.account()['updated_at'])
+        payload = {'expected_updated_at': None, 'role_id': 2}
+        response = self.client.patch('/api/admin/members/2', headers=self.admin, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNotNone(response.json()['updated_at'])
+        self.assertEqual(self.client.patch('/api/admin/members/2', headers=self.admin, json=payload).status_code, 409)
+        self.assertEqual(self.client.patch('/api/admin/members/2', headers=self.admin, json={'role_id': 1}).status_code, 422)

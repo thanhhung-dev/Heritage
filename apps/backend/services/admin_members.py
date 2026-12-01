@@ -79,7 +79,9 @@ class Members:
         account = await self.db.get(AdminAccount, identifier, with_for_update=True)
         if account is None:
             raise HTTPException(404, 'Account not found.')
-        if utc(account.updated_at) != utc(data.expected_updated_at):
+        current_version = utc(account.updated_at) if account.updated_at is not None else None
+        expected_version = utc(data.expected_updated_at) if data.expected_updated_at is not None else None
+        if current_version != expected_version:
             raise HTTPException(409, 'This account changed. Reload before saving.')
         changes = data.model_dump(exclude_unset=True, exclude={'expected_updated_at'})
         current_role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
