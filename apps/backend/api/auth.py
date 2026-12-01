@@ -24,6 +24,7 @@ from apps.backend.core.security import (
 from apps.backend.core.email import send_reset_password_email
 from apps.backend.db.base import AsyncSessionLocal
 from apps.backend.models.admin import AdminAccount
+from apps.backend.services.member_activity import touch_last_active
 from apps.backend.schemas.auth import (
     ErrorResponse,
     ForgotPasswordRequest,
@@ -158,6 +159,7 @@ async def login(
             detail="This account is locked or not activated.",
         )
 
+    await touch_last_active(db, account.id)
     await db.commit()
 
     # Create access token
@@ -308,6 +310,7 @@ async def google_auth(
         
         log.info(f"Existing Google account logged in: {email} (id={account.id})")
     
+    await touch_last_active(db, account.id)
     await db.commit()
 
     role = await role_name(db, account.role_id)

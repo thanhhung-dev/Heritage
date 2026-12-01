@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import create_access_token, hash_password, unauthorized, verify_password
 from apps.backend.schemas.auth import LoginRequest, LoginResponse, UserResponse
 from apps.backend.services.account_access import account_by, authorize_admin, is_available, require_admin_role
+from apps.backend.services.member_activity import touch_last_active
 from apps.backend.services.token_revocation import revoke_token
 
 _dummy_hash = hash_password(secrets.token_urlsafe(32))
@@ -22,6 +23,8 @@ async def login_admin(db: AsyncSession, request: LoginRequest) -> LoginResponse:
     if not valid or not is_available(account):
         raise unauthorized("Incorrect email or password.")
     require_admin_role(account)
+    await touch_last_active(db, int(account["id"]))
+    await db.commit()
     user = UserResponse(
         account_id=str(account["id"]), email=account["email"],
         username=account["username"], role="admin",
