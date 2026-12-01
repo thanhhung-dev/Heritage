@@ -3,11 +3,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import delete, func, or_, select, text
+from uuid import uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.security import hash_password
 from apps.backend.models.admin import AccountRole, AdminAccount
+from apps.backend.models.member_workspace import MemberLibraryGrant, MemberWorkspace
+from apps.backend.services.member_schema import workspace_ready
+from apps.backend.services.member_libraries import scope_key, validate_library_scopes
 from apps.backend.schemas.admin_members import MemberCreate, MemberOut, MemberPage, MemberPatch, MemberRoleOut
 
 
@@ -24,12 +28,46 @@ def member_out(account: AdminAccount, role: str | None) -> MemberOut:
 class Members:
     def __init__(self, db: AsyncSession, actor_id: int):
         self.db, self.actor_id = db, actor_id
+        self._workspace_ready = None
+
+    async def workspace_available(self):
+        if self._workspace_ready is None:
+            self._workspace_ready = await workspace_ready(self.db)
+        return self._workspace_ready
+
+    async def require_workspace(self):
+        if not await self.workspace_available():
+            raise HTTPException(503, 'Members workspace migration is required for this action.')
+
+    async def enrich(self, items):
+        if not items or not await self.workspace_available():
+            return items
+        identifiers = [item.id for item in items]
+        workspaces = {row.account_id: row for row in (await self.db.scalars(select(MemberWorkspace).where(MemberWorkspace.account_id.in_(identifiers)))).all()}
+        grants = (await self.db.scalars(select(MemberLibraryGrant).where(MemberLibraryGrant.account_id.in_(identifiers)).order_by(MemberLibraryGrant.prefix))).all()
+        for item in items:
+            workspace = workspaces.get(item.id)
+            if workspace:
+                item.full_name, item.last_active_at, item.setup_required = workspace.full_name, workspace.last_active_at, workspace.setup_required
+            item.library_scopes = [dict(bucket=grant.bucket, prefix=grant.prefix, label=grant.label) for grant in grants if grant.account_id == item.id]
+        return items
+
+    async def replace_grants(self, identifier, scopes):
+        validated = await run_in_threadpool(validate_library_scopes, scopes)
+        await self.db.execute(delete(MemberLibraryGrant).where(MemberLibraryGrant.account_id == identifier))
+        self.db.add_all([MemberLibraryGrant(account_id=identifier, scope_key=scope_key(row['bucket'], row['prefix']), **row) for row in validated])
 
     async def list(self, q: str = '', after: int = 0, limit: int = 100,
                    offset: int = 0, role_id: int | None = None, status: str = '') -> MemberPage:
         base = select(AdminAccount, AccountRole.name).outerjoin(AccountRole, AccountRole.id == AdminAccount.role_id)
+        ready = await self.workspace_available()
+        if ready:
+            base = base.outerjoin(MemberWorkspace, MemberWorkspace.account_id == AdminAccount.id)
         if q:
-            base = base.where(or_(AdminAccount.username.icontains(q, autoescape=True), AdminAccount.email.icontains(q, autoescape=True)))
+            fields = [AdminAccount.username.icontains(q, autoescape=True), AdminAccount.email.icontains(q, autoescape=True)]
+            if ready:
+                fields.append(MemberWorkspace.full_name.icontains(q, autoescape=True))
+            base = base.where(or_(*fields))
         if role_id is not None:
             base = base.where(AdminAccount.role_id == role_id)
         if status:
@@ -40,7 +78,7 @@ class Members:
         total = await self.db.scalar(select(func.count()).select_from(filtered)) or 0
         admins = await self.db.scalar(select(func.count()).select_from(filtered).where(func.upper(filtered.c.name) == 'ADMIN')) or 0
         rows = (await self.db.execute(base.where(AdminAccount.id > after).order_by(AdminAccount.id).offset(offset).limit(limit + 1))).all()
-        items = [member_out(account, role) for account, role in rows[:limit]]
+        items = await self.enrich([member_out(account, role) for account, role in rows[:limit]])
         return MemberPage(items=items, total=total, offset=offset, has_more=len(rows) > limit,
             admin_count=admins, member_count=total-admins, next_cursor=str(items[-1].id) if len(rows) > limit else None)
 
@@ -69,19 +107,29 @@ class Members:
             raise HTTPException(409, 'This email or username is already in use.') from None
         await self.db.refresh(account)
         role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
-        return member_out(account, role.name if role else None)
+        return (await self.enrich([member_out(account, role.name if role else None)]))[0]
 
     async def create(self, data: MemberCreate) -> MemberOut:
+        if data.full_name or data.library_scopes or data.send_setup_email:
+            await self.require_workspace()
         await self.role(data.role_id)
         email = str(data.email).strip().lower()
         existing = await self.db.scalar(select(AdminAccount.id).where(or_(
             func.lower(AdminAccount.email) == email, AdminAccount.username == data.username)))
         if existing is not None:
             raise HTTPException(409, 'This email or username is already in use.')
-        account = AdminAccount(email=email, username=data.username,
+        account = AdminAccount(email=email, username=data.username or f'member_{uuid4().hex[:20]}',
             password_hash=await run_in_threadpool(hash_password, data.password), role_id=data.role_id,
             is_active=True, token_version=0, created_by=str(self.actor_id), updated_by=str(self.actor_id))
         self.db.add(account)
+        if await self.workspace_available():
+            try:
+                await self.db.flush()
+            except IntegrityError:
+                await self.db.rollback()
+                raise HTTPException(409, 'This email or username is already in use.') from None
+            self.db.add(MemberWorkspace(account_id=account.id, full_name=data.full_name, setup_required=False))
+            await self.replace_grants(account.id, data.library_scopes)
         return await self.save(account)
 
     async def patch(self, identifier: int, data: MemberPatch) -> MemberOut:
@@ -94,6 +142,18 @@ class Members:
         if current_version != expected_version:
             raise HTTPException(409, 'This account changed. Reload before saving.')
         changes = data.model_dump(exclude_unset=True, exclude={'expected_updated_at'})
+        if 'full_name' in changes or 'library_scopes' in changes:
+            await self.require_workspace()
+        if 'full_name' in changes:
+            workspace = await self.db.get(MemberWorkspace, identifier)
+            if workspace is None:
+                workspace = MemberWorkspace(account_id=identifier)
+                self.db.add(workspace)
+            workspace.full_name = changes.pop('full_name')
+        grants_changed = 'library_scopes' in changes
+        if grants_changed:
+            changes.pop('library_scopes')
+            await self.replace_grants(identifier, data.library_scopes)
         current_role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
         target_role = await self.role(data.role_id) if data.role_id is not None else current_role
         role_changed = 'role_id' in changes and data.role_id != account.role_id
@@ -117,7 +177,7 @@ class Members:
                 AdminAccount.username == changes.get('username', account.username))))
             if duplicate is not None:
                 raise HTTPException(409, 'This email or username is already in use.')
-        invalidate = role_changed or any(getattr(account, key) != value for key, value in changes.items() if key in {'email', 'is_active'})
+        invalidate = grants_changed or role_changed or any(getattr(account, key) != value for key, value in changes.items() if key in {'email', 'is_active'})
         if data.is_active is True and account.locked_until is not None:
             account.locked_until = None
             invalidate = True

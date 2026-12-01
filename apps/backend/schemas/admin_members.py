@@ -3,6 +3,13 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
+class LibraryScope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    bucket: str = Field(min_length=1, max_length=255)
+    prefix: str = Field(max_length=1024)
+    label: str = Field(default='', max_length=1024)
+
+
 class MemberOut(BaseModel):
     id: int
     email: str
@@ -13,6 +20,10 @@ class MemberOut(BaseModel):
     locked_until: datetime | None
     created_at: datetime
     updated_at: datetime | None
+    full_name: str | None = None
+    last_active_at: datetime | None = None
+    library_scopes: list[LibraryScope] = Field(default_factory=list)
+    setup_required: bool = False
 
 
 class MemberPage(BaseModel):
@@ -33,14 +44,27 @@ class MemberRoleOut(BaseModel):
 class MemberCreate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     email: EmailStr
-    username: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=12, max_length=1024)
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    password: str | None = Field(default=None, min_length=12, max_length=1024, repr=False)
+    library_scopes: list[LibraryScope] = Field(default_factory=list, max_length=100)
+    send_setup_email: bool = False
     role_id: int = Field(gt=0, lt=2**63)
 
-    @field_validator('username', mode='before')
+    @field_validator('username', 'full_name', mode='before')
     @classmethod
     def clean_username(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode='after')
+    def require_identity_and_password(self):
+        if not self.username and not self.full_name:
+            raise ValueError('A full name or username is required.')
+        if not self.send_setup_email and not self.password:
+            raise ValueError('Provide an initial password or request a setup email.')
+        if self.send_setup_email and self.password:
+            raise ValueError('Choose either a setup email or an initial password.')
+        return self
 
 
 class MemberPatch(BaseModel):
@@ -50,8 +74,10 @@ class MemberPatch(BaseModel):
     username: str | None = Field(default=None, min_length=1, max_length=255)
     role_id: int | None = Field(default=None, gt=0, lt=2**63)
     is_active: bool | None = Field(default=None, strict=True)
+    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    library_scopes: list[LibraryScope] | None = Field(default=None, max_length=100)
 
-    @field_validator('username', mode='before')
+    @field_validator('username', 'full_name', mode='before')
     @classmethod
     def clean_username(cls, value):
         return value.strip() if isinstance(value, str) else value
