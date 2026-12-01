@@ -87,6 +87,42 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
             {'coverage': 'none', 'queries': []})
         self.assertEqual(lookup.call_args.args[0], ['Vua Minh Mạng có mấy người con?'])
 
+    async def test_query_resolution_is_not_specific_to_one_area(self):
+        for area, subject in [('Chùa Thiên Mụ', 'Nguyễn Hoàng'), ('Lăng Minh Mạng', 'Minh Mạng')]:
+            with self.subTest(area=area), patch.object(web, '_lookup', AsyncMock(
+                    return_value=web.ResearchResult())) as lookup:
+                await web.research_heritage(f'{subject} có mấy người con?', area, (),
+                    area_id=area, context='', focus='Điểm tham quan',
+                    generate=lambda **kw: json.dumps({'coverage': 'none',
+                        'queries': [f'{subject} con cái'], 'subject_names': [subject],
+                        'resolved_question': f'{subject} có mấy người con?'}),
+                    generation_details=self.details)
+                self.assertEqual(lookup.call_args.args[0], [f'{subject} con cái'])
+                self.assertEqual(lookup.call_args.kwargs['names'], (subject,))
+
+    async def test_forced_search_uses_resolved_question_when_queries_are_empty(self):
+        with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult())) as lookup:
+            await web.research_heritage('Bia này ghi gì?', 'Lăng Tự Đức', (),
+                area_id='lang-tu-duc', context='Có tư liệu', focus='Bi Đình', force=True,
+                generate=lambda **kw: json.dumps({'coverage': 'sufficient', 'queries': [],
+                    'subject_names': ['Khiêm Cung Ký'], 'resolved_question': 'Khiêm Cung Ký ghi gì?'}),
+                generation_details=self.details)
+        self.assertEqual(lookup.call_args.args[0], ['Khiêm Cung Ký ghi gì?'])
+
+    def test_answer_late_in_a_single_paragraph_is_kept(self):
+        text = 'Tự Đức và cung điện. ' + 'Thông tin cảnh quan ' * 300
+        text += ' Tự Đức không có con ruột, nhận ba người con nuôi.'
+        excerpt = web._relevant_excerpt(text, ['Tự Đức con ruột con nuôi'])
+        self.assertIn('nhận ba người con nuôi', excerpt)
+        self.assertLessEqual(len(excerpt), 1100)
+
+    async def test_empty_sources_cannot_be_graded_sufficient(self):
+        result = await web.assess_evidence('Vua có con không?', context='', area_title='Một di sản',
+            generate=lambda **kw: json.dumps({'coverage': 'sufficient', 'queries': [],
+                'resolved_question': 'Vua có con không?', 'subject_names': []}),
+            generation_details=self.details)
+        self.assertEqual(result.coverage, 'none')
+
 
 if __name__ == '__main__':
     unittest.main()
