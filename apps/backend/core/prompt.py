@@ -68,7 +68,8 @@ def user_msg(source: str, question: str) -> str:
 
 
 def chat_messages(source: str, question: str) -> list[dict[str, str]]:
+    require_sources = chat_requires_sources()
     return [
-        {"role": "system", "content": SYSTEM if chat_requires_sources() else COMPANION_SYSTEM},
-        {"role": "user", "content": user_msg(source, question)},
+        {"role": "system", "content": SYSTEM if require_sources else COMPANION_SYSTEM},
+        {"role": "user", "content": user_msg(source, question) if require_sources or source.strip() else question.strip()},
     ]

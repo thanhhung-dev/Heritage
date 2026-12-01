@@ -1,4 +1,5 @@
 """Companion mode preserves normal chat without requiring retrieval/citations."""
+import asyncio
 import importlib
 import json
 import os
@@ -33,6 +34,20 @@ class CompanionPolicyTests(unittest.TestCase):
         self.assertNotIn('Chủ đề không thuộc di sản này cũng là out_of_scope', messages[0]['content'])
         self.assertNotIn('Trả lời câu hỏi hiện tại từ Passage', messages[-1]['content'])
         self.assertIn('Gợi ý cách chụp ảnh nhé', messages[-1]['content'])
+        self.assertNotIn('Nguồn: (không có)', messages[-1]['content'])
+        self.assertNotIn('retrieval_status:', messages[-1]['content'])
+
+    def test_both_base_prompts_allow_plain_chat_without_an_empty_source_template(self):
+        for name in ('apps.backend.core.prompt', 'apps.backend.ai.answering.prompt'):
+            module = importlib.import_module(name)
+            with patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'false'}):
+                messages = module.chat_messages('', 'Giải thích đơn giản nhé')
+            self.assertEqual(messages[-1]['content'], 'Giải thích đơn giản nhé')
+            self.assertIn('kiến thức', messages[0]['content'])
+            with patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'true'}):
+                strict = module.chat_messages('Tư liệu', 'Ai xây?')
+            self.assertIn('Nguồn: Tư liệu', strict[-1]['content'])
+            self.assertNotEqual(strict[0]['content'], messages[0]['content'])
 
     def test_strict_prompt_remains_available(self):
         with patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'true'}):
@@ -102,6 +117,20 @@ class CompanionServiceTests(unittest.IsolatedAsyncioTestCase):
                     lambda: SimpleNamespace(truncated=truncated))
             self.assertEqual(caught.exception.status, 503)
             self.assertNotIn('private', caught.exception.detail)
+
+    async def test_requested_languages_and_code_are_preserved(self):
+        for text in ('你好', '```python\nnumbers = [1, 2]\n```'):
+            with self.subTest(text=text):
+                result = await answer_as_companion(ChatRequest(message='Dịch hoặc viết mã theo yêu cầu'),
+                    lambda **kwargs: json.dumps({'answer_type': 'conversation', 'answer': text, 'source_ids': []}),
+                    lambda: SimpleNamespace(truncated=False))
+                self.assertEqual(result['answer'], text)
+
+    async def test_cancellation_is_not_converted_into_a_model_error(self):
+        generate = Mock(side_effect=asyncio.CancelledError())
+        with self.assertRaises(asyncio.CancelledError):
+            await answer_as_companion(ChatRequest(message='Xin chào'), generate,
+                                      lambda: SimpleNamespace(truncated=False))
 
     async def test_empty_message_is_rejected_before_generation(self):
         generate = Mock()
