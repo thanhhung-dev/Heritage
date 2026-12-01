@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { adminApi, jsonBody, queryString } from './api';
 import { useAdminAccess } from './AdminShell';
-import type { MemberRecord, Page } from './types';
+import type { MemberRecord, Page, RoleRecord } from './types';
 import styles from './figma-ops.module.css';
 
 interface EnrichedMember {
@@ -85,7 +85,7 @@ function mapApiMember(row: MemberRecord): EnrichedMember {
     email: row.email,
     role,
     role_id: row.role_id ?? 1,
-    is_active: row.is_active && !row.locked_until,
+    is_active: row.is_active && (!row.locked_until || new Date(row.locked_until).getTime() <= Date.now()),
     last_active_label: new Date(row.updated_at).toLocaleString('en-GB', {
       day: '2-digit',
       month: 'short',
@@ -100,6 +100,7 @@ export default function MembersPage() {
   const { can } = useAdminAccess();
   const [members, setMembers] = useState<EnrichedMember[]>(INITIAL_DEMO_MEMBERS);
   const [isDemo, setIsDemo] = useState(true);
+  const [roleCatalog, setRoleCatalog] = useState<RoleRecord[]>([]);
   const [mode, setMode] = useState<'list' | 'create'>('list');
 
   const [search, setSearch] = useState('');
@@ -113,6 +114,7 @@ export default function MembersPage() {
   // Create account form (Figma 1001:11601)
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [initialPassword, setInitialPassword] = useState('');
   const [newRole, setNewRole] = useState<'Member' | 'Admin'>('Member');
   const [libraryScope, setLibraryScope] = useState('Vietnam · Central, Northern, Southern');
   const [sendSetupEmail, setSendSetupEmail] = useState(true);
@@ -120,6 +122,8 @@ export default function MembersPage() {
   const loadMembers = useCallback(async () => {
     try {
       const res = await adminApi<Page<MemberRecord>>('/members' + queryString({}));
+      const roles = await adminApi<RoleRecord[]>('/roles').catch(() => []);
+      setRoleCatalog(roles);
       const mapped = res.items.map(mapApiMember);
       setMembers(mapped);
       setIsDemo(false);
@@ -155,24 +159,25 @@ export default function MembersPage() {
 
   const adminCount = useMemo(() => members.filter(m => m.role === 'Admin').length, [members]);
 
+  function apiRoleId(role: EnrichedMember['role']) {
+    const names = role === 'Member' ? ['MEMBER', 'USER'] : [role.toUpperCase().replaceAll(' ', '_')];
+    const match = roleCatalog.find(candidate => names.includes(candidate.name.toUpperCase().replaceAll(' ', '_')));
+    if (!match) throw new Error(`The API does not provide the ${role} role. Reload the roles before assigning it.`);
+    return match.id;
+  }
+
   async function handleSaveRole() {
-    if (!selected || busy) return;
+    if (!selected || busy || !can('member.manage')) return;
     setBusy(true);
     setNotice('');
     try {
-      const roleIdMap: Record<EnrichedMember['role'], number> = {
-        Member: 1,
-        Admin: 2,
-        'Knowledge Manager': 3,
-        'Content Editor': 4,
-      };
       if (!isDemo) {
         await adminApi(`/members/${selected.id}`, {
           method: 'PATCH',
           ...jsonBody({
             username: selected.name,
             email: selected.email,
-            role_id: roleIdMap[draftRole],
+            role_id: apiRoleId(draftRole),
             is_active: selected.is_active,
             expected_updated_at: selected.updated_at,
           }),
@@ -184,13 +189,15 @@ export default function MembersPage() {
         );
       }
       setNotice(`Updated role for ${selected.name} to ${draftRole}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to update role.');
     } finally {
       setBusy(false);
     }
   }
 
   async function handleToggleLock(target: EnrichedMember) {
-    if (busy) return;
+    if (busy || !can('member.manage')) return;
     setBusy(true);
     setNotice('');
     try {
@@ -213,6 +220,8 @@ export default function MembersPage() {
         );
       }
       setNotice(`${nextActive ? 'Unlocked' : 'Locked'} account ${target.email}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to update account access.');
     } finally {
       setBusy(false);
     }
@@ -220,7 +229,11 @@ export default function MembersPage() {
 
   async function handleCreateMember(event: FormEvent) {
     event.preventDefault();
-    if (!fullName.trim() || !email.trim() || busy) return;
+    if (!fullName.trim() || !email.trim() || busy || !can('member.manage')) return;
+    if (!isDemo && initialPassword.length < 12) {
+      setNotice('Enter an initial password with at least 12 characters.');
+      return;
+    }
     setBusy(true);
     setNotice('');
     try {
@@ -230,8 +243,8 @@ export default function MembersPage() {
           ...jsonBody({
             username: fullName.trim(),
             email: email.trim(),
-            password: 'ChangeMe@123456!',
-            role_id: newRole === 'Admin' ? 2 : 1,
+            password: initialPassword,
+            role_id: apiRoleId(newRole),
           }),
         });
         await loadMembers();
@@ -252,8 +265,11 @@ export default function MembersPage() {
       }
       setFullName('');
       setEmail('');
+      setInitialPassword('');
       setMode('list');
-      setNotice('Created workspace account successfully.');
+      setNotice(isDemo ? 'Created preview account. Changes reset on reload.' : 'Created workspace account successfully.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to create account.');
     } finally {
       setBusy(false);
     }
@@ -285,10 +301,12 @@ export default function MembersPage() {
           <div className={styles['demo-bar']}>
             <span className={styles['demo-tag']}>DEMO DATA</span>
             <span className={styles['demo-desc']}>
-              Preview mode · New accounts are stored locally until Backend Members API is connected
+              Preview mode · Account changes apply to this preview only and reset on reload
             </span>
           </div>
         )}
+
+        {notice && <div className={styles['info-note']} role="status">{notice}</div>}
 
         <div className={styles['split-create']}>
           <form className={styles['stack']} onSubmit={e => void handleCreateMember(e)}>
@@ -326,9 +344,17 @@ export default function MembersPage() {
                   onChange={e => setEmail(e.target.value)}
                 />
                 <span className={styles['meta-label']}>
-                  Use a unique email address. Setup instructions will be sent to this address.
+                  Use a unique email address for this account.
                 </span>
               </div>
+
+              {!isDemo && <div className={styles['field-block']}>
+                <label className={styles['field-title']} htmlFor="member-password">Initial password *</label>
+                <input id="member-password" type="password" autoComplete="new-password"
+                  className={styles['text-input']} required minLength={12} value={initialPassword}
+                  onChange={e => setInitialPassword(e.target.value)} />
+                <span className={styles['meta-label']}>Use at least 12 characters. Share it securely with the member.</span>
+              </div>}
 
               <div className={styles['field-block']}>
                 <span className={styles['field-title']}>Role *</span>
@@ -375,6 +401,7 @@ export default function MembersPage() {
                   className={styles['filter-select']}
                   style={{ width: '100%' }}
                   value={libraryScope}
+                  disabled={!isDemo}
                   onChange={e => setLibraryScope(e.target.value)}
                 >
                   <option value="Vietnam · Central, Northern, Southern">
@@ -385,8 +412,7 @@ export default function MembersPage() {
                   <option value="Vietnam · Southern only">Vietnam · Southern only</option>
                 </select>
                 <span className={styles['meta-label']}>
-                  Members can only access their permitted folders. Admins have access to all library
-                  folders.
+                  {isDemo ? 'Preview the permitted folders for this account.' : 'Folder-level access is not available on the current Members API.'}
                 </span>
               </div>
 
@@ -394,7 +420,8 @@ export default function MembersPage() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
-                    checked={sendSetupEmail}
+                    checked={isDemo && sendSetupEmail}
+                    disabled={!isDemo}
                     onChange={e => setSendSetupEmail(e.target.checked)}
                   />
                   <span className={styles['field-title']}>
@@ -402,12 +429,12 @@ export default function MembersPage() {
                   </span>
                 </label>
                 <p className={styles['meta-label']}>
-                  The recipient sets their own password before first sign-in.
+                  {isDemo ? 'Preview only. No email will be sent.' : 'Setup email is not available on the current Members API. Use the initial password above.'}
                 </p>
                 <div className={styles['meta-field']}>
                   <span className={styles['meta-label']}>Initial account status</span>
                   <span className={styles['meta-value']}>
-                    Active · Password setup required before first sign-in
+                    {isDemo ? 'Preview account' : 'Active · Sign in with the initial password'}
                   </span>
                 </div>
               </div>
@@ -427,7 +454,7 @@ export default function MembersPage() {
                 <button
                   type="submit"
                   className={`${styles['btn']} ${styles['btn-primary']}`}
-                  disabled={busy || !fullName.trim() || !email.trim()}
+                  disabled={busy || !can('member.manage') || !fullName.trim() || !email.trim()}
                 >
                   Create account
                 </button>
@@ -604,7 +631,7 @@ export default function MembersPage() {
                         <button
                           type="button"
                           className={styles['row-action-btn']}
-                          disabled={busy}
+                          disabled={busy || !can('member.manage')}
                           onClick={() => void handleToggleLock(row)}
                         >
                           {row.is_active ? 'Lock' : 'Unlock'}
@@ -656,7 +683,7 @@ export default function MembersPage() {
                 <button
                   type="button"
                   className={`${styles['btn']} ${styles['btn-primary']}`}
-                  disabled={busy || draftRole === selected.role}
+                  disabled={busy || !can('member.manage') || draftRole === selected.role}
                   onClick={() => void handleSaveRole()}
                 >
                   Save role
@@ -670,7 +697,7 @@ export default function MembersPage() {
                 <button
                   type="button"
                   className={styles['btn']}
-                  disabled={busy}
+                  disabled={busy || !can('member.manage')}
                   onClick={() => void handleToggleLock(selected)}
                 >
                   {selected.is_active ? 'Lock account' : 'Unlock account'}

@@ -132,7 +132,7 @@ export default function RolesPage() {
   }
 
   async function handleSavePermissions() {
-    if (!selected || busy) return;
+    if (!selected || busy || !can('role.manage') || selected.name === 'SUPER_ADMIN') return;
     setBusy(true);
     setNotice('');
     try {
@@ -145,7 +145,9 @@ export default function RolesPage() {
       setRoles(prev =>
         prev.map(r => (r.id === selected.id ? { ...r, permissions: draftGrants } : r))
       );
-      setNotice(`Saved ${draftGrants.length} permissions for ${selected.name}.`);
+      setNotice(`${isDemo ? 'Preview updated' : 'Saved'}: ${draftGrants.length} permissions for ${selected.name}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to save permissions. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -167,7 +169,7 @@ export default function RolesPage() {
         <div className={styles['demo-bar']}>
           <span className={styles['demo-tag']}>DEMO DATA</span>
           <span className={styles['demo-desc']}>
-            Preview mode · RBAC matrix stored locally until Backend Roles API is connected
+            Preview mode · Policy changes apply to this preview only and reset on reload
           </span>
         </div>
       )}
@@ -270,7 +272,7 @@ export default function RolesPage() {
               >
                 <input
                   type="checkbox"
-                  disabled={selected.name === 'SUPER_ADMIN'}
+                  disabled={busy || !can('role.manage') || selected.name === 'SUPER_ADMIN'}
                   checked={draftGrants.includes(perm)}
                   onChange={() => toggleGrant(perm)}
                 />
