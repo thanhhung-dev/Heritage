@@ -123,6 +123,32 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
             generation_details=self.details)
         self.assertEqual(result.coverage, 'none')
 
+    async def test_web_excerpt_about_another_person_cannot_leave_shared_service(self):
+        wrong = web.WebEvidence('WEB-wrong',
+            'Tự Đức … Minh Mạng có nhiều người con.', 'Các vua Nguyễn',
+            'https://vi.wikipedia.org/wiki/Nguyen', 'lang-tu-duc')
+        for coverage in ('none', 'unknown', 'out_of_scope'):
+            with self.subTest(coverage=coverage), patch.object(web, '_lookup', AsyncMock(
+                    return_value=web.ResearchResult((wrong,), 'available'))), patch.object(
+                    web, 'assess_evidence', AsyncMock(return_value=web.EvidenceAssessment(coverage))):
+                result = await web.research_heritage('Tự Đức có mấy người con?', 'Lăng Tự Đức', (),
+                    area_id='lang-tu-duc', context='', focus='', generate=Mock(),
+                    generation_details=self.details,
+                    assessment=web.EvidenceAssessment('none', ('Tự Đức con cái',),
+                        'Tự Đức có mấy người con?', ('Tự Đức',)))
+                self.assertEqual(result.evidence, ())
+
+    async def test_verified_web_excerpt_retains_its_source(self):
+        source = web.WebEvidence('WEB-right', 'Tự Đức không có con ruột.', 'Tự Đức',
+            'https://vi.wikipedia.org/wiki/Tu_Duc', 'lang-tu-duc')
+        with patch.object(web, '_lookup', AsyncMock(
+                return_value=web.ResearchResult((source,), 'available'))), patch.object(
+                web, 'assess_evidence', AsyncMock(return_value=web.EvidenceAssessment('sufficient'))):
+            result = await web.research_heritage('Tự Đức có con không?', 'Lăng Tự Đức', (),
+                area_id='lang-tu-duc', context='', focus='', generate=Mock(),
+                generation_details=self.details, assessment=web.EvidenceAssessment('none'))
+        self.assertEqual(result.evidence, (source,))
+
 
 if __name__ == '__main__':
     unittest.main()
