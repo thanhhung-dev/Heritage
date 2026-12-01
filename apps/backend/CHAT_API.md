@@ -13,6 +13,30 @@ progress for logs, the two baseline failures and remaining acceptance gates.
 Both legacy and refactored router paths mount `api/conversations.py` around
 `services/conversations.py`.
 
+## Scene conversation update — 2026-12-01
+
+The current conversation scope is now account + heritage + canonical area + scene.
+`/content/lang-tu-duc/s0` and `/content/lang-tu-duc/s2` use separate conversations;
+returning to either scene restores its own history. An unvisited scene is empty.
+Changing mode or selected highlight within a scene does not start a new session.
+This supersedes the older tour-wide scope description below.
+
+- Owned sends derive scene identity from the existing `tour_context.scene_id`.
+  The server checks that the scene belongs to the requested published heritage.
+- Restore with `GET /api/chat/conversations/current?heritage_id=1&active_area_id=lang-tu-duc&scene_id=<actual_scene_id>`.
+  `scene_id` is the positive database ID, not the route's `s0`/`s2` number.
+- Conversation metadata and history now include nullable `scene_id`.
+- Omitting scene context/query keeps the legacy tour-wide scope for old clients.
+  A scene-scoped conversation ID cannot be appended from another or missing scene.
+- `start_new`, deletion, current selection and transaction locks are scoped to
+  the selected scene; they do not replace another scene's current conversation.
+- Guest storage and component lifecycle use heritage + area + route scene key.
+  Guest API requests remain transient and carry only that scene's local history.
+- Migration `20261201_scene_conversations` adds nullable `conversation.scene_id`
+  and separate partial unique indexes for legacy tour scope and scene scope.
+  Existing mixed-scene history is retained without guessing a scene assignment.
+  **Migration has been written, not executed on a deployment.**
+
 ## Endpoints
 
 | Method and route | Authentication | Success |

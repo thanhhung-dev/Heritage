@@ -201,6 +201,7 @@ class ChatMessageResponse(ChatOutcome):
 
 
 class ConversationResponse(BaseModel):
+    scene_id: int | None = None
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     account_id: int | None

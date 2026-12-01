@@ -50,6 +50,7 @@ export interface ConversationSummary {
   id: string;
   title: string;
   heritage_id: number | null;
+  scene_id?: number | null;
   active_area_id: string | null;
   created_at: string;
   updated_at: string;
@@ -58,6 +59,7 @@ export interface ConversationSummary {
 export interface ConversationHistory {
   id: string;
   activeAreaId: string | null;
+  sceneId: number | null;
   messages: Message[];
   totalMessages: number;
   hasMore: boolean;
@@ -247,14 +249,18 @@ export async function sendChatMessageWithProgress(
   };
 }
 
-export async function getCurrentConversation(heritageId: number, activeAreaId: string, signal?: AbortSignal): Promise<ConversationSummary | null> {
+export async function getCurrentConversation(heritageId: number, activeAreaId: string, signal?: AbortSignal, sceneId?: number): Promise<ConversationSummary | null> {
   const token = getAccessToken();
   if (!token) throw new ChatApiError("Bạn cần đăng nhập để khôi phục hội thoại.", 401);
   const query = new URLSearchParams({ heritage_id: String(heritageId), active_area_id: activeAreaId });
+  if (sceneId !== undefined) query.set("scene_id", String(sceneId));
   const response = await apiFetch(`/chat/conversations/current?${query}`, {}, { accessToken: token, signal }, API_BASE_URL);
   const data = await parseApiResponse<{ conversation: ConversationSummary | null }>(response);
   if (!isRecord(data) || (data.conversation !== null && (!isRecord(data.conversation) || !isConversationId(data.conversation.id)))) {
     throw new ChatApiError("Hội thoại hiện hành không đúng định dạng.", 502);
+  }
+  if (sceneId !== undefined && data.conversation && data.conversation.scene_id !== sceneId) {
+    throw new ChatApiError("Máy chủ chưa xác nhận đúng phiên chat của cảnh. Vui lòng cập nhật backend.", 502);
   }
   return data.conversation;
 }
@@ -297,6 +303,7 @@ export async function getConversationHistory(
 
   return {
     id,
+    sceneId: typeof data.scene_id === "number" ? data.scene_id : null,
     activeAreaId: typeof data.active_area_id === "string" ? data.active_area_id : null,
     messages,
     totalMessages: data.total_messages,

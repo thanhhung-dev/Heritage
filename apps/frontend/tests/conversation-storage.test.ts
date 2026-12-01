@@ -8,6 +8,7 @@ import {
   saveGuestConversation,
   clearGuestConversations,
   GUEST_CHAT_TTL_MS,
+  sceneConversationScope,
 } from "../lib/conversation-storage";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -99,4 +100,25 @@ test("history management always uses JWT and the exact owned API routes", async 
   );
   assert.throws(() => requestConversationHistory("/api", { id }), /đăng nhập/);
   assert.throws(() => requestConversationHistory("/api", { id: "../other" }, options), /không hợp lệ/);
+});
+
+
+test("guest s0 and s2 keep independent histories across return visits and reloads", () => {
+  const store = storage();
+  const s0 = sceneConversationScope(10, "lang-tu-duc", "s0");
+  const s2 = sceneConversationScope(10, "lang-tu-duc", "s2");
+  assert.notEqual(s0, s2);
+  // Existing tour-wide history has no trustworthy scene identity.
+  saveGuestConversation(store, { version: 1, scope: "tour:10:lang-tu-duc", generation: id,
+    lastActivityAt: Date.now(), messages: [{ id, role: "user", content: "Legacy mixed history" }] });
+  assert.equal(readGuestConversation(store, s0), null);
+  saveGuestConversation(store, { version: 1, scope: s0, generation: id,
+    lastActivityAt: Date.now(), messages: [{ id, role: "user", content: "hi" }] });
+  assert.equal(readGuestConversation(store, s2), null);
+  saveGuestConversation(store, { version: 1, scope: s2, generation: id,
+    lastActivityAt: Date.now(), messages: [{ id, role: "user", content: "hello s2" }] });
+  assert.equal(readGuestConversation(store, s0)?.messages[0].content, "hi");
+  assert.equal(readGuestConversation(store, s2)?.messages[0].content, "hello s2");
+  assert.equal(readGuestConversation(store, sceneConversationScope(11, "lang-minh-mang", "s0")), null);
+  assert.equal(readGuestConversation(store, sceneConversationScope(10, "lang-tu-duc", "s0"))?.messages[0].content, "hi");
 });

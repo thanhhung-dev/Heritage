@@ -19,6 +19,7 @@ from apps.backend.common.config import chat_timeout_seconds
 from apps.backend.models.admin import AdminAccount
 from apps.backend.models.chat import ChatMessage, Conversation, MessageCitation
 from apps.backend.models.heritage import Heritage
+from apps.backend.models.scene import Scene
 from apps.backend.schemas.chat import (
     ChatAnswer as GroundedAnswer, ChatContextMessage, ChatMessageCreate, ChatMessageResponse, ChatOutcome,
     ChatResponse, ConversationDetailResponse, MAX_CONTEXT_MESSAGES,
@@ -96,11 +97,14 @@ class ConversationService:
             raise ChatServiceError("forbidden", "Bạn không có quyền truy cập cuộc trò chuyện này.")
         return conversation
 
-    async def lock_scope(self, account_id: int, heritage_id: int, area_id: str) -> None:
+    async def lock_scope(self, account_id: int, heritage_id: int, area_id: str, scene_id: int | None = None) -> None:
         # The scope lock also covers first-send, when no conversation row exists.
         # SQLite is used only by isolated tests; it cannot establish this guarantee.
         if self.db.get_bind().dialect.name == "postgresql":
-            key = int.from_bytes(sha256(f"{account_id}:{heritage_id}:{area_id}".encode()).digest()[:8], "big", signed=True)
+            scope_key = f"{account_id}:{heritage_id}:{area_id}"
+            if scene_id is not None:
+                scope_key += f":scene:{scene_id}"
+            key = int.from_bytes(sha256(scope_key.encode()).digest()[:8], "big", signed=True)
             await self.db.execute(text("SET LOCAL lock_timeout = '5s'"))
             await self.db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
@@ -122,24 +126,37 @@ class ConversationService:
                 raise ChatServiceError("bad_request", "Khu vực không khớp di sản đã công bố.")
         return heritage
 
-    async def current(self, account_id: int, heritage_id: int, area_id: str) -> Conversation | None:
+    async def validated_scene(self, heritage_id: int, scene_id: int | None) -> None:
+        if scene_id is not None:
+            scene = (await self.db.execute(select(Scene.id).where(
+                Scene.id == scene_id, Scene.heritage_id == heritage_id,
+            ))).scalar_one_or_none()
+            if scene is None:
+                raise ChatServiceError("bad_request", "Cảnh không thuộc di sản đang tham quan.")
+
+    async def current(self, account_id: int, heritage_id: int, area_id: str, scene_id: int | None = None) -> Conversation | None:
         return (await self.db.execute(select(Conversation).where(
             Conversation.account_id == account_id, Conversation.heritage_id == heritage_id,
             Conversation.active_area_id == area_id, Conversation.is_current.is_(True),
+            Conversation.scene_id == scene_id,
         ).execution_options(populate_existing=True))).scalar_one_or_none()
 
-    async def get_current(self, account_id: int, heritage_id: int, area_id: str) -> ConversationResponse | None:
+    async def get_current(self, account_id: int, heritage_id: int, area_id: str, scene_id: int | None = None) -> ConversationResponse | None:
         await self.require_account(account_id)
         await self.validated_heritage(heritage_id, area_id)
-        conversation = await self.current(account_id, heritage_id, area_id)
+        await self.validated_scene(heritage_id, scene_id)
+        conversation = await self.current(account_id, heritage_id, area_id, scene_id)
         return ConversationResponse.model_validate(conversation) if conversation else None
 
     async def validate_current_request(self, request: TourChatMessageCreate, account_id: int) -> None:
         await self.require_account(account_id)
         await self.validated_heritage(request.heritage_id, request.active_area_id)
+        scene_id = request.tour_context.scene_id if request.tour_context else None
+        await self.validated_scene(request.heritage_id, scene_id)
         if request.conversation_id:
             conversation = await self.require_owned(request.conversation_id, account_id)
-            if conversation.heritage_id != request.heritage_id or conversation.active_area_id != request.active_area_id:
+            if (conversation.heritage_id != request.heritage_id or conversation.active_area_id != request.active_area_id
+                    or conversation.scene_id != scene_id):
                 raise ChatServiceError("bad_request", "Cuộc trò chuyện không khớp tour đang mở.")
             if not conversation.is_current:
                 raise ChatServiceError("conflict", "Tour đã có phiên mới. Hãy tải lại hội thoại hiện hành.")
@@ -190,7 +207,7 @@ class ConversationService:
             await self.require_account(account_id)
             scope = await self.require_owned(conversation_id, account_id)
             if scope.heritage_id is not None and scope.active_area_id:
-                await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id)
+                await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id, scope.scene_id)
             conversation = await self.require_owned(conversation_id, account_id, lock=True)
             await self.db.delete(conversation)
             await self.db.commit()
@@ -225,12 +242,13 @@ class ConversationService:
             if account_id is not None:
                 await self.require_account(account_id)
             tour = isinstance(request, TourChatMessageCreate)
+            scene_id = request.tour_context.scene_id if request.tour_context else None
             if tour:
                 if account_id is None:
                     raise ChatServiceError("unauthorized", "Bạn cần đăng nhập để lưu hội thoại tour.")
-                await self.lock_scope(account_id, request.heritage_id, request.active_area_id)
+                await self.lock_scope(account_id, request.heritage_id, request.active_area_id, scene_id)
                 await self.validate_current_request(request, account_id)
-                current = await self.current(account_id, request.heritage_id, request.active_area_id)
+                current = await self.current(account_id, request.heritage_id, request.active_area_id, scene_id)
                 if request.start_new:
                     if current:
                         current.is_current = False
@@ -240,9 +258,11 @@ class ConversationService:
             elif account_id is not None and request.conversation_id:
                 scope = await self.require_owned(request.conversation_id, account_id)
                 if scope.heritage_id is not None and scope.active_area_id:
-                    await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id)
+                    await self.lock_scope(account_id, scope.heritage_id, scope.active_area_id, scope.scene_id)
             if request.conversation_id is not None:
                 conversation = await self.require_owned(request.conversation_id, account_id, lock=True)
+                if conversation.scene_id is not None and conversation.scene_id != scene_id:
+                    raise ChatServiceError("bad_request", "Cuộc trò chuyện không khớp cảnh đang mở.")
                 if tour and not conversation.is_current:
                     raise ChatServiceError("conflict", "Tour đã có phiên mới. Hãy tải lại hội thoại hiện hành.")
                 if request.active_area_id is not None and request.active_area_id != conversation.active_area_id:
@@ -272,7 +292,7 @@ class ConversationService:
             else:
                 conversation = Conversation(
                     id=uuid4(), account_id=account_id, title=request.message[:200], heritage_id=request.heritage_id,
-                    active_area_id=request.active_area_id, is_current=tour,
+                    active_area_id=request.active_area_id, is_current=tour, scene_id=scene_id if tour else None,
                 )
                 history = request.conversation_context
 

@@ -190,6 +190,7 @@ def mount_conversation_routes(router, get_repository, pipeline):
         heritage_id: int = Query(gt=0), active_area_id: str = Query(min_length=1, max_length=80),
         account_id: int = Depends(get_authenticated_account_id),
         service: ConversationService = Depends(get_conversation_service),
+        scene_id: int | None = Query(default=None, gt=0),
     ):
         from apps.backend.services.tour_scope import resolve_area
         try:
@@ -197,7 +198,7 @@ def mount_conversation_routes(router, get_repository, pipeline):
         except ValueError:
             raise HTTPException(422, "Khu vực tham quan không hợp lệ.") from None
         with conversation_errors():
-            return CurrentConversationResponse(conversation=await service.get_current(account_id, heritage_id, area))
+            return CurrentConversationResponse(conversation=await service.get_current(account_id, heritage_id, area, scene_id))
 
     @router.post("/chat/message/stream", response_class=StreamingResponse, responses={
         200: {"description": "SSE status/result/error. Result có ID hội thoại/tin nhắn sau commit."},

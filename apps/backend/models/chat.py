@@ -23,6 +23,8 @@ class Conversation(Base):
         Integer, ForeignKey("account.id", ondelete="CASCADE"), nullable=True
     )
     active_area_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Snapshot identity: preserve conversation history if the scene is removed.
+    scene_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     heritage_id: Mapped[int | None] = mapped_column(
@@ -40,8 +42,11 @@ class Conversation(Base):
     __table_args__ = (
         Index("idx_conversation_account_updated", "account_id", "updated_at", "id"),
         Index("uq_conversation_current_tour", "account_id", "heritage_id", "active_area_id", unique=True,
-              postgresql_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL"),
-              sqlite_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL")),
+              postgresql_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL AND scene_id IS NULL"),
+              sqlite_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL AND scene_id IS NULL")),
+        Index("uq_conversation_current_scene", "account_id", "heritage_id", "active_area_id", "scene_id", unique=True,
+              postgresql_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL AND scene_id IS NOT NULL"),
+              sqlite_where=text("is_current AND account_id IS NOT NULL AND heritage_id IS NOT NULL AND active_area_id IS NOT NULL AND scene_id IS NOT NULL")),
     )
 
 

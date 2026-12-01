@@ -170,3 +170,17 @@ test("list, restore and delete use account-owned API data without losing outcome
   assert.ok(urls[0].includes("/chat/conversations?limit=100"));
   assert.ok(urls[1].includes(`/${conversationId}/messages`));
 });
+
+
+test("current conversation lookup selects the scene and rejects servers returning another scope", async (t) => {
+  browser(t);
+  globalThis.fetch = async (url) => {
+    assert.equal(new URL(String(url)).searchParams.get("scene_id"), "506");
+    return new Response(JSON.stringify({ conversation: { id: conversationId, scene_id: 506 } }));
+  };
+  assert.equal((await getCurrentConversation(10, "lang-tu-duc", undefined, 506))?.id, conversationId);
+  globalThis.fetch = async () => new Response(JSON.stringify({ conversation: { id: conversationId, scene_id: 508 } }));
+  await assert.rejects(getCurrentConversation(10, "lang-tu-duc", undefined, 506), /cảnh/);
+  globalThis.fetch = async () => new Response(JSON.stringify({ conversation: { id: conversationId } }));
+  await assert.rejects(getCurrentConversation(10, "lang-tu-duc", undefined, 506), /cảnh/);
+});

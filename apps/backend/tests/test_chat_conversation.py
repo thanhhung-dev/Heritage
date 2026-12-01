@@ -120,6 +120,8 @@ class ChatConversationTests(unittest.TestCase):
             ])
             connection.execute(scenes.insert(), [
                 {"id": 100, "heritage_id": 10, "sequence": 2, "title": "Cảnh Thiên Mụ"},
+                {"id": 101, "heritage_id": 10, "sequence": 0, "title": "Cảnh thứ hai"},
+                {"id": 102, "heritage_id": 11, "sequence": 0, "title": "Cảnh di sản khác"},
             ])
 
         self.source = {
@@ -256,6 +258,77 @@ class ChatConversationTests(unittest.TestCase):
             self.assertEqual(later.status_code, 201, later.text)
             self.assertEqual(later.json()["answer"], "Tư liệu ghi chùa được dựng năm 1601.")
         self.assertTrue(redis.closed)
+
+    def test_scene_sessions_restore_independently_and_reject_cross_scene_appends(self):
+        from apps.backend.schemas.chat import ChatAnswer, TourChatMessageCreate
+
+        observed = []
+
+        async def exercise():
+            db = AsyncTestSession(self.engine)
+            service = conversation_service.ConversationService(db)
+
+            async def answer(request, history):
+                observed.append((request.tour_context.scene_id, [item.content for item in history]))
+                return ChatAnswer(answer="Phản hồi thử", answer_type="conversation", sources=[])
+
+            def request(scene_id, **extra):
+                return TourChatMessageCreate(message="hi " + str(scene_id), heritage_id=10,
+                    active_area_id="chua-thien-mu", tour_context={"scene_id": scene_id}, **extra)
+
+            try:
+                first = await service.send(request(100), 1, answer)
+                second = await service.send(request(101), 1, answer)
+                self.assertNotEqual(first.conversation_id, second.conversation_id)
+                # A -> B -> A -> B resumes each scene without client conversation IDs.
+                again_a = await service.send(request(100), 1, answer)
+                again_b = await service.send(request(101), 1, answer)
+                self.assertEqual(again_a.conversation_id, first.conversation_id)
+                self.assertEqual(again_b.conversation_id, second.conversation_id)
+                self.assertEqual(observed[0][1], [])
+                self.assertEqual(observed[1][1], [])
+                self.assertIn("hi 100", observed[2][1])
+                self.assertNotIn("hi 101", observed[2][1])
+                self.assertIn("hi 101", observed[3][1])
+                self.assertNotIn("hi 100", observed[3][1])
+
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(101, conversation_id=first.conversation_id), 1, answer)
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(102), 1, answer)
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(100, conversation_id=first.conversation_id), 2, answer)
+
+                async def fail(*args):
+                    raise RuntimeError("provider offline")
+                with self.assertRaises(RuntimeError):
+                    await service.send(request(100, start_new=True), 1, fail)
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 100)).id, first.conversation_id)
+                replacement = await service.send(request(100, start_new=True), 1, answer)
+                self.assertNotEqual(replacement.conversation_id, first.conversation_id)
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 101)).id, second.conversation_id)
+                await service.delete_conversation(replacement.conversation_id, 1)
+                self.assertIsNone(await service.get_current(1, 10, "chua-thien-mu", 100))
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 101)).id, second.conversation_id)
+                return str(second.conversation_id)
+            finally:
+                db.session.close()
+
+        cid = asyncio.run(exercise())
+        path = "/api/chat/conversations/current?heritage_id=10&active_area_id=chua-thien-mu"
+        restored = self.client.get(path + "&scene_id=101", headers=self.headers())
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["conversation"]["id"], cid)
+        self.assertEqual(restored.json()["conversation"]["scene_id"], 101)
+        self.assertEqual(self.client.get(path + "&scene_id=100", headers=self.headers()).json(), {"conversation": None})
+        self.assertEqual(self.client.get(path + "&scene_id=101", headers=self.headers(2)).json(), {"conversation": None})
+        self.assertEqual(self.client.get(path + "&scene_id=102", headers=self.headers()).status_code, 400)
+        self.assertEqual(self.client.get(path + "&scene_id=0", headers=self.headers()).status_code, 422)
+        self.assertEqual(self.client.get(path + "&scene_id=101").status_code, 401)
+        history = self.client.get(f"/api/chat/conversations/{cid}/messages", headers=self.headers()).json()
+        self.assertEqual(history["scene_id"], 101)
+        self.assertEqual(history["total_messages"], 4)
+        self.assertEqual(self.client.get(path, headers=self.headers()).json(), {"conversation": None})
 
     def test_current_is_read_only_and_stream_reuses_server_history_across_clients(self):
         path = "/api/chat/conversations/current?heritage_id=10&active_area_id=thien-mu-pagoda"

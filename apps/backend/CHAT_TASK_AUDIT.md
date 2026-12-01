@@ -1,5 +1,7 @@
 # Complete Chat Backend and Account-Based Conversation Management
 
+> **Requirement change 2026-12-01:** chat sessions are now per scene within a tour (s0/s2 separate), superseding the older tour-wide behavior. See `CHAT_API.md` (scene update) and `../../docs/chat-conversation-mvp.md`. The new account path requires migration `20261201_scene_conversations`, which has not been executed on the remote server. The historical validation results below do not certify this change.
+
 Validation date: **2026-11-07**. Branch: `feat/HER-area-locked-tour-guide`.
 
 ## Requirement audit

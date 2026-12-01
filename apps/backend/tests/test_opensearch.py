@@ -20,6 +20,58 @@ def vectors(texts):
             or 'thien mu' in t.lower() else [0.0, 1.0] + [0.0] * 1022 for t in texts]
 
 
+class SearchScopeContractTests(unittest.IsolatedAsyncioTestCase):
+    """The legacy runtime and refactored adapter must accept the same scope."""
+
+    async def test_scope_filters_apply_to_both_search_channels_and_returned_hits(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                module = importlib.import_module(name)
+                def hit(identity, area='lang-tu-duc', artifacts=None):
+                    return {'_id': identity, '_score': 1.0, '_source': {
+                        'text': 'Lăng Tự Đức', 'embedding': [1.0, 0.0],
+                        'active_area_id': area, 'artifact_keys': artifacts or ['marker-1'],
+                    }}
+                store = module.PassageStore(client=object())
+                store._request = AsyncMock(return_value={'hits': {'hits': [
+                    hit('allowed'), hit('allowed', area='dai-noi-hue'),
+                    hit('allowed', artifacts=['marker-2']), hit('not-allowed'),
+                ]}})
+                result = await store.search('Lăng Tự Đức', [1.0, 0.0], active_area_id='lang-tu-duc',
+                    artifact_key='marker-1', passage_ids=['allowed'])
+                self.assertEqual([row['id'] for row in result], ['allowed'])
+                self.assertNotIn('embedding', result[0])
+                args, kwargs = store._request.call_args
+                self.assertEqual(args, ('POST', f'/{store.index}/_search'))
+                self.assertEqual(kwargs['params']['search_pipeline'], f'{store.index}-hybrid')
+                branches = kwargs['json']['query']['hybrid']['queries']
+                expected = [
+                    {'term': {'embedding_model': module.EMBEDDING_ID}},
+                    {'term': {'active_area_id': 'lang-tu-duc'}},
+                    {'term': {'artifact_keys': 'marker-1'}},
+                    {'ids': {'values': ['allowed']}},
+                ]
+                self.assertEqual(branches[0]['bool']['filter'], expected)
+                self.assertEqual(branches[1]['function_score']['query']['knn']['embedding']['filter'],
+                    {'bool': {'filter': expected}})
+
+    async def test_empty_allowed_passages_never_query_opensearch(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                store = importlib.import_module(name).PassageStore(client=object())
+                store._request = AsyncMock()
+                self.assertEqual(await store.search('Lăng Tự Đức', [1.0, 0.0], passage_ids=[]), [])
+                store._request.assert_not_awaited()
+
+    async def test_existing_unscoped_search_still_works(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                store = importlib.import_module(name).PassageStore(client=object())
+                store._request = AsyncMock(return_value={'hits': {'hits': []}})
+                self.assertEqual(await store.search('Di sản Huế', [1.0, 0.0]), [])
+                store._request.assert_awaited_once()
+
+
 class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_pruning_is_scoped_and_preserves_new_chunks(self):
         requests = []

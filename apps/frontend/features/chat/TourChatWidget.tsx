@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useHeritageTour } from "@/context/heritage-tour";
 import { AUTH_CHANGE_EVENT, getAccessToken } from "@/lib/auth";
+import { sceneConversationScope } from "@/lib/conversation-storage";
 import { resolveTourArea } from "@/lib/tour-chat-scope";
 import { buildSceneChatSuggestions } from "@/lib/scene-chat-suggestions";
 import { ChatOverlayWidget } from "@/features/chat/components/ChatOverlayWidget";
@@ -14,7 +15,7 @@ import type { Message } from "./types";
 function initialTourMessages(): Message[] { return []; }
 
 export function TourChatWidget() {
-  const { payload, heritageSlug } = useHeritageTour();
+  const { payload, heritageSlug, currentSceneKey } = useHeritageTour();
   const [authIdentity, setAuthIdentity] = useState(getAccessToken);
 
   useEffect(() => {
@@ -31,9 +32,9 @@ export function TourChatWidget() {
     };
   }, []);
 
-  // A different tour/account gets a fresh component instance immediately. Old
+  // A different scene/account gets a fresh component instance immediately. Old
   // callbacks can only update the unmounted instance, never the new tour state.
-  return <AreaTourChat key={`${payload.heritage.id}:${resolveTourArea(heritageSlug)?.id ?? heritageSlug}:${authIdentity ?? "guest"}`} />;
+  return <AreaTourChat key={`${sceneConversationScope(payload.heritage.id, resolveTourArea(heritageSlug)?.id ?? heritageSlug, currentSceneKey)}:${authIdentity ?? "guest"}`} />;
 }
 
 function AreaTourChat() {
@@ -66,7 +67,7 @@ function AreaTourChat() {
     hasIdentity, chatMode, selectedHighlight?.id, narrationStatus,
   ]);
   const chat = useConversationSession({
-    scope: `tour:${payload.heritage.id}:${area?.id ?? heritageSlug}`,
+    scope: sceneConversationScope(payload.heritage.id, area?.id ?? heritageSlug, currentSceneKey),
     initialMessages: initialTourMessages,
     persistTour: true,
     disabled: !area || !hasIdentity,
