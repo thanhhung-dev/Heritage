@@ -65,7 +65,7 @@ function fallbackList(prefix = ''): KnowledgePage {
       bucket: DEMO_BUCKET,
       prefix: normalized || 'vietnam/',
       folders: DEMO_FOLDERS,
-      files: DEMO_FILES,
+      files: [],
       nextContinuationToken: null,
     };
   }
@@ -73,7 +73,7 @@ function fallbackList(prefix = ''): KnowledgePage {
     bucket: DEMO_BUCKET,
     prefix: normalized,
     folders: [],
-    files: DEMO_FILES.filter(file => file.key.startsWith(normalized)),
+    files: DEMO_FILES.filter(file => file.key === normalized + file.name),
     nextContinuationToken: null,
   };
 }
