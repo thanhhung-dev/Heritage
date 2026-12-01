@@ -19,6 +19,7 @@
     "@ant-design/x": "^2.9.0",
     "@assistant-ui/react": "^0.15.18",
     "@assistant-ui/react-ai-sdk": "^1.4.9",
+    "@aws-sdk/client-s3": "3.1182.0",
     "@emotion/react": "^11.14.0",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
