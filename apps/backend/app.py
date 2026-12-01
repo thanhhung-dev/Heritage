@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apps.backend.api import admin_highlights, admin_knowledge, auth, chat, health, heritage, profile
 from apps.backend.api.admin.auth import router as admin_auth_router
 from apps.backend.api.admin.accounts import router as admin_accounts_router
+from apps.backend.api.admin.members import router as admin_members_router
 from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
 from apps.backend.api.admin.scene_config import router as admin_scene_config_router
@@ -89,6 +90,7 @@ app.middleware("http")(correlation_middleware)
 app.include_router(auth.router)  # prefix="/api/auth" already in router
 app.include_router(admin_auth_router)
 app.include_router(admin_accounts_router)
+app.include_router(admin_members_router)
 app.include_router(admin_rag_router)
 app.include_router(admin_scenes_router)
 app.include_router(admin_scene_config_router)

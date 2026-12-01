@@ -1,0 +1,118 @@
+"""Member lifecycle against the existing account/roles tables."""
+from __future__ import annotations
+from datetime import datetime, timezone
+from fastapi import HTTPException
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from apps.backend.core.security import hash_password
+from apps.backend.models.admin import AccountRole, AdminAccount
+from apps.backend.schemas.admin_members import MemberCreate, MemberOut, MemberPage, MemberPatch, MemberRoleOut
+
+
+def utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def member_out(account: AdminAccount, role: str | None) -> MemberOut:
+    return MemberOut(id=account.id, email=account.email, username=account.username,
+        role_id=account.role_id, role=role or '', is_active=account.is_active,
+        locked_until=account.locked_until, created_at=account.created_at, updated_at=account.updated_at)
+
+
+class Members:
+    def __init__(self, db: AsyncSession, actor_id: int):
+        self.db, self.actor_id = db, actor_id
+
+    async def list(self, q: str = '', after: int = 0, limit: int = 100) -> MemberPage:
+        base = select(AdminAccount, AccountRole.name).outerjoin(AccountRole, AccountRole.id == AdminAccount.role_id)
+        if q:
+            base = base.where(or_(AdminAccount.username.icontains(q, autoescape=True), AdminAccount.email.icontains(q, autoescape=True)))
+        total = await self.db.scalar(select(func.count()).select_from(base.subquery()))
+        rows = (await self.db.execute(base.where(AdminAccount.id > after).order_by(AdminAccount.id).limit(limit + 1))).all()
+        items = [member_out(account, role) for account, role in rows[:limit]]
+        return MemberPage(items=items, total=total or 0, next_cursor=str(items[-1].id) if len(rows) > limit else None)
+
+    async def roles(self) -> list[MemberRoleOut]:
+        rows = (await self.db.scalars(select(AccountRole).order_by(AccountRole.id))).all()
+        return [MemberRoleOut(id=row.id, name=row.name) for row in rows]
+
+    async def role(self, identifier: int):
+        role = await self.db.get(AccountRole, identifier)
+        if role is None:
+            raise HTTPException(422, 'The selected role does not exist.')
+        return role
+
+    async def mutation_lock(self):
+        # Serialize Members policy changes so concurrent requests cannot remove
+        # the last administrator after both read the same pre-change state.
+        if self.db.get_bind().dialect.name == 'postgresql':
+            await self.db.execute(text('SELECT pg_advisory_xact_lock(72749165)'))
+
+    async def save(self, account: AdminAccount) -> MemberOut:
+        try:
+            await self.db.flush()
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            raise HTTPException(409, 'This email or username is already in use.') from None
+        await self.db.refresh(account)
+        role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
+        return member_out(account, role.name if role else None)
+
+    async def create(self, data: MemberCreate) -> MemberOut:
+        await self.role(data.role_id)
+        email = str(data.email).strip().lower()
+        existing = await self.db.scalar(select(AdminAccount.id).where(or_(
+            func.lower(AdminAccount.email) == email, AdminAccount.username == data.username)))
+        if existing is not None:
+            raise HTTPException(409, 'This email or username is already in use.')
+        account = AdminAccount(email=email, username=data.username,
+            password_hash=await run_in_threadpool(hash_password, data.password), role_id=data.role_id,
+            is_active=True, token_version=0, created_by=str(self.actor_id), updated_by=str(self.actor_id))
+        self.db.add(account)
+        return await self.save(account)
+
+    async def patch(self, identifier: int, data: MemberPatch) -> MemberOut:
+        await self.mutation_lock()
+        account = await self.db.get(AdminAccount, identifier, with_for_update=True)
+        if account is None:
+            raise HTTPException(404, 'Account not found.')
+        if utc(account.updated_at) != utc(data.expected_updated_at):
+            raise HTTPException(409, 'This account changed. Reload before saving.')
+        changes = data.model_dump(exclude_unset=True, exclude={'expected_updated_at'})
+        current_role = await self.db.get(AccountRole, account.role_id) if account.role_id else None
+        target_role = await self.role(data.role_id) if data.role_id is not None else current_role
+        role_changed = 'role_id' in changes and data.role_id != account.role_id
+        deactivating = data.is_active is False
+        if identifier == self.actor_id and (deactivating or role_changed):
+            raise HTTPException(409, 'You cannot lock or change the role of your own signed-in account.')
+        removing_admin = current_role and current_role.name.upper() == 'ADMIN' and account.is_active and (
+            deactivating or (role_changed and (target_role is None or target_role.name.upper() != 'ADMIN')))
+        if removing_admin:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            count = await self.db.scalar(select(func.count()).select_from(AdminAccount).join(AccountRole).where(
+                func.upper(AccountRole.name) == 'ADMIN', AdminAccount.is_active.is_(True),
+                or_(AdminAccount.locked_until.is_(None), AdminAccount.locked_until <= now)))
+            if (count or 0) <= 1:
+                raise HTTPException(409, 'The last active administrator cannot be locked or demoted.')
+        if 'email' in changes:
+            changes['email'] = str(changes['email']).strip().lower()
+        if 'email' in changes or 'username' in changes:
+            duplicate = await self.db.scalar(select(AdminAccount.id).where(AdminAccount.id != identifier, or_(
+                func.lower(AdminAccount.email) == changes.get('email', account.email).lower(),
+                AdminAccount.username == changes.get('username', account.username))))
+            if duplicate is not None:
+                raise HTTPException(409, 'This email or username is already in use.')
+        invalidate = role_changed or any(getattr(account, key) != value for key, value in changes.items() if key in {'email', 'is_active'})
+        if data.is_active is True and account.locked_until is not None:
+            account.locked_until = None
+            invalidate = True
+        for key, value in changes.items():
+            setattr(account, key, value)
+        if invalidate:
+            account.token_version += 1
+        account.updated_at = datetime.now(timezone.utc)
+        account.updated_by = str(self.actor_id)
+        return await self.save(account)
