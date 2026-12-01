@@ -9,6 +9,10 @@ export type AdminGateAction = {
   clearCookie: boolean;
 };
 
+export function isAdminLoginPath(pathname: string): boolean {
+  return pathname === '/admin/login' || pathname.startsWith('/admin/login/');
+}
+
 export function classifyAdminMe(status: number, body: unknown): AdminAccess {
   if (status === 401) return "unauthorized";
   if (status === 403) return "forbidden";
@@ -18,11 +22,10 @@ export function classifyAdminMe(status: number, body: unknown): AdminAccess {
 }
 
 export function adminGateAction(pathname: string, hasToken: boolean, access: AdminAccess | null): AdminGateAction {
-  const login = pathname === "/admin/login" || pathname.startsWith("/admin/login/");
+  const login = isAdminLoginPath(pathname);
   if (pathname !== "/admin" && !pathname.startsWith("/admin/")) return { type: "next", clearCookie: false };
 
   if (login) {
-    if (hasToken && access === "allowed") return { type: "redirect", pathname: "/admin", search: "", clearCookie: false };
     return { type: "next", clearCookie: hasToken && (access === "unauthorized" || access === "forbidden") };
   }
 

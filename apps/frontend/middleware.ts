@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { ADMIN_SESSION_COOKIE, adminGateAction, type AdminAccess } from "@/features/admin-auth/admin-gate";
+import { ADMIN_SESSION_COOKIE, adminGateAction, isAdminLoginPath, type AdminAccess } from "@/features/admin-auth/admin-gate";
 import { AdminIdentityError, readAdminIdentity } from "@/features/admin-auth/admin-identity";
 
 async function verifyAdminCookie(token: string): Promise<AdminAccess> {
@@ -14,6 +14,8 @@ async function verifyAdminCookie(token: string): Promise<AdminAccess> {
 
 
 export async function middleware(request: NextRequest) {
+  // Login is an explicit account-entry screen, including when an old cookie remains.
+  if (isAdminLoginPath(request.nextUrl.pathname)) return NextResponse.next();
   const token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value || "";
   const access = token ? await verifyAdminCookie(token) : null;
   const action = adminGateAction(request.nextUrl.pathname, Boolean(token), access);

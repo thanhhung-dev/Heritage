@@ -8,6 +8,7 @@ import { AUTH_CHANGE_EVENT, updateStoredUser, type User } from '@/lib/auth';
 import { adminToken, clearAdminSession, signOutAdmin } from '@/features/admin-auth/admin-session';
 import { AdminIdentityError, readAdminIdentity, type AdminIdentity } from '@/features/admin-auth/admin-identity';
 import { adminLandingPath } from '@/features/admin-auth/landing';
+import { isAdminLoginPath } from '@/features/admin-auth/admin-gate';
 import { KnowledgeBrand } from '@/features/knowledge/DesignIcon';
 import { DashboardIcon } from './DashboardIcon';
 import { AdminIcon } from './AdminIcon';
@@ -99,7 +100,9 @@ function Workspace({ children }: { children: ReactNode }) {
   if (!identity.data) {
     return (
       <main className={styles['full']}>
-        {identity.error ? (
+        {identity.error instanceof AdminApiError && identity.error.status === 401 ? (
+          <p role="status">Opening Admin sign-in…</p>
+        ) : identity.error ? (
           <Result
             status={identity.error instanceof AdminApiError && identity.error.status === 403 ? '403' : 'warning'}
             title="Unable to open Admin workspace"
@@ -346,7 +349,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
         },
       }}
     >
-      <App>{pathname === '/admin/login' ? children : <Workspace>{children}</Workspace>}</App>
+      <App>{isAdminLoginPath(pathname) ? children : <Workspace>{children}</Workspace>}</App>
     </ConfigProvider>
   );
 }

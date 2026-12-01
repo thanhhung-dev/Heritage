@@ -12,7 +12,6 @@ test('Admin middleware verifies sessions when Edge Runtime has no AbortSignal.an
   const cases = [
     { path: '/admin', responses: [new Response(null, { status: 404 }), Response.json(user)], destination: null },
     { path: '/admin', responses: [Response.json({ ...user, permissions: ['admin.access', 'dashboard.read'] })], destination: null },
-    { path: '/admin/login', responses: [Response.json({ ...user, permissions: ['admin.access'] })], destination: '/admin' },
     { path: '/admin', responses: [new Response(null, { status: 403 })], destination: '/admin/login?error=forbidden' },
     { path: '/admin', responses: [new Response(null, { status: 503 })], destination: '/admin/login?error=unavailable' },
   ];
@@ -41,5 +40,25 @@ test('Admin middleware verifies sessions when Edge Runtime has no AbortSignal.an
     globalThis.fetch = originalFetch;
     if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
     else Reflect.deleteProperty(AbortSignal, 'any');
+  }
+});
+
+test('explicit Admin login stays accessible with an old cookie and no browser session', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests += 1; throw new Error('Login must not wait for identity verification'); };
+  try {
+    for (const path of ['/admin/login', '/admin/login/', '/admin/login?next=%2Fadmin']) {
+      for (const cookie of ['', `${ADMIN_SESSION_COOKIE}=old-cookie`]) {
+        const response = await middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { cookie } }));
+        assert.equal(response.headers.get('location'), null);
+        assert.equal(response.headers.get('x-middleware-next'), '1');
+      }
+    }
+    assert.equal(requests, 0);
+    const protectedResponse = await middleware(new NextRequest('http://localhost:3000/admin'));
+    assert.equal(protectedResponse.headers.get('location'), 'http://localhost:3000/admin/login');
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

@@ -115,7 +115,7 @@ export function SocialAuthButtons({ showAdminSwitch = false }: { showAdminSwitch
           <Button
             className={styles.providerButton}
             disabled={loadingProvider !== null}
-            onClick={() => router.push("/admin/login")}
+            href="/admin/login"
           >
             <HeritageLogo size={18} />
             <span>Continue to Admin Login</span>
