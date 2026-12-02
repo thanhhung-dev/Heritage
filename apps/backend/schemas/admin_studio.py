@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from apps.backend.schemas.admin_common import AdminWrite
 from apps.backend.schemas.admin_audio import AudioBatchWrite
 from apps.backend.schemas.scene_config import safe_asset_reference
@@ -121,3 +121,30 @@ class StudioWrite(AdminWrite):
     @classmethod
     def path(cls, value):
         return safe_asset_reference(value) if value else None
+
+
+from apps.backend.schemas.admin_audio import SceneAudioOut
+from apps.backend.schemas.admin_heritage import AdminHeritageOut
+from apps.backend.schemas.heritage import ModelAssetOut
+
+
+class StudioSceneOut(BaseModel):
+    id: int
+    heritage_id: int
+    sequence: int
+    title: str
+    description: str | None
+    instant_move: bool
+    camera_path_url: str | None
+
+
+class StudioState(BaseModel):
+    scene: StudioSceneOut
+    heritage: AdminHeritageOut
+    signature: str
+    camera: StudioCamera
+    environment: Environment
+    exploreArea: Explore
+    hotspots: list[Hotspot]
+    audio: SceneAudioOut
+    models: list[ModelAssetOut]
