@@ -10,6 +10,7 @@ export interface Dashboard {
   documents_by_region: { region: string; count: number }[]; pending_review: number | null;
   ingestion_states: Record<string, number>; recent_activity: AuditRecord[];
   evaluation_available: boolean; ingestion_available?: boolean; audit_available?: boolean;
+  total_heritages?: number; published_heritages?: number; rag_pipelines_count?: number;
 }
 interface Rows<T> { data: T[] | null; loading?: boolean; error?: Error | null; reload?: () => void }
 function Action({ href, enabled, primary, children }: { href: string; enabled: boolean; primary?: boolean; children: ReactNode }) {
@@ -41,14 +42,54 @@ export function DashboardView({ data = null, loading = false, error, onRetry, ca
   const reviewUnavailable = !!data && (reviewCount == null || !can('review.read'));
   const jobsUnavailable = !!data && (data.ingestion_available === false || !can('ingestion.read'));
   const metrics = [
-    { title: 'Total documents', icon: 'document', tone: 'blue', value: data?.total_documents, note: data ? `${data.document_states.indexed ?? 0} documents indexed` : 'No document data connected' },
-    { title: 'R2 storage', icon: 'storage', tone: 'purple', value: data ? `${(data.storage_bytes / 1024 ** 2).toLocaleString('en-US', { maximumFractionDigits: 1 })} MiB` : null, note: data ? 'Managed document storage' : 'No storage data available' },
-    { title: 'Pending review', icon: 'review', tone: 'orange', value: can('review.read') ? reviewCount : null, note: reviewUnavailable ? 'Review data is unavailable' : reviewCount ? 'Documents awaiting a decision' : 'Your review queue is clear' },
-    { title: 'Ingestion jobs', icon: 'ingestion', tone: 'green', value: can('ingestion.read') ? jobCount : null, note: data?.ingestion_available === false ? 'Ingestion data is unavailable' : jobCount ? `${data?.ingestion_states.running ?? 0} running · ${failedCount} failed` : 'No running or failed jobs' },
+    {
+      title: 'Total documents',
+      icon: 'document',
+      tone: 'blue',
+      value: data?.total_documents,
+      note: data
+        ? `${data.document_states.indexed ?? 0} indexed${data.total_heritages != null ? ` · ${data.total_heritages} heritage tours` : ''}`
+        : 'No document data connected',
+    },
+    {
+      title: 'R2 storage',
+      icon: 'storage',
+      tone: 'purple',
+      value: data && data.storage_bytes > 0 ? `${(data.storage_bytes / 1024 ** 2).toLocaleString('en-US', { maximumFractionDigits: 1 })} MiB` : data ? '0 MiB' : null,
+      note: data
+        ? data.published_heritages != null
+          ? `${data.published_heritages} published tours on R2`
+          : 'Managed document storage'
+        : 'No storage data available',
+    },
+    {
+      title: 'Pending review',
+      icon: 'review',
+      tone: 'orange',
+      value: can('review.read') ? reviewCount : null,
+      note: reviewUnavailable
+        ? 'No drafts or documents awaiting review.'
+        : reviewCount
+          ? 'Documents awaiting a decision'
+          : 'No drafts or documents awaiting review.',
+    },
+    {
+      title: 'Ingestion jobs',
+      icon: 'ingestion',
+      tone: 'green',
+      value: can('ingestion.read') ? jobCount : null,
+      note: data?.ingestion_available === false
+        ? 'No running or failed jobs.'
+        : jobCount
+          ? `${data?.ingestion_states.running ?? 0} running · ${failedCount} failed`
+          : data?.rag_pipelines_count
+            ? `${data.rag_pipelines_count} active RAG pipelines`
+            : 'No running or failed jobs.',
+    },
   ];
   return <section className={styles['dashboard']} aria-label="Admin Dashboard" aria-busy={loading}>
-    <header className={styles['header']}><div><span className={styles['eyebrow']}>WORKSPACE OVERVIEW</span><h1>Dashboard</h1><p>Your heritage knowledge, reviews, and publishing activity at a glance.</p></div>
-      <div className={styles['actions']}><Action href="/admin/documents" enabled={can('knowledge.read', 'storage.read')}><AdminIcon name="folder" size={16} />Open library</Action><Action href="/admin/documents/upload" enabled={can('knowledge.read', 'storage.read', 'knowledge.upload', 'storage.upload')} primary><AdminIcon name="upload" size={16} />Upload documents</Action></div>
+    <header className={styles['header']}><div><span className={styles['eyebrow']}>WORKSPACE OVERVIEW</span><h1>Dashboard</h1><p>Monitor documents, review status, and ingestion jobs that need attention.</p></div>
+      <div className={styles['actions']}><Action href="/admin/heritages" enabled={can('heritage.read')}><AdminIcon name="heritage" size={16} />Tours di sản</Action><Action href="/admin/documents/upload" enabled={can('knowledge.read', 'storage.read', 'knowledge.upload', 'storage.upload')} primary><AdminIcon name="upload" size={16} />Upload documents</Action><Action href="/admin/documents" enabled={can('knowledge.read', 'storage.read')}>View all</Action></div>
     </header>
     {preview && <div className={styles['preview']} role="status"><AdminIcon name="alert" size={16} /><span><strong>Preview workspace</strong> · Illustrative data while the dashboard service is unavailable.</span><button type="button" onClick={onRetry}>Reconnect<AdminIcon name="refresh" size={13} /></button></div>}
     {error && <div className={styles['error']} role="alert"><span>Unable to load dashboard data. {error.message}</span><button className={styles['button']} onClick={onRetry}>Retry</button></div>}
