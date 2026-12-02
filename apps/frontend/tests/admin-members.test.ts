@@ -26,6 +26,8 @@ test('member display helpers resolve full_name, role labels, and account status'
   assert.equal(isMemberActive({ is_active: true, locked_until: null }), true);
   assert.equal(isMemberActive({ is_active: false, locked_until: null }), false);
   assert.equal(isMemberActive({ is_active: true, locked_until: futureLock }), false);
+  assert.equal(isMemberActive({ is_active: true, locked_until: '2026-12-02T09:30:00' }, Date.UTC(2026, 11, 2, 9)), false);
+  assert.equal(isMemberActive({ is_active: true, locked_until: 'invalid' }), false);
 
   assert.equal(memberStatusLabel({ is_active: true, locked_until: null, setup_required: false }), 'Active');
   assert.equal(memberStatusLabel({ is_active: true, locked_until: null, setup_required: true }), 'Pending setup');
@@ -36,6 +38,8 @@ test('member formatting, library scope comparison, and form validation work clea
   assert.equal(formatUtcTimestamp(null, 'Never'), 'Never');
   assert.equal(formatUtcTimestamp('not-a-date', 'Never'), 'Never');
   assert.equal(formatUtcTimestamp('2026-12-01T08:05:00Z'), '2026-12-01 08:05');
+  assert.equal(formatUtcTimestamp('2026-12-01T08:05:00'), '2026-12-01 08:05');
+  assert.equal(formatUtcTimestamp('2026-12-01T08:05:00+07:00'), '2026-12-01 01:05');
   assert.equal(summarizeAccountCounts(6, 2, 4), '6 accounts · 2 Admins · 4 Members');
   assert.equal(summarizeAccountCounts(1, 1, 0), '1 account · 1 Admin · 0 Members');
   assert.equal(paginationRange(0, 0, 0), 'Showing 0 of 0 accounts');

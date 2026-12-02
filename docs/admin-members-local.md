@@ -3,8 +3,10 @@
 The Members screen (`/admin/members`) uses the existing PostgreSQL `account`
 and `roles` tables. It has no sample-account fallback. `ADMIN` is displayed as
 Admin and `USER` as Member; IDs and available assignments come from the database.
-The existing Figma Members/Create member layout is retained. The timestamp column
-is **Updated (UTC)**: `updated_at` does not represent last sign-in.
+The Figma Members/Create member layout includes profile editing, server filters,
+pagination, role guidance, library grants and access controls. **Last active (UTC)**
+comes from successful sign-in activity. **Updated (UTC)** is shown separately in
+the editor; `updated_at` is never presented as a sign-in time.
 
 ## Correct application data source
 
@@ -55,23 +57,27 @@ The lightweight entry point loads the root `.env`, mounts the production auth an
 Members routers, and skips embedding/inference startup. The normal backend also
 mounts these Members routes. No migration runs automatically at startup.
 
-For an intentionally separate local test environment only, in `apps/frontend/.env.local`:
+For an intentionally separate local test environment only, use the same local
+application API for both Admin and User in `apps/frontend/.env.local`:
 
 ```dotenv
-NEXT_PUBLIC_ADMIN_API_URL=http://127.0.0.1:8001/api
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8001/api
 ```
 
 Restart Next.js after changing this value. Sign in at `/admin/login` with an
 existing ADMIN account from the same database. An older token issued by a different
-backend may require signing in again. Public User requests continue to use
-`NEXT_PUBLIC_API_URL`. To use a deployed backend with Members support, replace or
-remove the Admin override. The lightweight server only provides auth and Members;
+backend may require signing in again. Admin always uses `NEXT_PUBLIC_API_URL`;
+the former `NEXT_PUBLIC_ADMIN_API_URL` override is no longer read. Restore the
+confirmed dev API after local testing. The lightweight server only provides auth,
+Members, and scoped library reads;
 other Admin services still require the full matching backend.
 
 ## REST contract
 
-All routes require a bearer token and verify the current database ADMIN role.
-Responses use `Cache-Control: private, no-store`.
+Admin Members routes require a bearer token and verify the current database ADMIN
+role. The account setup endpoint accepts only its single-use setup token; the
+member library routes require a current authenticated account and its grants.
+Account listing and mutation responses use `Cache-Control: private, no-store`.
 
 | Method | Route | Result |
 | --- | --- | --- |
@@ -106,7 +112,13 @@ Until the updated backend is deployed to the server hosting
 3. Configure server environment variables for full Figma functionality:
    - `FRONTEND_URL=https://<your-frontend-origin>` (used for `/setup-password?token=...` links)
    - `R2_KNOWLEDGE_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, optional `MEMBER_LIBRARY_ROOT_PREFIX`
-   - SMTP credentials (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SENDER_EMAIL`) for setup invitation emails
+   - SMTP credentials (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SENDER_EMAIL`, optional `SMTP_SENDER_NAME`, `SMTP_USE_TLS`) for setup invitation emails
+
+The workspace migration is prepared only, not automatically applied. The user
+will finish server deployment. There is no account seed or automatic schema
+creation in application startup. Existing legacy rows can still be listed before
+the workspace migration; extended profile, grant and setup actions report the
+missing prerequisite instead of writing to a different database.
 
 ## Schema and checks
 
@@ -117,9 +129,26 @@ apps\frontend\node_modules\.bin\tsc.cmd --noEmit -p apps\frontend\tsconfig.json
 ```
 
 Verified locally:
-- **Backend**: `apps.backend.tests.test_admin_members` and `apps.backend.tests.test_member_workspace` — 12/12 tests passed in 5.833s with isolated SQLite, mocked R2 catalog/presign, mocked SMTP setup-link delivery, SHA-256 single-use token consumption, replay protection, resend invalidation, and `last_active_at` sign-in recording.
-- **Frontend tests**: `apps/frontend/tests/admin-workspace.test.ts` and `apps/frontend/tests/admin-members.test.ts` — 9/9 tests passed in 480ms.
+- **Backend**: `apps.backend.tests.test_admin_members` and `apps.backend.tests.test_member_workspace` — 13 tests cover isolated SQLite, R2 catalog/presign, SMTP setup-link delivery, hashed single-use token consumption, concurrent token claims, replay protection, resend invalidation, and actual sign-in activity. R2 and SMTP are mocked only in tests.
+- **Frontend tests**: Members helpers plus Admin workspace, middleware, gate and session tests — 15 tests passed.
 - **TypeScript**: `tsc --noEmit -p apps/frontend/tsconfig.json` exited with code 0 (zero errors).
+- **Lint**: the changed Members and setup-password screens passed.
+
+On 2026-12-02, a dedicated Chrome run used the actual auth/Members routers and an
+isolated temporary database. Twenty additional fixture accounts exercised the
+second result page; none were inserted into the local development or dev-server
+database. The browser verified pagination, creation beyond the first page,
+automatic selection of the created account, profile edits, lock/unlock, two R2
+folder grants, role changes, setup-email resend, initial password setup and a
+successful login with that password. All passed with zero JavaScript exceptions.
+At a fixed 390px CSS viewport, the initial sidebar was collapsed, the Members
+heading remained visible, and the page had no horizontal overflow. The account
+table retains its own horizontal scrolling container.
+
+Token consumption uses account-before-token row locking and an atomic claim, so
+two requests cannot consume the same link. First sign-in activity uses an upsert
+to avoid duplicate workspace rows. Setting a password alone does not count as
+signing in. Setup links disable indexing and use a no-referrer policy.
 
 ## User-requested local administrator
 
