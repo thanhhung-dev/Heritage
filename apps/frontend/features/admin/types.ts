@@ -12,7 +12,9 @@ export interface RoleRecord { id: number; name: string; permissions: string[]; c
 export interface MemberRecord { id: number; email: string; username: string; is_active: boolean; role_id: number | null;
   role: string; updated_at: string | null; locked_until: string | null }
 export interface ReviewRecord { id: string; document_id: string; document_revision: number; status: string;
-  note: string; submitted_by: number; decided_by: number | null; created_at: string; updated_at: string; title: string }
+  note: string; submitted_by: number; decided_by: number | null; created_at: string; updated_at: string; title: string;
+  filename?: string; region?: string | null; source_type?: string | null; source_url?: string | null;
+  object_key?: string; size_bytes?: number; submitted_by_name?: string | null }
 export interface JobRecord { id: string; document_id: string; document_revision: number; state: string; stage: string;
   progress: number; attempts: number; error: string | null; cancel_requested: boolean; created_at: string; updated_at: string }
 export interface AuditRecord { id: string; action: string; resource_type: string; resource_id: string | null;

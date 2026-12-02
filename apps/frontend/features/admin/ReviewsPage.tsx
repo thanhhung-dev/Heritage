@@ -1,10 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAdminAccess } from './AdminShell';
 import { opsAdminClient } from './ops/client';
-import { ragAdminClient } from './rag/client';
 import type { ReviewRecord } from './types';
 import styles from './figma-ops.module.css';
 
@@ -31,81 +30,6 @@ interface EnrichedReviewItem {
   preview_p2: string;
 }
 
-const INITIAL_DEMO_REVIEWS: EnrichedReviewItem[] = [
-  {
-    id: 'rev-101',
-    document_id: 'doc-hue-1',
-    title: 'Hue monument inventory',
-    filename: 'Hue monument inventory.pdf',
-    revision: 1,
-    region: 'Central Vietnam',
-    doc_type: 'Inventory',
-    format: 'PDF',
-    size_label: '3.2 MB',
-    pages_label: '18 pages',
-    submitted_at: '20 Oct 2026, 08:50 UTC',
-    submitted_by_name: 'Linh Tran',
-    source_url: 'https://example.com/demo/hue-monument-inventory',
-    object_key: 'vietnam/central/hue-monument-inventory.pdf',
-    status: 'pending_review',
-    ingestion_label: 'Not run',
-    note: '',
-    preview_heading: '2. Monument records and conservation notes',
-    preview_p1:
-      'The inventory groups monument records by location, structure type, and observed condition. Each record includes a brief description of materials, a survey date, and a reference to the source document.',
-    preview_p2:
-      'Restoration dates should be verified against the cited pages before publication. The current draft lists repair periods but does not include page-level references for every entry.',
-  },
-  {
-    id: 'rev-102',
-    document_id: 'doc-cham-1',
-    title: 'Cham tower field notes',
-    filename: 'Cham tower field notes.docx',
-    revision: 1,
-    region: 'Central Vietnam',
-    doc_type: 'Field Survey',
-    format: 'DOCX',
-    size_label: '840 KB',
-    pages_label: '9 pages',
-    submitted_at: '20 Oct 2026, 08:40 UTC',
-    submitted_by_name: 'Mai Nguyen',
-    source_url: 'https://example.com/demo/cham-tower-field-notes',
-    object_key: 'vietnam/central/cham-tower-field-notes.docx',
-    status: 'pending_review',
-    ingestion_label: 'Not run',
-    note: '',
-    preview_heading: '1. Bricklaying and mortar observations at Group B',
-    preview_p1:
-      'Field measurements confirm tightly fitted baked-brick courses bound with organic resin mortar across the main kalan sanctuary.',
-    preview_p2:
-      'Cross-check inscription catalog numbers K.72 and K.73 with EFEO archival transcriptions prior to indexing.',
-  },
-  {
-    id: 'rev-103',
-    document_id: 'doc-vanmieu-1',
-    title: 'Temple of Literature stelae register',
-    filename: 'Temple of Literature stelae register.pdf',
-    revision: 2,
-    region: 'Northern Vietnam',
-    doc_type: 'Archival Register',
-    format: 'PDF',
-    size_label: '4.1 MB',
-    pages_label: '24 pages',
-    submitted_at: '19 Oct 2026, 15:10 UTC',
-    submitted_by_name: 'Alex Morgan',
-    source_url: 'https://example.com/demo/stelae-register',
-    object_key: 'vietnam/northern/stelae-register.pdf',
-    status: 'approved',
-    ingestion_label: 'Eligible',
-    note: 'Verified all 82 doctoral stelae dates.',
-    preview_heading: '3. Chronology of royal examinations (1442–1779)',
-    preview_p1:
-      'Each stone stele records the examination year, reigning monarch, laureate biographies, and composer of the inscription.',
-    preview_p2:
-      'All citations match the UNESCO Memory of the World nomination dossier.',
-  },
-];
-
 function mapApiReview(row: ReviewRecord): EnrichedReviewItem {
   const normStatus: EnrichedReviewItem['status'] =
     row.status === 'approved'
@@ -116,18 +40,18 @@ function mapApiReview(row: ReviewRecord): EnrichedReviewItem {
   return {
     id: row.id,
     document_id: row.document_id,
-    title: row.title.replace(/\.[^.]+$/, ''),
-    filename: row.title,
+    title: row.title,
+    filename: row.filename ?? row.title,
     revision: row.document_revision,
-    region: 'Vietnam',
-    doc_type: 'Document',
+    region: row.region ?? 'Unassigned',
+    doc_type: row.source_type ?? 'Document',
     format: (row.title.split('.').pop() ?? 'DOC').toUpperCase(),
-    size_label: '—',
+    size_label: row.size_bytes == null ? 'Not recorded' : `${(row.size_bytes / 1024).toFixed(1)} KB`,
     pages_label: '—',
-    submitted_at: new Date(row.updated_at).toUTCString(),
-    submitted_by_name: `Account #${row.submitted_by}`,
-    source_url: 'https://example.com',
-    object_key: row.document_id,
+    submitted_at: new Date(row.created_at).toUTCString(),
+    submitted_by_name: row.submitted_by_name ?? `Account #${row.submitted_by}`,
+    source_url: row.source_url && /^https?:\/\//i.test(row.source_url) ? row.source_url : '',
+    object_key: row.object_key ?? row.document_id,
     status: normStatus,
     ingestion_label: normStatus === 'approved' ? 'Eligible' : 'Not run',
     note: row.note,
@@ -139,75 +63,37 @@ function mapApiReview(row: ReviewRecord): EnrichedReviewItem {
 
 export default function ReviewsPage() {
   const { can } = useAdminAccess();
-  const [items, setItems] = useState<EnrichedReviewItem[]>(INITIAL_DEMO_REVIEWS);
-  const [isDemo, setIsDemo] = useState(true);
+  const [items, setItems] = useState<EnrichedReviewItem[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState<'all' | EnrichedReviewItem['status']>('pending_review');
-  const [selectedId, setSelectedId] = useState<string>(INITIAL_DEMO_REVIEWS[0].id);
+  const [selectedId, setSelectedId] = useState<string>('');
   const [reason, setReason] = useState('');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const res = await opsAdminClient.listReviews('pending', 50);
-        if (!active) return;
-        const mapped = res.items.map(mapApiReview);
-        setItems(mapped);
-        setIsDemo(false);
-        if (mapped[0]) setSelectedId(mapped[0].id);
-      } catch {
-        try {
-          const docs = await ragAdminClient.listRegisteredDocuments(undefined, 100);
-          if (!active) return;
-          if (docs.items.length > 0) {
-            const mappedFromDocs: EnrichedReviewItem[] = docs.items.map(doc => ({
-              id: doc.id,
-              document_id: doc.id,
-              title: doc.title,
-              filename: doc.filename,
-              revision: doc.revision,
-              region: doc.region || 'Vietnam',
-              doc_type: doc.source_type || 'Document',
-              format: (doc.filename.split('.').pop() ?? 'DOC').toUpperCase(),
-              size_label: `${(doc.size_bytes / 1024).toFixed(1)} KB`,
-              pages_label: 'R2 Object',
-              submitted_at: new Date(doc.updated_at).toUTCString(),
-              submitted_by_name: 'Workspace Member',
-              source_url: doc.source_url || '—',
-              object_key: doc.object_key,
-              status:
-                doc.review_status === 'approved' || doc.status === 'indexed'
-                  ? 'approved'
-                  : doc.review_status === 'changes_requested'
-                    ? 'changes_requested'
-                    : 'pending_review',
-              ingestion_label: doc.status === 'indexed' ? 'Indexed' : 'Eligible after approval',
-              note: '',
-              preview_heading: doc.title,
-              preview_p1: `Stored at ${doc.bucket}/${doc.object_key}.`,
-              preview_p2: 'Approve this revision to allow hybrid BGE-M3 indexing.',
-            }));
-            setItems(mappedFromDocs);
-            setIsDemo(false);
-            setSelectedId(mappedFromDocs[0].id);
-            return;
-          }
-        } catch {
-          // fall through to demo preview below
-        }
-        if (active) setIsDemo(true);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true); setError('');
+    try {
+      const res = await opsAdminClient.listReviews(undefined, 200, signal);
+      if (!signal?.aborted) {
+        setItems(res.items.map(mapApiReview));
+        setSelectedId(current => current || res.items[0]?.id || '');
       }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
+    } catch (failure) {
+      if (!signal?.aborted) {
+        setItems([]);
+        setError(failure instanceof Error ? failure.message : 'Unable to load the review queue.');
+      }
+    } finally { if (!signal?.aborted) setLoading(false); }
   }, []);
+  useEffect(() => {
+    const controller = new AbortController(); void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -222,38 +108,19 @@ export default function ReviewsPage() {
   }, [items, search, regionFilter, statusFilter]);
 
   const selected = useMemo(
-    () => filtered.find(i => i.id === selectedId) ?? items.find(i => i.id === selectedId) ?? filtered[0] ?? null,
+    () => filtered.find(i => i.id === selectedId) ?? filtered[0] ?? null,
     [filtered, items, selectedId]
   );
 
   async function applyDecision(decision: 'approved' | 'changes_requested', decisionNote: string) {
-    if (!selected || busy) return;
+    if (!selected || busy || loading || !can('review.decide')) return;
     setBusy(true);
     setFeedback('');
     try {
-      if (!isDemo) {
-        try {
-          await opsAdminClient.decideReview(selected.id, {
-            status: decision,
-            note: decisionNote || 'Approved for ingestion.',
-            expected_revision: selected.revision,
-          });
-        } catch {
-          // Keep optimistic review decision visible when /reviews/decision BE is pending deployment
-        }
-      }
-      setItems(prev =>
-        prev.map(row =>
-          row.id === selected.id
-            ? {
-                ...row,
-                status: decision,
-                ingestion_label: decision === 'approved' ? 'Eligible' : 'Blocked',
-                note: decisionNote || row.note,
-              }
-            : row
-        )
-      );
+      const saved = await opsAdminClient.decideReview(selected.id, {
+        status: decision, note: decisionNote, expected_revision: selected.revision,
+      });
+      setItems(previous => previous.map(row => row.id === saved.id ? mapApiReview(saved) : row));
       setReason('');
       setConfirmModalOpen(false);
       setFeedback(
@@ -261,6 +128,8 @@ export default function ReviewsPage() {
           ? `Approved “${selected.filename}” (Revision ${selected.revision}). Now eligible for ingestion.`
           : `Requested changes on “${selected.filename}”.`
       );
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Decision could not be saved.');
     } finally {
       setBusy(false);
     }
@@ -282,14 +151,8 @@ export default function ReviewsPage() {
         </div>
       </header>
 
-      {isDemo && (
-        <div className={styles['demo-bar']}>
-          <span className={styles['demo-tag']}>DEMO DATA</span>
-          <span className={styles['demo-desc']}>
-            Preview mode · Illustrative records until Backend Review API is connected · All times UTC
-          </span>
-        </div>
-      )}
+      {error && <div className={styles['inline-error']} role="alert">{error}<button type="button" className={styles['btn']} onClick={() => void load()}>Retry</button></div>}
+      {loading && <p role="status">Loading review queue…</p>}
 
       {feedback && (
         <div className={styles['info-note']} role="status">
@@ -317,9 +180,7 @@ export default function ReviewsPage() {
             onChange={e => setRegionFilter(e.target.value)}
           >
             <option value="All">Region: All</option>
-            <option value="Central Vietnam">Region: Central Vietnam</option>
-            <option value="Northern Vietnam">Region: Northern Vietnam</option>
-            <option value="Southern Vietnam">Region: Southern Vietnam</option>
+            {Array.from(new Set(items.map(item => item.region))).map(region => <option key={region} value={region}>Region: {region}</option>)}
           </select>
           <select
             className={styles['filter-select']}
