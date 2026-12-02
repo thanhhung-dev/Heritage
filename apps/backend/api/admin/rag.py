@@ -17,8 +17,8 @@ router = APIRouter(prefix="/api/admin/rag", tags=["Admin RAG"], dependencies=[De
                               503: {"description": "Database or configuration unavailable"}})
 
 
-def service(db: AsyncSession = Depends(get_auth_db)):
-    return PipelineService(db)
+def service(db: AsyncSession = Depends(get_auth_db), actor=Depends(require_admin)):
+    return PipelineService(db, int(actor['sub']))
 
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)

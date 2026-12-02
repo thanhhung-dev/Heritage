@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import os
 from pathlib import PurePosixPath
+from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,11 +15,17 @@ from apps.backend.models.knowledge import KnowledgeDocument
 from apps.backend.models.rag_pipeline import RagPipeline, ReindexJob
 from apps.backend.schemas.rag_pipeline import JobOut, PipelineCreate, PipelineOut, PipelineUpdate
 from apps.backend.services.review_gate import require_approved_revisions
+from apps.backend.services.admin_audit import record_event
 
 
 class PipelineService:
-    def __init__(self, db: AsyncSession):
-        self.db = db
+    def __init__(self, db: AsyncSession, actor_id=None):
+        self.db, self.actor_id = db, actor_id
+
+    async def audit(self, action, kind, identifier, **metadata):
+        installed = await self.db.run_sync(lambda session: inspect(session.connection()).has_table('admin_audit_event'))
+        if installed:
+            await record_event(self.db, self.actor_id, action, kind, identifier, metadata=metadata)
 
     async def pipeline(self, pipeline_id: str, *, lock=False):
         stmt = select(RagPipeline).where(RagPipeline.id == pipeline_id)
@@ -37,8 +44,9 @@ class PipelineService:
             raise HTTPException(409, "Pipeline name already exists or a reindex job is active.") from None
 
     async def create(self, data: PipelineCreate):
-        row = RagPipeline(**data.model_dump())
+        row = RagPipeline(id=str(uuid4()), **data.model_dump())
         self.db.add(row)
+        await self.audit('pipeline.create', 'rag_pipeline', row.id, revision=1)
         await self.commit()
         return PipelineOut.model_validate(row)
 
@@ -67,6 +75,7 @@ class PipelineService:
             raise HTTPException(409, "Pipeline name already exists.") from None
         if row is None:
             raise HTTPException(409, "Pipeline revision changed; reload before editing.")
+        await self.audit('pipeline.update', 'rag_pipeline', row.id, revision=row.revision)
         await self.commit()
         return PipelineOut.model_validate(row)
 
@@ -75,6 +84,7 @@ class PipelineService:
         if await self.db.scalar(select(ReindexJob.id).where(ReindexJob.pipeline_id == pipeline_id).limit(1)):
             raise HTTPException(409, "Pipeline has job history and cannot be deleted.")
         await self.db.execute(delete(RagPipeline).where(RagPipeline.id == pipeline_id))
+        await self.audit('pipeline.delete', 'rag_pipeline', pipeline_id)
         await self.commit()
 
     async def trigger(self, pipeline_id: str, document_ids: list[str], actor: str):
@@ -101,12 +111,14 @@ class PipelineService:
                                  "bucket": doc.bucket, "object_key": doc.object_key}
         await require_approved_revisions(self.db, documents)
         row = ReindexJob(
+            id=str(uuid4()),
             pipeline_id=pipeline_id, pipeline_revision=pipeline.revision,
             config_snapshot=PipelineOut.model_validate(pipeline).model_dump(mode="json"),
             document_ids=document_ids, document_revisions=snapshots, requested_by=actor,
             active_slot=1, status="PENDING",
         )
         self.db.add(row)
+        await self.audit('ingestion.queue', 'ingestion_job', row.id, pipeline_id=pipeline.id, document_ids=document_ids)
         await self.commit()
         return JobOut.model_validate(row)
 
