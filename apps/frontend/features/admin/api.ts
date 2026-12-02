@@ -32,9 +32,22 @@ export function createAdminApi({ baseUrl = ADMIN_API_BASE_URL, fetchImpl = fetch
       const messages: Record<number, string> = { 401: 'Session expired. Please sign in again.',
         403: 'You do not have permission for this action.', 409: 'This record changed. Reload before continuing.',
         422: 'Check the submitted fields.', 503: 'Service unavailable. Please try again later.' };
-      if (response.status === 404 && ['/me', '/dashboard'].includes(path)) throw new AdminApiError('The configured backend does not provide this Admin API. Deploy the matching backend version before using the workspace.', 404, response.headers.get('X-Correlation-ID'));
-      if (response.status === 404 && ['/members', '/members/roles'].includes(path.split('?')[0])) {
-        throw new AdminApiError('The configured API does not provide Members yet. Deploy the Members backend connected to your database. No local or sample accounts have been substituted.', 404, response.headers.get('X-Correlation-ID'));
+      const routePath = path.split('?')[0];
+      const isStaticMembersRoute = ['/members', '/members/roles', '/members/capabilities', '/members/libraries'].includes(routePath);
+      const isMissingMembersSubroute = routePath.startsWith('/members/') && (detail === null || detail === 'Not Found');
+      if (response.status === 404 && ['/me', '/dashboard'].includes(routePath)) {
+        throw new AdminApiError(
+          'The configured backend does not provide this Admin API. Deploy the matching backend version before using the workspace.',
+          404,
+          response.headers.get('X-Correlation-ID'),
+        );
+      }
+      if (response.status === 404 && (isStaticMembersRoute || isMissingMembersSubroute)) {
+        throw new AdminApiError(
+          'The configured API does not provide Members yet. Deploy the Members backend connected to your database. No local or sample accounts have been substituted.',
+          404,
+          response.headers.get('X-Correlation-ID'),
+        );
       }
       throw new AdminApiError(typeof detail === 'string' ? detail : messages[response.status] ?? `Request failed (${response.status}).`,
         response.status, response.headers.get('X-Correlation-ID'));
