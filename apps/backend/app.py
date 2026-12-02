@@ -18,6 +18,7 @@ from apps.backend.api.admin.reviews import router as admin_reviews_router
 from apps.backend.api.admin.heritages import router as admin_heritages_router
 from apps.backend.api.admin.heritages import catalog_router as admin_catalog_router
 from apps.backend.api.admin.assets import router as admin_assets_router
+from apps.backend.api.admin.audio import router as admin_audio_router
 from apps.backend.api.member_library import router as member_library_router
 from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
@@ -102,6 +103,7 @@ app.include_router(admin_reviews_router)
 app.include_router(admin_heritages_router)
 app.include_router(admin_catalog_router)
 app.include_router(admin_assets_router)
+app.include_router(admin_audio_router)
 app.include_router(member_library_router)
 app.include_router(admin_rag_router)
 app.include_router(admin_scenes_router)

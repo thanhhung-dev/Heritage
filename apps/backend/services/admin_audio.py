@@ -52,7 +52,10 @@ class AudioService(SceneService):
         voice = await self.db.get(Voice, row.voice_id)
         if voice is None:
             raise HTTPException(409, 'This clip references a missing narrator.')
-        return VoiceClipOut(**{field: getattr(row, field) for field in CLIP_FIELDS},
+        values = {field: getattr(row, field) for field in CLIP_FIELDS}
+        values['audio_url'] = asset_policy().resolve(values['audio_url'])
+        values['captions_url'] = asset_policy().resolve(values['captions_url'])
+        return VoiceClipOut(**values,
             voice=VoiceChoice(id=voice.id, name=voice.name, title=voice.title), signature=clip_signature(row))
 
     async def state(self, scene_id):
