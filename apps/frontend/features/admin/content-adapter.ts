@@ -2,12 +2,13 @@ import { adminApi, jsonBody, queryString } from './api';
 import { heritageAdminClient } from './heritages/client';
 import type {
   ApiVector3,
+  AdminHeritageOut,
   PublicHeritageContentOut,
   PublicHeritageOut,
   PublicInteractiveOut,
   PublicSceneDetailOut,
 } from './heritages/contracts';
-import type { HeritageRecord, Page } from './types';
+import type { Page } from './types';
 
 export type PublishState = 'draft' | 'pending_review' | 'published';
 export type Model3DStatus = 'ready' | 'review' | 'missing';
@@ -981,44 +982,7 @@ export function parseVttToCues(vttText: string): TranscriptCueItem[] {
   return cues;
 }
 
-function mapApiHeritage(row: HeritageRecord): HeritageAdminItem {
-  const publishState: PublishState =
-    row.publish_state === 'published'
-      ? 'published'
-      : row.publish_state === 'pending_review'
-        ? 'pending_review'
-        : 'draft';
-  return {
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    tagline: row.tagline ?? '',
-    headline: row.title,
-    description: row.description ?? '',
-    region: row.region ?? 'Miền Trung',
-    lat: row.lat,
-    lng: row.lng,
-    map_zoom: 16,
-    languages: ['vi', 'en'],
-    publish_state: publishState,
-    launch_date: publishState === 'published' ? row.updated_at.slice(0, 10) : '',
-    updated_at: row.updated_at,
-    scene_count: 0,
-    exterior_status: row.exterior_model_url ? 'ready' : 'missing',
-    interior_status: row.interior_model_url ? 'ready' : 'missing',
-    card_image_url: row.card_image_url,
-    splash_image_url: row.splash_image_url,
-    hover_video_url: null,
-    presented_by_logo_url: null,
-    ambient_audio_url: row.ambient_audio_url,
-    alt_ambient_audio_url: null,
-    transition_sfx_url: null,
-    exterior_model_url: row.exterior_model_url,
-    interior_model_url: row.interior_model_url,
-  };
-}
-
-function mapPublicHeritage(row: PublicHeritageOut): HeritageAdminItem {
+function mapPublicHeritage(row: PublicHeritageOut | AdminHeritageOut): HeritageAdminItem {
   const publishState: PublishState =
     row.publish_state === 'published'
       ? 'published'
@@ -1046,8 +1010,8 @@ function mapPublicHeritage(row: PublicHeritageOut): HeritageAdminItem {
     languages: langs,
     publish_state: publishState,
     launch_date: row.launch_date ?? row.publish_date ?? '',
-    updated_at: row.updated_at ?? row.publish_date ?? '2026-12-01T00:00:00Z',
-    scene_count: 0,
+    updated_at: row.updated_at ?? '',
+    scene_count: 'scene_count' in row ? row.scene_count : 0,
     exterior_status: exteriorUrl ? 'ready' : 'missing',
     interior_status: row.interior_model_url ? 'ready' : 'missing',
     card_image_url: row.card_image_url,
@@ -1103,29 +1067,14 @@ function mapDetailToTourScene(
 // ---------------- Unified Adapter API (connected to live dev-api + BE write slots) ----------------
 
 export async function listHeritages(q = ''): Promise<{ items: HeritageAdminItem[]; source: DataSourceMode }> {
-  try {
-    const page = await adminApi<Page<HeritageRecord>>('/heritages' + queryString({ q }));
-    return { items: page.items.map(mapApiHeritage), source: 'api' };
-  } catch {
-    try {
-      const publicRows = await heritageAdminClient.listPublicHeritages();
-      const localDrafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
-      const mapped = publicRows.map(row => {
-        const override = localDrafts.find(d => d.id === row.id);
-        return override ?? mapPublicHeritage(row);
-      });
-      const localCreated = localDrafts.filter(d => !publicRows.some(r => r.id === d.id));
-      const combined = [...localCreated, ...mapped];
-      const normalizedQuery = q.trim().toLowerCase();
-      const filtered = normalizedQuery
-        ? combined.filter(item => `${item.title} ${item.slug} ${item.region}`.toLowerCase().includes(normalizedQuery))
-        : combined;
-      return { items: filtered, source: 'api' };
-    } catch {
-      const local = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
-      return { items: local, source: 'mock' };
-    }
-  }
+  const items: HeritageAdminItem[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: Page<AdminHeritageOut> = await adminApi('/heritages' + queryString({ q, cursor, limit: 200 }));
+    items.push(...page.items.map(mapPublicHeritage));
+    cursor = page.next_cursor;
+  } while (cursor);
+  return { items, source: 'api' };
 }
 
 export async function saveHeritageItem(

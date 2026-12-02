@@ -169,6 +169,12 @@ export interface PublicHeritageContentOut {
   scenes: PublicSceneDetailOut[];
 }
 
+export type AdminHeritageOut = Omit<PublicHeritageOut, 'voices'> & {
+  voices?: PublicVoiceOut[];
+  scene_count: number;
+  updated_at: string | null;
+};
+
 /** Live Admin Scene contracts (/api/admin/heritages/{heritage_id}/scenes) */
 export interface AdminSceneOut {
   id: number;

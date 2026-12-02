@@ -2,6 +2,7 @@ import { API_BASE_URL } from '@/config/api';
 import { adminApi, jsonBody, queryString } from '../api';
 import type {
   AdminHeritageWritePayload,
+  AdminHeritageOut,
   AdminInteractiveHighlightOut,
   AdminPassageLinkOut,
   AdminSceneConfigOut,
@@ -117,19 +118,19 @@ export const heritageAdminClient = {
 
   // Future Admin Heritage & Voice Clip Write Endpoints (ready for BE implementation)
   createHeritage: (data: AdminHeritageWritePayload) =>
-    adminApi<PublicHeritageOut>('/heritages', { method: 'POST', ...jsonBody(data) }),
+    adminApi<AdminHeritageOut>('/heritages', { method: 'POST', ...jsonBody(data) }),
 
   updateHeritage: (heritageId: number, data: Partial<AdminHeritageWritePayload>) =>
-    adminApi<PublicHeritageOut>(`/heritages/${heritageId}`, { method: 'PATCH', ...jsonBody(data) }),
+    adminApi<AdminHeritageOut>(`/heritages/${heritageId}`, { method: 'PATCH', ...jsonBody(data) }),
 
   deleteHeritage: (heritageId: number, expectedUpdatedAt?: string | null) =>
     adminApi<void>(`/heritages/${heritageId}`, {
       method: 'DELETE',
-      ...(expectedUpdatedAt ? jsonBody({ expected_updated_at: expectedUpdatedAt }) : {}),
+      ...jsonBody({ expected_updated_at: expectedUpdatedAt || null }),
     }),
 
   publishHeritage: (heritageId: number, publishState: string, expectedUpdatedAt?: string | null) =>
-    adminApi<PublicHeritageOut>(`/heritages/${heritageId}/publish`, {
+    adminApi<AdminHeritageOut>(`/heritages/${heritageId}/publish`, {
       method: 'POST',
       ...jsonBody({ publish_state: publishState, expected_updated_at: expectedUpdatedAt ?? null }),
     }),
