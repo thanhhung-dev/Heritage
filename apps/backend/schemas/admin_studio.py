@@ -148,3 +148,8 @@ class StudioState(BaseModel):
     hotspots: list[Hotspot]
     audio: SceneAudioOut
     models: list[ModelAssetOut]
+
+
+class ModelRegister(AdminWrite):
+    upload_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
+    lod_level: int = Field(default=0,ge=0,le=10,strict=True)

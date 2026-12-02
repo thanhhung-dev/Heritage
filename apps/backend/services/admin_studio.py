@@ -23,6 +23,30 @@ class StudioService(SceneConfigService):
         super().__init__(db)
         self.actor_id = actor_id
 
+    async def register_model(self,scene_id,data):
+        from fastapi import HTTPException
+        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.services.admin_audit import record_event
+        from apps.backend.schemas.heritage import ModelAssetOut
+        await require_tables(self.db,'admin_asset_upload','admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        ticket = await self.db.get(AdminAssetUpload,data.upload_id)
+        if ticket is None or ticket.actor_account_id != self.actor_id:
+            raise HTTPException(404,'Model upload not found.')
+        if ticket.purpose != 'model' or ticket.completed_at is None:
+            raise HTTPException(409,'Complete a verified model upload before registering it.')
+        existing = await self.db.scalar(select(ModelAsset).where(ModelAsset.scene_id==scene_id,ModelAsset.file_url==ticket.public_url))
+        if existing: return ModelAssetOut.model_validate(existing)
+        row = ModelAsset(scene_id=scene_id,file_url=ticket.public_url,format=ticket.filename.rsplit('.',1)[-1].lower(),
+            lod_level=data.lod_level,file_size_bytes=ticket.size_bytes)
+        self.db.add(row)
+        await self.db.flush()
+        await record_event(self.db,self.actor_id,'model.register','model_asset',row.id,metadata={'scene_id':scene_id})
+        result=ModelAssetOut.model_validate(row)
+        await self.commit()
+        return result
+
     async def components(self, scene_id):
         interactives = list((await self.db.scalars(select(Interactive).where(Interactive.scene_id == scene_id).order_by(Interactive.id))).all())
         highlights = list((await self.db.scalars(select(InteractiveHighlight).join(Interactive).where(
