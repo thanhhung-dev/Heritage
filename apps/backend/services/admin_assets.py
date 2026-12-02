@@ -12,16 +12,19 @@ from apps.backend.services.admin_common import require_tables, utc
 from apps.backend.services.asset_validation import verify_asset
 
 
+def heritage_public_base():
+    base = os.environ.get('R2_HERITAGE_PUBLIC_BASE_URL', '').rstrip('/')
+    parsed = urlsplit(base)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise HTTPException(503, 'Configure R2_HERITAGE_PUBLIC_BASE_URL for Heritage media uploads.')
+    return base
+
+
 class AssetService:
     def __init__(self, db, storage, actor_id):
         self.db, self.storage, self.actor_id = db, storage, actor_id
 
-    def public_base(self):
-        base = os.environ.get('R2_HERITAGE_PUBLIC_BASE_URL', '').rstrip('/')
-        parsed = urlsplit(base)
-        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise HTTPException(503, 'Configure R2_HERITAGE_PUBLIC_BASE_URL for Heritage media uploads.')
-        return base
+    public_base = staticmethod(heritage_public_base)
 
     async def create(self, data):
         await require_tables(self.db, 'admin_asset_upload', 'admin_audit_event')
