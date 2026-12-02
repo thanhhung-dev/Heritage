@@ -2,7 +2,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Response
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
-from apps.backend.schemas.heritage import ModelAssetOut
+from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut
 from apps.backend.services.admin_studio import StudioService
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
@@ -27,3 +27,15 @@ async def save(scene_id: Identifier,data: StudioWrite,svc=Depends(service)):
 @router.post('/{scene_id}/model-assets',response_model=ModelAssetOut,status_code=201)
 async def model(scene_id: Identifier,data: ModelRegister,svc=Depends(service)):
     return await svc.register_model(scene_id,data)
+
+
+@router.get('/{scene_id}/preview',response_model=TourContentOut)
+async def preview(scene_id: Identifier,svc=Depends(service)):
+    from apps.backend.api.heritage import _content_out, _model_url, _playback_map
+    from apps.backend.services.heritageServices import HeritageService
+    from apps.backend.models.heritage import Heritage
+    scene = await svc.locate(scene_id)
+    heritage = await svc.db.get(Heritage,scene.heritage_id)
+    data = await HeritageService(svc.db).get_content_by_slug(heritage.slug,include_drafts=True)
+    content = _content_out(data)
+    return {'modelUrl':_model_url(content),'payload':content,'playback':_playback_map(content)}
