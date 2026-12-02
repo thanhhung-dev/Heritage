@@ -23,7 +23,6 @@ import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspect
 import styles from './studio/studio.module.css';
 
 type TopStudioModule = StudioInspectorTab | 'hotspots' | 'audio' | 'preview';
-type ViewportStateMode = 'interactive' | 'streaming' | 'no_model' | 'live_iframe';
 
 export default function StudioPage() {
   const params = useParams<{ sceneId: string }>();
@@ -42,14 +41,11 @@ export default function StudioPage() {
           ? 'audio'
           : 'camera_ab'
   );
-  const [viewportMode, setViewportMode] = useState<ViewportStateMode>('interactive');
-  const [showHotspots, setShowHotspots] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
-  const [playhead, setPlayhead] = useState(8);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const uploadController = useRef<AbortController | null>(null);
   useEffect(() => () => uploadController.current?.abort(), []);
+  const [audioBusy, setAudioBusy] = useState(false);
   const [assetBusy, setAssetBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
@@ -69,7 +65,6 @@ export default function StudioPage() {
       setHeritage(result.heritage);
       setBundle(result.bundle);
       setSource(result.source);
-      setViewportMode(result.scene.has_model ? 'interactive' : 'no_model');
       setDirty(false);
       setSavedMsg('');
       const siblings = await listTourScenes(result.heritage.id);
@@ -190,7 +185,7 @@ export default function StudioPage() {
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-primary']}`}
-            disabled={saving || assetBusy}
+            disabled={saving || assetBusy || audioBusy}
             onClick={() => void handleSaveStudio()}
           >
             Lưu phân cảnh
@@ -260,14 +255,14 @@ export default function StudioPage() {
                 <button
                   type="button"
                   className={`${styles['btn']} ${styles['btn-xs']}`}
-                  onClick={() => setViewportMode('interactive')}
+                  onClick={() => setActiveModule('preview')}
                 >
                   Xem
                 </button>
                 <button
                   type="button"
                   className={`${styles['btn']} ${styles['btn-xs']}`}
-                  onClick={() => setViewportMode('no_model')}
+                  onClick={() => setActiveModule('preview')}
                 >
                   Ẩn
                 </button>
@@ -306,188 +301,11 @@ export default function StudioPage() {
             </div>
           </aside>
 
-          {/* Center: 3D Viewport + Timeline */}
           <section className={styles['viewport-col']}>
-            <div className={styles['viewport-toolbar']}>
-              <div className={styles['vp-group']}>
-                <button
-                  type="button"
-                  className={`${styles['vp-btn']} ${viewportMode === 'interactive' ? styles['vp-btn-active'] : ''}`}
-                  onClick={() => setViewportMode('interactive')}
-                >
-                  Orbit tự do
-                </button>
-                <button
-                  type="button"
-                  className={`${styles['vp-btn']} ${viewportMode === 'streaming' ? styles['vp-btn-active'] : ''}`}
-                  onClick={() => setViewportMode('streaming')}
-                >
-                  Progressive streaming
-                </button>
-                <button
-                  type="button"
-                  className={`${styles['vp-btn']} ${viewportMode === 'no_model' ? styles['vp-btn-active'] : ''}`}
-                  onClick={() => setViewportMode('no_model')}
-                >
-                  Chưa có mô hình
-                </button>
-                <button
-                  type="button"
-                  className={`${styles['vp-btn']} ${viewportMode === 'live_iframe' ? styles['vp-btn-active'] : ''}`}
-                  onClick={() => setViewportMode('live_iframe')}
-                >
-                  Live 3D Engine ↗
-                </button>
-              </div>
-              <div className={styles['vp-group']}>
-                <button
-                  type="button"
-                  className={styles['vp-btn']}
-                  onClick={() => setShowHotspots(v => !v)}
-                >
-                  Hotspots: {showHotspots ? 'Bật' : 'Tắt'}
-                </button>
-                <button
-                  type="button"
-                  className={styles['vp-btn']}
-                  onClick={() => setShowGrid(v => !v)}
-                >
-                  Lưới: {showGrid ? 'Bật' : 'Tắt'}
-                </button>
-              </div>
-            </div>
-
-            <div className={styles['viewport-stage']}>
-              {viewportMode === 'live_iframe' ? (
-                <iframe
-                  className={styles['viewport-iframe']}
-                  title={`Cinematic Editor · ${scene.title}`}
-                  src={iframeUrl}
-                />
-              ) : (
-                <>
-                  <div className={styles['vp-hud-top']}>
-                    <div className={styles['vp-pill']}>
-                      {scene.title.toUpperCase()} / EXTERIOR WORLD · Perspective · LOD 0 · Draco
-                    </div>
-                    <div className={styles['vp-pill']}>
-                      {activeModule === 'environment'
-                        ? `${bundle.environment.sky_preset} · ${bundle.environment.sun_elevation}° · Exposure ${bundle.environment.exposure}`
-                        : `FOV ${bundle.camera.fov}° · ${bundle.camera.easing}`}
-                    </div>
-                  </div>
-
-                  <div className={styles['vp-center-sim']}>
-                    {viewportMode === 'no_model' ? (
-                      <div className={styles['empty-viewport-box']}>
-                        <strong style={{ fontSize: 16 }}>Chưa có mô hình 3D cho phân cảnh này</strong>
-                        <p style={{ margin: 0, fontSize: 13, color: '#9ca3af' }}>
-                          Tải lên tệp ExteriorGLB hoặc InteriorGLB trong mục Di sản → Media &amp; 3D để bắt đầu dựng góc quay.
-                        </p>
-                        <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                          <Link href="/admin/heritages" className={`${styles['btn']} ${styles['btn-primary']}`}>
-                            Mở Media &amp; 3D
-                          </Link>
-                          <button
-                            type="button"
-                            className={styles['btn']}
-                            onClick={() => setViewportMode('interactive')}
-                          >
-                            Dùng mô phỏng tạm
-                          </button>
-                        </div>
-                      </div>
-                    ) : viewportMode === 'streaming' ? (
-                      <div className={styles['streaming-card']}>
-                        <div className={styles['stream-row']}>
-                          <span>Model download</span>
-                          <span>68%</span>
-                        </div>
-                        <div className={styles['stream-track']}>
-                          <div className={styles['stream-fill']} style={{ width: '68%' }} />
-                        </div>
-                        <div className={styles['stream-sub']}>
-                          58,8 / 86,4 MB · Dữ liệu hình học từ R2 về thiết bị · LOD 2 đã sẵn sàng điều hướng
-                        </div>
-
-                        <div className={styles['stream-row']} style={{ marginTop: 6 }}>
-                          <span>Texture decompression</span>
-                          <span>42%</span>
-                        </div>
-                        <div className={styles['stream-track']}>
-                          <div
-                            className={`${styles['stream-fill']} ${styles['stream-fill-blue']}`}
-                            style={{ width: '42%' }}
-                          />
-                        </div>
-                        <div className={styles['stream-sub']}>
-                          KTX2 → GPU · Tiến trình giải nén độc lập
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={styles['stage-wireframe']}>
-                        {showGrid && <div className={styles['stage-grid']} />}
-                        <span className={styles['pose-badge']} style={{ top: 18, left: 20 }}>
-                          A · Điểm đầu ({bundle.camera.start_pos.x}, {bundle.camera.start_pos.y}, {bundle.camera.start_pos.z})
-                        </span>
-                        <span className={styles['pose-badge']} style={{ bottom: 18, right: 20 }}>
-                          B · Điểm cuối ({bundle.camera.end_pos.x}, {bundle.camera.end_pos.y}, {bundle.camera.end_pos.z})
-                        </span>
-                        {showHotspots &&
-                          bundle.hotspots.map((hs, idx) => (
-                            <span
-                              key={hs.id}
-                              className={styles['hotspot-pin']}
-                              style={{ left: `${28 + idx * 24}%`, top: `${44 + (idx % 2) * 16}%` }}
-                              title={hs.title}
-                            >
-                              {idx + 1}
-                            </span>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className={styles['vp-timeline']}>
-              <div className={styles['timeline-top']}>
-                <span>
-                  {activeModule === 'camera_path'
-                    ? `Camera path · ${bundle.camera.keyframes.length} keyframes`
-                    : `Camera A → B · ${bundle.camera.easing}`}
-                </span>
-                <span>
-                  {formatVttTime(playhead)} / {formatVttTime(bundle.camera.duration_sec)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={bundle.camera.duration_sec}
-                step={0.5}
-                value={playhead}
-                onChange={e => setPlayhead(Number(e.target.value))}
-                className={styles['timeline-slider']}
-              />
-            </div>
-
-            <div className={styles['vp-statusbar']}>
-              <span>
-                {viewportMode === 'streaming'
-                  ? '42 FPS | Partial load | LOD 2 ready | 3,2 MB/s'
-                  : 'Kéo chuột để xoay · Shift + kéo để di chuyển · 1 đơn vị = 1 m'}
-              </span>
-              <span>
-                {viewportMode === 'streaming'
-                  ? '68% model / 42% texture'
-                  : `60 FPS · ${bundle.hotspots.length} hotspots`}
-              </span>
-            </div>
+            <div className={styles['viewport-toolbar']}><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
+            <iframe key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
           </section>
 
-          {/* Right: Dedicated Inspector for Wave 3 */}
           <StudioInspector
             activeTab={activeModule}
             camera={bundle.camera}
@@ -510,6 +328,7 @@ export default function StudioPage() {
           heritageId={heritage.id}
           tracks={bundle.audioTracks}
           voices={bundle.voices}
+          onBusyChange={setAudioBusy}
           onChange={audioTracks => updateBundle({ audioTracks })}
         />
       ) : (

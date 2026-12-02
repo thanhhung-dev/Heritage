@@ -17,6 +17,7 @@ interface AudioPanelProps {
   heritageId: number;
   tracks: AudioTrackItem[];
   voices?: VoiceChoice[];
+  onBusyChange?: (busy: boolean) => void;
   onChange: (next: AudioTrackItem[]) => void;
 }
 
@@ -50,10 +51,14 @@ export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
   return lines.join('\n');
 }
 
-export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: AudioPanelProps) {
+export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange, onChange }: AudioPanelProps) {
   const [narratorName, setNarratorName] = useState('');
   const [narratorBusy, setNarratorBusy] = useState(false);
   const [createdVoices, setCreatedVoices] = useState<VoiceChoice[]>([]);
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const [uploadBusy, setUploadBusy] = useState(false);
+  useEffect(() => { onBusyChange?.(uploadBusy || narratorBusy); return () => onBusyChange?.(false); }, [uploadBusy, narratorBusy, onBusyChange]);
   const [uploadError, setUploadError] = useState('');
   const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => () => uploadAbort.current?.abort(), []);
@@ -222,7 +227,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
               <div>
                 <div className={styles['section-label']}>{active.audio_url || 'Chưa có tệp âm thanh'}</div>
                 <small style={{ color: '#928f86' }}>
-                  {formatVttTime(active.duration_sec)} · MP3, WAV or M4A · Max 50 MB
+                  {formatVttTime(active.duration_sec)} · MP3, WAV, OGG or M4A · Max 256 MiB
                 </small>
               </div>
               <input
@@ -239,12 +244,13 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
                   const controller = new AbortController();
                   uploadAbort.current = controller;
                   setUploadError('');
+                  setUploadBusy(true);
                   try {
                     const stored = await uploadHeritageAsset(file, 'audio', controller.signal, () => {});
-                    if (!controller.signal.aborted) onChange(tracks.map(track => track.id === trackId ? { ...track, audio_url: stored.public_url } : track));
+                    if (!controller.signal.aborted) onChange(tracksRef.current.map(track => track.id === trackId ? { ...track, audio_url: stored.public_url } : track));
                   } catch (error) {
                     if (!controller.signal.aborted) setUploadError(error instanceof Error ? error.message : 'Audio upload failed.');
-                  }
+                  } finally { if (uploadAbort.current === controller) setUploadBusy(false); }
                 }}
               />
               <button

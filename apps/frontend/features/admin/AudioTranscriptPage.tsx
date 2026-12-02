@@ -26,6 +26,7 @@ export default function AudioTranscriptPage() {
   const [bundle, setBundle] = useState<StudioSceneBundle | null>(null);
   const [source, setSource] = useState<DataSourceMode>('api');
   const [loading, setLoading] = useState(true);
+  const [audioBusy, setAudioBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [audioState, setAudioState] = useState<SceneAudio | null>(null);
@@ -104,8 +105,10 @@ export default function AudioTranscriptPage() {
     try {
       const state = await audioClient.save(selectedSceneId, audioState.signature, bundle.audioTracks, serializeCuesToVtt);
       setAudioState(state);
-      const next = await applyAudio(state);
-      setBundle(next);
+      setBundle({ ...bundle, audioTracks: state.tracks.map(clip => ({
+        ...bundle.audioTracks.find(track => track.id === clip.id || (track.id < 0 && track.voice_id === clip.voice_id))!,
+        ...clip, narrator_name: clip.voice.name, audio_url: clip.audio_url ?? '', captions_url: clip.captions_url ?? '', bubble_text: clip.bubble_text ?? '',
+      })) });
       setNotice('Audio and captions saved to the database and R2.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Audio save failed. Your edits remain open.');
@@ -168,7 +171,7 @@ export default function AudioTranscriptPage() {
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-primary']}`}
-            disabled={saving || loading || !bundle}
+            disabled={saving || audioBusy || loading || !bundle}
             onClick={() => void handleSave()}
           >
             {saving ? 'Đang lưu…' : 'Lưu Audio & Cues'}
@@ -196,6 +199,7 @@ export default function AudioTranscriptPage() {
           heritageId={selectedHeritageId}
           tracks={bundle.audioTracks}
           voices={audioState?.voices}
+          onBusyChange={setAudioBusy}
           onChange={handleTracksChange}
         />
       )}
