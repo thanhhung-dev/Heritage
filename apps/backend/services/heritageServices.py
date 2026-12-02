@@ -111,5 +111,10 @@ class HeritageService:
             "voices": voices,
             "voice_length": len(voices),
             "overview": overview,
-            "scenes": scenes,
+            "scenes": sorted(scenes, key=lambda scene: scene.sequence),
+            "authoring": await self.authoring(heritage.scenes),
         }
+
+    async def authoring(self, scenes):
+        from apps.backend.services.scene_authoring import load_authoring
+        return await load_authoring(self.db, [scene.id for scene in scenes])

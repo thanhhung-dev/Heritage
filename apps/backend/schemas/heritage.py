@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from apps.backend.api.public.chat.schemas import GuideStory
+from apps.backend.schemas.scene_authoring import CameraAnimation, SceneWater
 
 
 # ── Leaf schemas (no forward refs) ─────────────────────────────────
@@ -73,8 +74,8 @@ class SkyPresetOut(BaseModel):
     light_settings: dict[str, Any] | None = None
 
 
-class CameraOut(BaseModel):
-    """Derived from Scene columns — not a DB table."""
+class CameraOut(CameraAnimation):
+    """Scene camera columns plus optional persisted authoring animation settings."""
     node_name: str | None = None
     start_position: dict[str, Any] | list[Any] | None = None
     start_target: dict[str, Any] | list[Any] | None = None
@@ -167,6 +168,7 @@ class SceneDetailOut(BaseModel):
     use_ambient_audio_alt: bool = False
     use_interior_model: bool = False
     sky: SkyPresetOut | None = None
+    water: SceneWater | None = None
     camera: CameraOut
     voice_clips: list[VoiceClipOut] = Field(default_factory=list)
     models: list[ModelAssetOut] = Field(default_factory=list)
