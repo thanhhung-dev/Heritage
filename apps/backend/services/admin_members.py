@@ -15,7 +15,16 @@ from apps.backend.services.member_capabilities import setup_email_ready
 from apps.backend.services.member_schema import workspace_ready
 from apps.backend.services.member_libraries import scope_key, validate_library_scopes
 from apps.backend.services.member_setup import deliver_setup_email
-from apps.backend.schemas.admin_members import MemberCreate, MemberCreateOut, MemberOut, MemberPage, MemberPatch, MemberRoleOut, SetupEmailOut
+from apps.backend.schemas.admin_members import (
+    LibraryScope,
+    MemberCreate,
+    MemberCreateOut,
+    MemberOut,
+    MemberPage,
+    MemberPatch,
+    MemberRoleOut,
+    SetupEmailOut,
+)
 
 
 def utc(value: datetime) -> datetime:
@@ -52,7 +61,7 @@ class Members:
             workspace = workspaces.get(item.id)
             if workspace:
                 item.full_name, item.last_active_at, item.setup_required = workspace.full_name, workspace.last_active_at, workspace.setup_required
-            item.library_scopes = [dict(bucket=grant.bucket, prefix=grant.prefix, label=grant.label) for grant in grants if grant.account_id == item.id]
+            item.library_scopes = [LibraryScope(bucket=grant.bucket, prefix=grant.prefix, label=grant.label) for grant in grants if grant.account_id == item.id]
         return items
 
     async def replace_grants(self, identifier, scopes):

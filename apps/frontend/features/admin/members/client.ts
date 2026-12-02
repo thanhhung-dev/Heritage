@@ -2,7 +2,7 @@ import { adminApi, jsonBody, queryString } from '../api';
 import type { AccountRole, Capabilities, CreatedMember, CreateMember, LibraryScope, Member, MemberChanges, MemberFilters, MemberPage } from './contracts';
 
 export const memberClient = {
-  list: (filters: MemberFilters, signal?: AbortSignal) => adminApi<MemberPage>(`/members${queryString(filters)}`, { signal }),
+  list: (filters: MemberFilters, signal?: AbortSignal) => adminApi<MemberPage>(`/members${queryString({ ...filters })}`, { signal }),
   roles: (signal?: AbortSignal) => adminApi<AccountRole[]>('/members/roles', { signal }),
   capabilities: (signal?: AbortSignal) => adminApi<Capabilities>('/members/capabilities', { signal }),
   libraries: (signal?: AbortSignal) => adminApi<LibraryScope[]>('/members/libraries', { signal }),

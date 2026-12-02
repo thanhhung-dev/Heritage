@@ -262,6 +262,12 @@ class MemberWorkspaceTests(unittest.TestCase):
         )
         self.assertEqual(old_token_resp.status_code, 400)
 
+        short_password_resp = self.client.post(
+            '/api/auth/setup-password',
+            json={'token': second_token, 'new_password': 'short'},
+        )
+        self.assertEqual(short_password_resp.status_code, 422)
+
         completed = self.client.post(
             '/api/auth/setup-password',
             json={'token': second_token, 'new_password': self.password},
@@ -273,6 +279,16 @@ class MemberWorkspaceTests(unittest.TestCase):
             json={'token': second_token, 'new_password': self.password},
         )
         self.assertEqual(replay.status_code, 400)
+
+        after_setup = self.client.get('/api/admin/members', params={'q': 'hoa.tran@example.com'}, headers=self.admin).json()['items'][0]
+        with patch.dict(os.environ, {'FRONTEND_URL': 'https://heritage.example.com'}):
+            resend_completed = self.client.post(
+                f"/api/admin/members/{body['id']}/setup-email",
+                json={'expected_updated_at': after_setup['updated_at']},
+                headers=self.admin,
+            )
+        self.assertEqual(resend_completed.status_code, 409)
+        self.assertIn('already completed', resend_completed.text)
 
         signed_in = self.client.post(
             '/api/auth/login',

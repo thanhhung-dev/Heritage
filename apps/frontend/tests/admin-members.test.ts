@@ -34,11 +34,13 @@ test('member display helpers resolve full_name, role labels, and account status'
 
 test('member formatting, library scope comparison, and form validation work cleanly', () => {
   assert.equal(formatUtcTimestamp(null, 'Never'), 'Never');
+  assert.equal(formatUtcTimestamp('not-a-date', 'Never'), 'Never');
   assert.equal(formatUtcTimestamp('2026-12-01T08:05:00Z'), '2026-12-01 08:05');
   assert.equal(summarizeAccountCounts(6, 2, 4), '6 accounts · 2 Admins · 4 Members');
   assert.equal(summarizeAccountCounts(1, 1, 0), '1 account · 1 Admin · 0 Members');
   assert.equal(paginationRange(0, 0, 0), 'Showing 0 of 0 accounts');
   assert.equal(paginationRange(20, 15, 35), 'Showing 21–35 of 35 accounts');
+  assert.equal(paginationRange(0, 10, 5), 'Showing 1–5 of 5 accounts');
 
   assert.equal(
     sameLibraryScopes(
