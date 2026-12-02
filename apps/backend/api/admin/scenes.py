@@ -17,8 +17,9 @@ router = APIRouter(prefix="/api/admin/heritages/{heritage_id}/scenes", tags=["Ad
                               503: {"description": "Database unavailable"}})
 
 
-def service(db: AsyncSession = Depends(get_auth_db)):
-    return SceneService(db)
+def service(response: Response, db: AsyncSession = Depends(get_auth_db), actor=Depends(require_admin)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return SceneService(db,int(actor['sub']))
 
 
 @router.post("", response_model=SceneOut, status_code=201)

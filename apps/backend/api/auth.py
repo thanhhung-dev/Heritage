@@ -24,6 +24,8 @@ from apps.backend.core.security import (
 from apps.backend.core.email import send_reset_password_email
 from apps.backend.db.base import AsyncSessionLocal
 from apps.backend.models.admin import AdminAccount
+from apps.backend.services.member_activity import is_setup_required, touch_last_active
+from apps.backend.services.member_setup import consume_setup_token
 from apps.backend.schemas.auth import (
     ErrorResponse,
     ForgotPasswordRequest,
@@ -33,6 +35,7 @@ from apps.backend.schemas.auth import (
     RegisterRequest,
     RegisterResponse,
     ResetPasswordRequest,
+    SetupPasswordRequest,
     UserResponse,
 )
 
@@ -158,6 +161,13 @@ async def login(
             detail="This account is locked or not activated.",
         )
 
+    if await is_setup_required(db, account.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Complete password setup from your invitation email before signing in.",
+        )
+
+    await touch_last_active(db, account.id)
     await db.commit()
 
     # Create access token
@@ -308,6 +318,7 @@ async def google_auth(
         
         log.info(f"Existing Google account logged in: {email} (id={account.id})")
     
+    await touch_last_active(db, account.id)
     await db.commit()
 
     role = await role_name(db, account.role_id)
@@ -470,6 +481,23 @@ async def reset_password(
     return {
         "message": "Password reset successful."
     }
+
+
+@router.post(
+    "/setup-password",
+    status_code=status.HTTP_200_OK,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid or expired setup link"},
+        403: {"model": ErrorResponse, "description": "Account unavailable"},
+    },
+)
+async def setup_password(
+    request: SetupPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Complete initial password setup using a single-use invitation token."""
+    await consume_setup_token(db, request.token, request.new_password)
+    return {"message": "Password setup completed. You can now sign in."}
 
 
 # Disable Facebook temporarily - localhost domain issues

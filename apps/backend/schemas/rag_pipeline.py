@@ -104,3 +104,8 @@ class JobOut(StrictModel):
     created_at: UtcTimestamp
     started_at: UtcTimestamp | None
     finished_at: UtcTimestamp | None
+
+
+class JobList(StrictModel):
+    items: list[JobOut]
+    next_cursor: str | None
