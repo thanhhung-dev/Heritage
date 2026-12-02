@@ -83,7 +83,7 @@ export default function ToursPage() {
   useEffect(() => {
     if (!activeScene) return;
     setEditTitle(activeScene.title);
-    setEditSlug(slugifyVietnamese(activeScene.title));
+    setEditSlug(`s${activeScene.sequence + 1}`);
     setEditDesc(activeScene.description);
     setModelSource(activeScene.use_interior_model ? 'interior' : 'exterior');
     setAmbientSource(activeScene.use_ambient_audio_alt ? 'alt' : 'primary');
@@ -393,8 +393,8 @@ export default function ToursPage() {
                 <input
                   id="scene-slug"
                   className={styles['input']}
-                  value={editSlug}
-                  onChange={event => setEditSlug(slugifyVietnamese(event.target.value))}
+                  value={`s${activeScene.sequence + 1}`}
+                  readOnly
                 />
                 <span className={styles['hint-ok']}>
                   ✓ Slug hợp lệ · /{activeHeritage?.slug ?? 'di-san'}/{editSlug || 'scene'}
@@ -504,7 +504,7 @@ export default function ToursPage() {
               {(activeScene.media ?? []).map(media => (
                 <div key={media.id} className={styles['media-card']}>
                   <div className={styles['media-thumb']}>
-                    {media.type === 'video' ? '▶ VIDEO' : '🖼 3D SNAPSHOT'}
+                    {media.type === 'video' ? <video src={media.asset_url} controls preload="metadata" style={{maxWidth:'100%'}} /> : <img src={media.asset_url} alt={media.title ?? ''} style={{maxWidth:'100%',maxHeight:160,objectFit:'cover'}} />}
                   </div>
                   <div className={styles['media-caption']}>{media.title}<button type="button" disabled={busy} onClick={() => void removeMedia(media.id)}>Remove</button></div>
                 </div>

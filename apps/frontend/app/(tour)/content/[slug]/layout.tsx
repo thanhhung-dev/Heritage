@@ -66,13 +66,27 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
   const search = useSearchParams();
   const editingScene = process.env.NODE_ENV === "development" && search.get("dev") === "scene" && !!params.sceneKey;
   const slug = params.slug;
-  const previewScene = search.get("adminPreviewScene");
+  const [previewScene] = useState(() => search.get("adminPreviewScene"));
   // `/content/{slug}/{sceneKey}/int` ⇒ đang ở chế độ điểm tương tác. Layout là nơi
   // biết URL, nên nó quyết định; `HeritageViewer` và `useTourPlayer` chỉ tiêu thụ
   // cờ này, không tự đoán lại từ pathname.
   const interactiveRoute = isInteractivePath(pathname);
   const fixture = slug === "tapestry-test" ? TEST_TOUR : null;
   const [engine, setEngine] = useState<TourEngine | null>(null);
+  useEffect(() => {
+    if (!previewScene) return;
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent ||
+          event.data?.type !== 'heritage-admin:camera-request' || event.data.sceneId !== previewScene) return;
+      const pose = engine?.getCameraPose();
+      window.parent.postMessage({ type:'heritage-admin:camera-response', requestId:event.data.requestId,
+        sceneId:previewScene, pose:pose ? { position:{x:pose.position.x,y:pose.position.y,z:pose.position.z},
+          target:{x:pose.target.x,y:pose.target.y,z:pose.target.z},fov:pose.fov } : null },window.location.origin);
+    };
+    window.addEventListener('message',receive);
+    return () => window.removeEventListener('message',receive);
+  },[engine,previewScene]);
+
   const [modelError, setModelError] = useState<string | null>(null);
   /** 0..1 — tiến độ tải GLB, đẩy lên trang splash để thanh loading chạy theo % thật. */
   const [modelProgress, setModelProgress] = useState(0);

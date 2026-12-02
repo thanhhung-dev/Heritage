@@ -63,6 +63,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
   const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => () => uploadAbort.current?.abort(), []);
   const [selectedId, setSelectedId] = useState<number>(tracks[0]?.id ?? 0);
+  useEffect(() => { uploadAbort.current?.abort(); setUploadBusy(false); setCreatedVoices([]); setNarratorName(''); setUploadError(''); }, [sceneId]);
   const [playhead, setPlayhead] = useState(6);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 1.5>(1);

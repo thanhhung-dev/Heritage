@@ -45,6 +45,9 @@ export default function StudioPage() {
   const [saving, setSaving] = useState(false);
   const uploadController = useRef<AbortController | null>(null);
   useEffect(() => () => uploadController.current?.abort(), []);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const captureAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => captureAbort.current?.abort(), [sceneId]);
   const [audioBusy, setAudioBusy] = useState(false);
   const [assetBusy, setAssetBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -94,6 +97,26 @@ export default function StudioPage() {
       if (!controller.signal.aborted) { setBundle(loaded.bundle); setSavedMsg('Model registered. Select its GLB as the camera path when appropriate.'); }
     } catch (error) { if (!controller.signal.aborted) setSavedMsg(error instanceof Error ? error.message : 'Model upload failed.'); }
     finally { setAssetBusy(false); }
+  }
+
+  function captureStartCamera() {
+    if (!bundle || !iframeRef.current?.contentWindow) return;
+    captureAbort.current?.abort();
+    const controller = new AbortController(); captureAbort.current=controller;
+    const requestId=crypto.randomUUID();
+    const timer=setTimeout(() => { if (!controller.signal.aborted) setSavedMsg('The 3D scene is not ready to capture a camera pose.'); controller.abort(); },4000);
+    controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+    window.addEventListener('message',(event:MessageEvent) => {
+      if (event.origin!==window.location.origin || event.source!==iframeRef.current?.contentWindow ||
+          event.data?.type!=='heritage-admin:camera-response' || event.data.requestId!==requestId || event.data.sceneId!==String(sceneId)) return;
+      controller.abort();
+      const pose=event.data.pose;
+      if (!pose || ![pose.position?.x,pose.position?.y,pose.position?.z,pose.target?.x,pose.target?.y,pose.target?.z,pose.fov].every(Number.isFinite)) {
+        setSavedMsg('Load a 3D model before capturing the camera.'); return;
+      }
+      updateBundle({camera:{...bundle.camera,start_pos:pose.position,start_target:pose.target,fov:pose.fov}});
+    },{signal:controller.signal});
+    iframeRef.current.contentWindow.postMessage({type:'heritage-admin:camera-request',requestId,sceneId:String(sceneId)},window.location.origin);
   }
 
   async function handleSaveStudio() {
@@ -250,7 +273,7 @@ export default function StudioPage() {
               <div className={styles['asset-card-file']}>
                 {heritage.exterior_model_url || 'Chưa gán mô hình'}
               </div>
-              <div className={styles['asset-card-meta']}>86,4 MB · LOD 0–2 · Draco · KTX2</div>
+              <div className={styles['asset-card-meta']}>Configured asset</div>
               <div className={styles['asset-card-actions']}>
                 <button
                   type="button"
@@ -274,7 +297,7 @@ export default function StudioPage() {
               <div className={styles['asset-card-file']}>
                 {heritage.interior_model_url || 'Chưa gán mô hình'}
               </div>
-              <div className={styles['asset-card-meta']}>34,8 MB · LOD 0–1 · Draco · KTX2</div>
+              <div className={styles['asset-card-meta']}>Configured asset</div>
             </div>
 
             <div className={styles['asset-card']}>
@@ -297,17 +320,18 @@ export default function StudioPage() {
             <div className={styles['asset-card']}>
               <div className={styles['asset-card-title']}>Scene Highlight Models</div>
               <div className={styles['asset-card-file']}>{bundle.models?.map(model => model.file_url).join(', ') || 'No scene model registered'}</div>
-              <div className={styles['asset-card-meta']}>4,2 MB · LOD 0 · Draco</div>
+              <div className={styles['asset-card-meta']}>Configured asset</div>
             </div>
           </aside>
 
           <section className={styles['viewport-col']}>
             <div className={styles['viewport-toolbar']}><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
-            <iframe key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
+            <iframe ref={iframeRef} key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
           </section>
 
           <StudioInspector
             activeTab={activeModule}
+            onCaptureStart={captureStartCamera}
             camera={bundle.camera}
             environment={bundle.environment}
             exploreArea={bundle.exploreArea}

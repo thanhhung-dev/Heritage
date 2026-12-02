@@ -12,6 +12,7 @@ export type StudioInspectorTab = 'camera_ab' | 'camera_path' | 'environment' | '
 
 interface StudioInspectorProps {
   activeTab: StudioInspectorTab;
+  onCaptureStart?: () => void;
   camera: StudioCameraConfig;
   environment: StudioEnvironmentConfig;
   exploreArea: StudioExploreAreaConfig;
@@ -61,6 +62,7 @@ const SKY_PRESETS: { id: StudioEnvironmentConfig['sky_preset']; label: string; d
 
 export default function StudioInspector({
   activeTab,
+  onCaptureStart,
   camera,
   environment,
   exploreArea,
@@ -91,13 +93,8 @@ export default function StudioInspector({
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-xs']}`}
-            onClick={() =>
-              onChangeCamera({
-                ...camera,
-                start_pos: { x: 0.0, y: 2.5, z: -6.8 },
-                start_target: { x: 0.0, y: 1.1, z: 0.2 },
-              })
-            }
+            onClick={onCaptureStart}
+            disabled={!onCaptureStart}
           >
             ◎ Lấy góc đầu A từ camera hiện tại
           </button>

@@ -94,3 +94,15 @@ Khi bạn viết thêm hoặc deploy các endpoint sau lên `dev-api`, FE sẽ t
 - `POST /api/admin/reviews/{review_id}/decision` → `{ status: "approved" | "changes_requested", note, expected_revision }`
 - `GET /api/admin/roles`, `GET /api/admin/permissions`, `PUT /api/admin/roles/{role_id}/permissions` (`{ permissions: string[] }`)
 - `GET /api/admin/audit-log?limit=50&before_id=...` → `{ items: AuditRecord[], next_before_id }`
+
+
+## Backend completion, 2026-12-02
+
+The versioned Admin implementation and deployment prerequisites are documented
+in [the rollout guide](admin-backend-rollout-2026-12-02.md). Use its route table
+for the current contracts. Studio uses `GET/PUT /admin/scenes/{id}/studio`;
+scene audio uses aggregate `expected_signature` and all tracks. Indexing uses
+`/admin/rag/pipelines` and durable `/admin/rag/jobs`, rather than the older
+placeholder `/admin/ingestion/jobs`. There is no successful local-draft fallback
+when deployed routes are missing. Runtime OpenAPI is generated from the typed
+request and response models in `apps/backend/schemas/admin_*.py`.
