@@ -625,7 +625,191 @@
   .meta-grid-3,
   .meta-grid-2,
   .role-cards,
-  .stage-pipeline {
+  .stage-pipeline,
+  .selected-grid,
+  .scope-option-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Members Figma Workspace Additions */
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pagination-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--admin-border, #e7e9ee);
+  background: #ffffff;
+  color: var(--admin-text, #182230);
+  font: 500 12px/16px Inter, Arial, sans-serif;
+  cursor: pointer;
+}
+
+.pagination-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pagination-page {
+  font: 500 12px/16px Inter, Arial, sans-serif;
+  color: var(--admin-muted, #667085);
+}
+
+.scope-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scope-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff7f1;
+  border: 1px solid rgba(233, 91, 28, 0.25);
+  color: #b54708;
+  font: 500 12px/16px Inter, Arial, sans-serif;
+}
+
+.scope-chip-remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.scope-chip-remove:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.scope-option-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scope-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border, #e7e9ee);
+  background: #ffffff;
+  color: var(--admin-text, #182230);
+  text-align: left;
+  cursor: pointer;
+  font: 500 13px/18px Inter, Arial, sans-serif;
+}
+
+.scope-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.scope-option-active {
+  border-color: #e95b1c;
+  background: #fff7f1;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border, #e7e9ee);
+  background: #fafbfc;
+  cursor: pointer;
+}
+
+.checkbox-input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: #e95b1c;
+  flex-shrink: 0;
+}
+
+.checkbox-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.selected-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.selected-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.selected-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 0.5px solid var(--admin-border, #e7e9ee);
+  background: #fcfcfd;
+}
+
+.selected-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inline-error {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(180, 35, 24, 0.22);
+  background: #fff2f0;
+  color: #b42318;
+  font: 500 13px/18px Inter, Arial, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inline-notice {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(31, 122, 76, 0.22);
+  background: #eef8f2;
+  color: #1f7a4c;
+  font: 500 13px/18px Inter, Arial, sans-serif;
+}
+
+.field-hint {
+  font: 400 12px/16px Inter, Arial, sans-serif;
+  color: var(--admin-muted, #667085);
 }
