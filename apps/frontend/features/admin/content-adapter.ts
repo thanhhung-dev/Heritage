@@ -1103,67 +1103,27 @@ export async function saveHeritageItem(
       transition_sfx_url: payload.transition_sfx_url,
       exterior_model_url: payload.exterior_model_url,
       interior_model_url: payload.interior_model_url,
-      ...(isNew ? {} : { expected_updated_at: payload.updated_at }),
+      ...(isNew ? {} : { expected_updated_at: payload.updated_at || null }),
     };
     const saved = isNew
       ? await heritageAdminClient.createHeritage(writeBody)
       : await heritageAdminClient.updateHeritage(payload.id!, writeBody);
     return { item: mapPublicHeritage(saved), source: 'api' };
-  } catch {
-    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
-    const now = new Date().toISOString();
-    const nextId = isNew
-      ? Math.max(1000, ...drafts.map(d => d.id)) + 1
-      : payload.id!;
-    const savedLocal: HeritageAdminItem = {
-      ...payload,
-      id: nextId,
-      scene_count: 0,
-      updated_at: now,
-      exterior_status: payload.exterior_model_url ? 'ready' : 'missing',
-      interior_status: payload.interior_model_url ? 'ready' : 'missing',
-    };
-    const updatedDrafts = isNew
-      ? [savedLocal, ...drafts]
-      : [savedLocal, ...drafts.filter(d => d.id !== nextId)];
-    writeLocal(`${STORAGE_KEY_HERITAGES}_drafts`, updatedDrafts);
-    return { item: savedLocal, source: 'mock' };
+  } catch (error) {
+    throw error;
   }
 }
 
 export async function deleteHeritageItem(item: HeritageAdminItem): Promise<{ source: DataSourceMode }> {
-  try {
-    await heritageAdminClient.deleteHeritage(item.id, item.updated_at);
-    return { source: 'api' };
-  } catch {
-    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
-    writeLocal(
-      `${STORAGE_KEY_HERITAGES}_drafts`,
-      drafts.filter(h => h.id !== item.id),
-    );
-    const list = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
-    writeLocal(
-      STORAGE_KEY_HERITAGES,
-      list.filter(h => h.id !== item.id),
-    );
-    return { source: 'mock' };
-  }
+  await heritageAdminClient.deleteHeritage(item.id, item.updated_at);
+  return { source: 'api' };
 }
 
 export async function publishHeritageItem(
-  item: HeritageAdminItem,
-  nextState: PublishState
+  item: HeritageAdminItem, nextState: PublishState,
 ): Promise<{ item: HeritageAdminItem; source: DataSourceMode }> {
-  try {
-    const saved = await heritageAdminClient.publishHeritage(item.id, nextState, item.updated_at);
-    return { item: mapPublicHeritage(saved), source: 'api' };
-  } catch {
-    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
-    const now = new Date().toISOString();
-    const nextItem: HeritageAdminItem = { ...item, publish_state: nextState, updated_at: now };
-    writeLocal(`${STORAGE_KEY_HERITAGES}_drafts`, [nextItem, ...drafts.filter(d => d.id !== item.id)]);
-    return { item: nextItem, source: 'mock' };
-  }
+  const saved = await heritageAdminClient.publishHeritage(item.id, nextState, item.updated_at);
+  return { item: mapPublicHeritage(saved), source: 'api' };
 }
 
 export async function listTourScenes(
