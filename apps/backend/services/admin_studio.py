@@ -107,3 +107,38 @@ class StudioService(SceneConfigService):
         for identifier,row in rows.items():
             if identifier not in existing: await self.db.delete(row)
         settings['hotspot_extras'] = extras
+
+    async def save_environment(self, scene, data, settings):
+        from uuid import uuid4
+        from apps.backend.models.sky_preset import SkyPreset
+        from apps.backend.core.assets import asset_policy
+        from fastapi import HTTPException
+        if data.hdri_url and asset_policy().resolve(data.hdri_url) is None:
+            raise HTTPException(422, 'Environment asset host is not allowed.')
+        # A preset can be shared by many scenes. Never change another scene's lighting.
+        previous = settings.get('environment')
+        if previous != data.model_dump():
+            sky = SkyPreset(name=f'admin-scene-{scene.id}-{uuid4()}', elevation=data.sun_elevation,
+                azimuth=data.sun_azimuth,exposure=data.exposure,
+                light_settings={'hemi':{'intensity':data.ambient_intensity},
+                    'fog':{'color':data.fog_color,'density':2 / data.fog_far if data.fog_enabled else 0}})
+            self.db.add(sky)
+            await self.db.flush()
+            scene.sky_preset_id = sky.id
+        settings['environment'] = data.model_dump()
+
+    async def save_explore(self, scene, data, settings):
+        interactives, _ = await self.components(scene.id)
+        row = next((item for item in interactives if item.mode == 'free_explore'),None)
+        if data.enabled:
+            if row is None:
+                row = Interactive(scene_id=scene.id,mode='free_explore')
+                self.db.add(row)
+            row.cam_pos,row.cam_target = data.spawn_pos.model_dump(),data.spawn_target.model_dump()
+            minimum, maximum = data.min_bounds, data.max_bounds
+            row.explore_area = {'center':{axis:(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')},
+                'extents':{axis:(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')}}
+        elif row is not None:
+            # Disable editor-created walking without deleting legacy interactions or highlights.
+            row.mode = 'admin_disabled_explore'
+        settings['exploreArea'] = data.model_dump()
