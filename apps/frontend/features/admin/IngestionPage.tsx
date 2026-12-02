@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAdminAccess } from './AdminShell';
 import styles from './figma-ops.module.css';
@@ -114,14 +114,17 @@ export default function IngestionPage() {
   const [stateFilter, setStateFilter] = useState<'all' | EnrichedJobItem['state']>('all');
   const [selectedJobId, setSelectedJobId] = useState<string>(queryJobId || '');
   const [busy, setBusy] = useState(false);
+  const requestSequence = useRef(0);
 
   const loadWorkspace = useCallback(async () => {
+    const sequence = ++requestSequence.current;
     setErrorMsg('');
     try {
       const [pipePage, docsPage, jobPage, approved] = await Promise.all([
         ragAdminClient.listPipelines(), ragAdminClient.listRegisteredDocuments(undefined, 200),
         ragAdminClient.listJobs(), opsAdminClient.listReviews('approved', 200),
       ]);
+      if (sequence !== requestSequence.current) return;
       const approvedVersions = new Set(approved.items.map(row => `${row.document_id}:${row.document_revision}`));
       const docs = docsPage.items.filter(doc => approvedVersions.has(`${doc.id}:${doc.revision}`));
       setRegisteredDocs(docs);
@@ -131,15 +134,22 @@ export default function IngestionPage() {
       const byId = new Map(docsPage.items.map(doc => [doc.id, doc]));
       const allJobs = [...jobPage.items];
       if (queryJobId && !allJobs.some(row => row.id === queryJobId)) allJobs.unshift(await ragAdminClient.getJob(queryJobId));
+      if (sequence !== requestSequence.current) return;
       const mapped = allJobs.map(row => mapRagJob(row, byId));
       setJobs(mapped);
       setSelectedJobId(current => mapped.some(row => row.raw_id === current || row.id === current) ? current : mapped[0]?.raw_id ?? '');
     } catch (failure) {
+      if (sequence !== requestSequence.current) return;
       setJobs([]); setRegisteredDocs([]); setPipelines([]); setRagConnected(false);
       setErrorMsg(failure instanceof Error ? failure.message : 'Unable to load ingestion workspace.');
     }
   }, [queryJobId]);
-  useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
+  useEffect(() => { void loadWorkspace(); return () => { requestSequence.current += 1; }; }, [loadWorkspace]);
+  useEffect(() => {
+    if (busy || !jobs.some(job => job.state === 'queued' || job.state === 'processing')) return;
+    const timer = window.setTimeout(() => void loadWorkspace(), 3000);
+    return () => window.clearTimeout(timer);
+  }, [jobs, busy, loadWorkspace]);
 
   const activePipeline = useMemo(
     () => pipelines.find(p => p.id === selectedPipelineId) ?? pipelines[0] ?? null,
