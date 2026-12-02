@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { adminApi, jsonBody } from './api';
 import { useAdminAccess } from './AdminShell';
+import { memberClient } from './members/client';
+import { opsAdminClient } from './ops/client';
 import type { RoleRecord } from './types';
 import styles from './figma-ops.module.css';
 import { AdminIcon } from './AdminIcon';
@@ -97,8 +98,8 @@ export default function RolesPage() {
     async function load() {
       try {
         const [rolesRes, permsRes] = await Promise.all([
-          adminApi<RoleRecord[]>('/roles'),
-          adminApi<string[]>('/permissions'),
+          opsAdminClient.listRoles(),
+          opsAdminClient.listPermissions(),
         ]);
         if (!active) return;
         setRoles(rolesRes);
@@ -109,7 +110,22 @@ export default function RolesPage() {
           setDraftGrants(rolesRes[0].permissions);
         }
       } catch {
-        if (active) setIsDemo(true);
+        try {
+          const dbRoles = await memberClient.roles();
+          if (!active || !dbRoles.length) return;
+          const mappedRoles: RoleRecord[] = dbRoles.map(r => ({
+            id: r.id,
+            name: r.name,
+            configured: true,
+            permissions: r.name.toUpperCase() === 'ADMIN' ? DEFAULT_PERMISSIONS : ['heritage.read', 'knowledge.read'],
+          }));
+          setRoles(mappedRoles);
+          setIsDemo(false);
+          setSelectedId(mappedRoles[0].id);
+          setDraftGrants(mappedRoles[0].permissions);
+        } catch {
+          if (active) setIsDemo(true);
+        }
       }
     }
     void load();
@@ -139,10 +155,7 @@ export default function RolesPage() {
     setNotice('');
     try {
       if (!isDemo) {
-        await adminApi(`/roles/${selected.id}`, {
-          method: 'PUT',
-          ...jsonBody({ permissions: draftGrants }),
-        });
+        await opsAdminClient.updateRolePermissions(selected.id, { permissions: draftGrants });
       }
       setRoles(prev =>
         prev.map(r => (r.id === selected.id ? { ...r, permissions: draftGrants } : r))

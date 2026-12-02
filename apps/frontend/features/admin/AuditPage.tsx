@@ -1,16 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminApiError, adminApi, queryString } from './api';
-import type { AuditRecord } from './types';
+import { AdminApiError } from './api';
 import { filterAuditEvents, mapApiAudit, type AuditEvent } from './audit-data';
+import { opsAdminClient } from './ops/client';
 import styles from './figma-ops.module.css';
 import { AdminIcon } from './AdminIcon';
-
-interface AuditPageData {
-  items: AuditRecord[];
-  next_before_id: string | null;
-}
 
 const DEMO_AUDIT_EVENTS: AuditEvent[] = [
   {
@@ -88,7 +83,7 @@ export default function AuditPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await adminApi<AuditPageData>('/audit-log' + queryString({ limit: 50, before_id: beforeId }));
+      const res = await opsAdminClient.listAuditEvents({ limit: 50, before_id: beforeId });
       if (currentRequest !== requestId.current) return;
       const mapped = res.items.map(mapApiAudit);
       setEvents(previous => beforeId
