@@ -8,7 +8,7 @@ from apps.backend.models.heritage import Heritage
 from apps.backend.services.scene_config import SceneConfigService, CAMERA_COLUMNS
 from apps.backend.services.admin_audio import AudioService
 from apps.backend.services.admin_common import require_tables
-from apps.backend.services.admin_heritage import HeritageService
+from apps.backend.services.admin_heritage import HeritageAdminService
 
 
 def vector(value, fallback=None):
@@ -69,8 +69,41 @@ class StudioService(SceneConfigService):
         heritage = await self.db.get(Heritage, scene.heritage_id)
         return {'scene': {'id':scene.id,'heritage_id':scene.heritage_id,'sequence':scene.sequence,'title':scene.title,
                 'description':scene.description,'instant_move':scene.instant_move,'camera_path_url':config.camera.path_url},
-            'heritage': (await HeritageService(self.db, self.actor_id).out(heritage)).model_dump(mode='json'),
+            'heritage': (await HeritageAdminService(self.db, self.actor_id).output(heritage)).model_dump(mode='json'),
             'signature': await self.signature(scene,workspace,interactives,highlights),
             'camera':camera,'environment':environment,'exploreArea':explore,'hotspots':hotspots,
             'audio':(await AudioService(self.db,self.actor_id).state(scene_id)).model_dump(mode='json'),
             'models':[model.model_dump(mode='json') for model in config.models]}
+
+    async def save_hotspots(self, scene, data, settings):
+        from fastapi import HTTPException
+        from apps.backend.core.assets import asset_policy
+        interactives, current = await self.components(scene.id)
+        rows = {row.id: row for row in current}
+        existing = [item.id for item in data if item.id > 0]
+        if len(existing) != len(set(existing)) or not set(existing) <= set(rows):
+            raise HTTPException(422, 'Hotspot identifiers must belong to this scene and appear once.')
+        if any(item.scene_id != scene.id for item in data):
+            raise HTTPException(422, 'Every hotspot must belong to this scene.')
+        policy = asset_policy()
+        for item in data:
+            for url in (item.media_url,item.audio_url):
+                if url and policy.resolve(url) is None: raise HTTPException(422, 'Hotspot asset host is not allowed.')
+        parent = next((row for row in interactives if row.mode == 'highlight'),None)
+        if data and parent is None:
+            parent = Interactive(scene_id=scene.id, mode='highlight')
+            self.db.add(parent)
+            await self.db.flush()
+        extras = {}
+        for item in data:
+            row = rows.get(item.id) if item.id > 0 else InteractiveHighlight(interactive_id=parent.id)
+            row.popup_title, row.popup_text, row.artifact_key = item.title,item.popup_text,item.artifact_key or None
+            row.media_url,row.audio_url = item.media_url or None,item.audio_url or None
+            row.lens_pos,row.cam_pos,row.cam_target = item.pin_pos.model_dump(),item.cam_pos.model_dump(),item.cam_target.model_dump()
+            row.sort_order = item.sort_order
+            if item.id <= 0: self.db.add(row)
+            await self.db.flush()
+            extras[str(row.id)] = {'category':item.category,'visible':item.visible}
+        for identifier,row in rows.items():
+            if identifier not in existing: await self.db.delete(row)
+        settings['hotspot_extras'] = extras
