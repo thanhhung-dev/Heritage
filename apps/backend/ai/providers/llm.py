@@ -12,7 +12,7 @@ from opentelemetry import trace
 from apps.backend.ai.answering.conversation import FollowupResolution, conversation_json_schema, conversation_messages, rewrite_messages
 from apps.backend.common.observability import DEPENDENCY_HEALTH, rag_observation
 from apps.backend.ai.answering.prompt import chat_messages
-from apps.backend.core.llm import alias_passage_headers, llama_http_post, restore_citation_ids
+from apps.backend.core.llm import alias_passage_headers, llama_http_post, llama_message_text, restore_citation_ids
 
 
 MAX_TOKENS = 768
@@ -62,8 +62,8 @@ def _llama_server_generate(
                     "messages": messages,
                     "temperature": 0.0,
                     "max_tokens": max_tokens,
-                    **({"response_format": response_format,
-                        "chat_template_kwargs": {"enable_thinking": False}} if response_format else {}),
+                    "chat_template_kwargs": {"enable_thinking": False},
+                    **({"response_format": response_format} if response_format else {}),
                 },
                 timeout=timeout,
             )
@@ -83,7 +83,7 @@ def _llama_server_generate(
                 )
             )
             DEPENDENCY_HEALTH.labels("llama").set(1)
-            return payload["choices"][0]["message"]["content"].strip()
+            return llama_message_text(payload["choices"][0]["message"])
         except Exception:
             DEPENDENCY_HEALTH.labels("llama").set(0)
             span.set_attribute("error.type", "llama_dependency_error")
