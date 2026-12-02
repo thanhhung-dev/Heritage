@@ -83,6 +83,10 @@ export default function HeritagesPage() {
   }, [loadData]);
 
   const kpis = useMemo(() => computeHeritageKpis(items), [items]);
+  const availableRegions = useMemo(
+    () => Array.from(new Set([...items.map(i => i.region).filter(Boolean), ...REGIONS])),
+    [items],
+  );
 
   const statusCounts = useMemo(
     () => ({
@@ -181,6 +185,12 @@ export default function HeritagesPage() {
           </p>
         </div>
         <div className={styles['bar-actions']}>
+          <Link href="/admin/tours" className={styles['btn']}>
+            Kịch bản Tour
+          </Link>
+          <Link href="/admin/heritages/files" className={styles['btn']}>
+            Kho R2 3D &amp; Media
+          </Link>
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-primary']}`}
@@ -277,7 +287,7 @@ export default function HeritagesPage() {
               }}
             >
               <option value="all">Tất cả vùng miền</option>
-              {REGIONS.map(r => (
+              {availableRegions.map(r => (
                 <option key={r} value={r}>
                   {r}
                 </option>

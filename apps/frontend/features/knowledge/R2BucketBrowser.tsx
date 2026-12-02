@@ -36,7 +36,7 @@ export default function R2BucketBrowser({ space = 'knowledge' }: { space?: R2Spa
   const query = useSearchParams();
   const prefix = query.get('prefix') ?? '';
   const { can } = useAdminAccess();
-  const basePath = space === 'heritage' ? '/admin/heritages' : '/admin/documents';
+  const basePath = space === 'heritage' ? '/admin/heritages/files' : '/admin/documents/files';
   const title = space === 'heritage' ? 'Tours di sản' : 'Document library';
   const canManage = space === 'heritage' ? can('heritage.read', 'heritage.manage') : can('knowledge.read', 'storage.read', 'storage.manage');
   const [data, setData] = useState<R2BrowserPage | null>(null);
