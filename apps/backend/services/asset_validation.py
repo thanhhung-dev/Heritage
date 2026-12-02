@@ -1,13 +1,14 @@
 """Bounded inspection of uploaded bytes before exposing an asset URL."""
 from pathlib import PurePosixPath
 import struct
+import re
 import xml.etree.ElementTree as ET
 from fastapi import HTTPException
 
 
 def validate_svg(data):
     text = data.decode('utf-8-sig')
-    if '<!doctype' in text.lower() or '<!entity' in text.lower():
+    if '<!doctype' in text.lower() or '<!entity' in text.lower() or re.search(r'<\?(?!xml\s)', text, re.I):
         raise ValueError('SVG document declarations are not supported.')
     root = ET.fromstring(text)
     allowed = {'svg', 'g', 'path', 'rect', 'circle', 'line', 'polyline', 'polygon', 'ellipse',
@@ -21,7 +22,9 @@ def validate_svg(data):
             name = name.rsplit('}', 1)[-1].lower()
             if name.startswith('on') or name == 'style' or (name in {'href', 'src'} and not value.startswith('#')):
                 raise ValueError('Active SVG content is not allowed.')
-            if 'url(' in value.lower() and 'url(#' not in value.lower():
+            if '\\' in value or '/*' in value:
+                raise ValueError('Escaped SVG styling is not allowed.')
+            if re.search(r'url\s*\(', value, re.I) and not re.fullmatch(r'''url\(\s*['"]?\#[\w.:-]+['"]?\s*\)''', value, re.I):
                 raise ValueError('External SVG references are not allowed.')
 
 

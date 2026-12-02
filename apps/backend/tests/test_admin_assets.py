@@ -8,6 +8,7 @@ from apps.backend.models.admin_asset import AdminAssetUpload
 from apps.backend.models.admin_audit import AdminAuditEvent
 from apps.backend.tests import test_admin_auth as fixtures
 from apps.backend.tests.test_admin_knowledge import MemoryS3
+from apps.backend.services.asset_validation import validate_svg
 
 
 class AssetTests(unittest.TestCase):
@@ -71,3 +72,13 @@ class AssetTests(unittest.TestCase):
         script = self.ticket(body=b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
             filename='logo.svg', purpose='logo', content_type='image/svg+xml')
         self.assertEqual(self.complete(script).status_code, 422)
+
+    def test_static_svg_gradients_work_without_external_stylesheets_or_urls(self):
+        validate_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(#gradient)" d="M0 0"/></svg>')
+        for data in (
+            b'<?xml-stylesheet href="https://evil.example/style.css"?><svg/>',
+            b'<svg><path fill="url(#gradient) url(https://evil.example)"/></svg>',
+            b'<svg><use href="https://evil.example/image.svg"/></svg>',
+        ):
+            with self.assertRaises(ValueError):
+                validate_svg(data)
