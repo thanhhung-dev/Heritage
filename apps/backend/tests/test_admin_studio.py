@@ -52,3 +52,21 @@ class StudioTests(Fixture):
         data=self.payload();data['camera']['mode']='path';data['camera_path_url']='other/path.glb'
         self.assertEqual(self.client.put(self.url+'/studio',headers=self.admin,json=data).status_code,422)
         self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'),[])
+
+    def test_hotspot_create_hide_delete_and_cross_scene_guard(self):
+        data=self.payload()
+        pin=dict(id=-1,scene_id=1,interactive_id=0,title='Actual pin',category='history',popup_text='Text',artifact_key='actual-pin',
+            pin_pos={'x':1,'y':2,'z':3},cam_pos={'x':2,'y':3,'z':4},cam_target={'x':0,'y':0,'z':0},
+            media_url='',audio_url='',sort_order=1,visible=False,signature='new')
+        data['hotspots']=[pin]
+        saved=self.client.put(self.url+'/studio',headers=self.admin,json=data)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertGreater(saved.json()['hotspots'][0]['id'],0)
+        self.assertFalse(saved.json()['hotspots'][0]['visible'])
+        self.assertIn('admin_hidden_highlight',[row[0] for row in self.sql('SELECT mode FROM interactive')])
+        data=self.payload();data['hotspots']=[{**pin,'id':999}]
+        self.assertEqual(self.client.put(self.url+'/studio',headers=self.admin,json=data).status_code,422)
+        data=self.payload()
+        removed=self.client.put(self.url+'/studio',headers=self.admin,json=data)
+        self.assertEqual(removed.status_code,200,removed.text)
+        self.assertEqual(self.sql('SELECT id FROM interactive_highlight'),[])

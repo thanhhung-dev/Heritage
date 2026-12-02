@@ -118,9 +118,18 @@ class StudioService(SceneConfigService):
             parent = Interactive(scene_id=scene.id, mode='highlight')
             self.db.add(parent)
             await self.db.flush()
+        hidden_parent = next((row for row in interactives if row.mode == 'admin_hidden_highlight'),None)
         extras = {}
         for item in data:
             row = rows.get(item.id) if item.id > 0 else InteractiveHighlight(interactive_id=parent.id)
+            if not item.visible:
+                if hidden_parent is None:
+                    hidden_parent = Interactive(scene_id=scene.id,mode='admin_hidden_highlight')
+                    self.db.add(hidden_parent)
+                    await self.db.flush()
+                row.interactive_id = hidden_parent.id
+            elif item.id <= 0 or row.interactive_id == (hidden_parent.id if hidden_parent else None):
+                row.interactive_id = parent.id
             row.popup_title, row.popup_text, row.artifact_key = item.title,item.popup_text,item.artifact_key or None
             row.media_url,row.audio_url = item.media_url or None,item.audio_url or None
             row.lens_pos,row.cam_pos,row.cam_target = item.pin_pos.model_dump(),item.cam_pos.model_dump(),item.cam_target.model_dump()

@@ -153,7 +153,7 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
                 for h in sorted(inter.highlights, key=lambda h: h.sort_order)
             ],
         )
-        for inter in sc.interactives
+        for inter in sc.interactives if not inter.mode.startswith('admin_')
     ]
 
     highlights_out = [SceneHighlightOut.model_validate(h) for h in sc.scene_highlights]
