@@ -1,13 +1,29 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel
+from sqlalchemy import select
+from apps.backend.models.language import Language
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_heritage import AdminHeritageOut, HeritageCreate, HeritageDelete, HeritagePublish, HeritageUpdate
 from apps.backend.services.admin_heritage import HeritageAdminService
 from apps.backend.services.heritage_readiness import publication_readiness
 
 router = APIRouter(prefix='/api/admin/heritages', tags=['Admin heritage information'])
+catalog_router = APIRouter(prefix='/api/admin', tags=['Admin catalogs'], dependencies=[Depends(require_admin)])
 Identifier = Annotated[int, Path(gt=0, lt=2**63)]
+
+
+class LanguageChoice(BaseModel):
+    id: int
+    code: str
+    name: str
+
+
+@catalog_router.get('/languages', response_model=list[LanguageChoice])
+async def languages(response: Response, db=Depends(get_auth_db)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    rows = (await db.scalars(select(Language).order_by(Language.id))).all()
+    return [LanguageChoice(id=row.id, code=row.code, name=row.name) for row in rows]
 
 
 class HeritagePage(BaseModel):
