@@ -25,5 +25,5 @@ export async function uploadHeritageAsset(file: File, purpose: AssetPurpose, sig
   file, signal, event => onProgress(Math.min(95, Math.round(event.loaded / file.size * 95))));
   const stored = await adminApi<{ public_url: string; object_key: string }>(`/assets/uploads/${ticket.upload_id}/complete`, { method: 'POST', signal });
   onProgress(100);
-  return stored;
+  return { ...stored, upload_id: ticket.upload_id };
 }

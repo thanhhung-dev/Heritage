@@ -14,6 +14,9 @@ import {
   type TourSceneItem,
 } from './content-adapter';
 import AudioPanel from './AudioPanel';
+import { uploadHeritageAsset } from './heritages/asset-client';
+import { adminApi, jsonBody } from './api';
+import { useRef } from 'react';
 import HotspotPanel from './HotspotPanel';
 import DraftPreviewPanel from './studio/DraftPreviewPanel';
 import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspector';
@@ -45,6 +48,9 @@ export default function StudioPage() {
   const [playhead, setPlayhead] = useState(8);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const uploadController = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadController.current?.abort(), []);
+  const [assetBusy, setAssetBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
   const [scene, setScene] = useState<TourSceneItem | null>(null);
@@ -79,6 +85,20 @@ export default function StudioPage() {
     setBundle(prev => (prev ? { ...prev, ...patch } : prev));
     setDirty(true);
     setSavedMsg('');
+  }
+
+  async function uploadModel(file: File) {
+    if (dirty) { setSavedMsg('Save your scene edits before registering an asset.'); return; }
+    uploadController.current?.abort();
+    const controller = new AbortController(); uploadController.current = controller;
+    setAssetBusy(true);
+    try {
+      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => setSavedMsg(`Uploading model: ${percent}%`));
+      await adminApi(`/scenes/${sceneId}/model-assets`, { method: 'POST', ...jsonBody({ upload_id: uploaded.upload_id }), signal: controller.signal });
+      const loaded = await loadStudioSceneBundle(sceneId);
+      if (!controller.signal.aborted) { setBundle(loaded.bundle); setSavedMsg('Model registered. Select its GLB as the camera path when appropriate.'); }
+    } catch (error) { if (!controller.signal.aborted) setSavedMsg(error instanceof Error ? error.message : 'Model upload failed.'); }
+    finally { setAssetBusy(false); }
   }
 
   async function handleSaveStudio() {
@@ -170,7 +190,7 @@ export default function StudioPage() {
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-primary']}`}
-            disabled={saving}
+            disabled={saving || assetBusy}
             onClick={() => void handleSaveStudio()}
           >
             Lưu phân cảnh
@@ -264,6 +284,13 @@ export default function StudioPage() {
 
             <div className={styles['asset-card']}>
               <div className={styles['asset-card-title']}>Camera Path .glb</div>
+              <label>Upload scene model <input type="file" accept=".glb,.splat,.sog" disabled={assetBusy || saving || dirty}
+                onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
+              <select aria-label="Registered GLB camera path" className={styles['select']} value={scene.camera_path_url ?? ''}
+                onChange={event => { setScene({ ...scene, camera_path_url: event.target.value || null }); updateBundle({ camera: { ...bundle.camera, mode: event.target.value ? 'path' : 'ab' } }); }}>
+                <option value="">No camera path</option>
+                {bundle.models?.filter(model => model.format === 'glb').map(model => <option key={model.id} value={model.file_url}>{model.file_url.split('/').pop()}</option>)}
+              </select>
               <div className={styles['asset-card-file']}>
                 {scene.camera_path_url || 'No camera path selected'}
               </div>
