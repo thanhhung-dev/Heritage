@@ -113,3 +113,15 @@ class PipelineService:
         if row is None:
             raise HTTPException(404, "Reindex job not found.")
         return JobOut.model_validate(row)
+
+    async def jobs(self, cursor=None, limit=50, pipeline_id=None, status=None):
+        query = select(ReindexJob)
+        if cursor:
+            query = query.where(ReindexJob.id > cursor)
+        if pipeline_id:
+            query = query.where(ReindexJob.pipeline_id == pipeline_id)
+        if status:
+            query = query.where(ReindexJob.status == status)
+        rows = (await self.db.scalars(query.order_by(ReindexJob.id).limit(limit+1))).all()
+        return {'items': [JobOut.model_validate(row) for row in rows[:limit]],
+            'next_cursor': rows[limit-1].id if len(rows) > limit else None}

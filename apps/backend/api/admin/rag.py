@@ -1,5 +1,5 @@
 """Admin RAG configuration and durable job APIs, separate from local file tools."""
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.rag_pipeline import (
-    JobOut, PipelineCreate, PipelineList, PipelineOut, PipelineUpdate, ReindexRequest,
+    JobList, JobOut, PipelineCreate, PipelineList, PipelineOut, PipelineUpdate, ReindexRequest,
 )
 from apps.backend.services.rag_pipeline import PipelineService
 
@@ -53,6 +53,13 @@ async def delete_pipeline(pipeline_id: UUID, svc: PipelineService = Depends(serv
 async def trigger_reindex(pipeline_id: UUID, data: ReindexRequest,
                           user: dict = Depends(require_admin), svc: PipelineService = Depends(service)):
     return await svc.trigger(str(pipeline_id), [str(value) for value in data.document_ids], user["sub"])
+
+
+@router.get('/jobs', response_model=JobList)
+async def list_jobs(cursor: UUID | None = None, pipeline_id: UUID | None = None,
+                    status: Literal['PENDING', 'RUNNING', 'COMPLETED', 'FAILED'] | None = None,
+                    limit: int = Query(50, ge=1, le=100), svc: PipelineService = Depends(service)):
+    return await svc.jobs(str(cursor) if cursor else None, limit, str(pipeline_id) if pipeline_id else None, status)
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
