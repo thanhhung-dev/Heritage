@@ -61,6 +61,9 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.client.post(url, headers=self.admin, json={
             'status': 'changes_requested', 'expected_revision': 1, 'note': '  '}).status_code, 422)
         self.sql('UPDATE knowledge_document SET revision=2 WHERE id=:id', {'id': self.document_id})
+        self.sql("UPDATE knowledge_document SET title='New revision title' WHERE id=:id", {'id': self.document_id})
+        original = self.client.get('/api/admin/reviews', headers=self.admin).json()['items'][0]
+        self.assertEqual(original['title'], 'Actual fixture document')
         response = self.client.post(url, headers=self.admin, json={'status': 'approved', 'expected_revision': 1})
         self.assertEqual(response.status_code, 409)
         self.assertEqual(len(self.sql('SELECT id FROM admin_audit_event')), 1)

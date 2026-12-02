@@ -11,9 +11,10 @@ from apps.backend.services.admin_common import require_tables
 
 
 def review_out(review, document, username=None):
+    snapshot = review.document_snapshot or {}
     return ReviewOut(**{field: getattr(review, field) for field in ('id', 'document_id', 'document_revision',
         'status', 'note', 'submitted_by', 'decided_by', 'created_at', 'updated_at')},
-        **{field: getattr(document, field) for field in ('title', 'filename', 'region', 'source_type',
+        **{field: snapshot.get(field, getattr(document, field)) for field in ('title', 'filename', 'region', 'source_type',
         'source_url', 'object_key', 'size_bytes')}, submitted_by_name=username)
 
 
@@ -54,7 +55,9 @@ class ReviewService:
                 DocumentReview.document_revision == document.revision)):
             raise HTTPException(409, 'This document revision has already been submitted.')
         review = DocumentReview(document_id=document.id, document_revision=document.revision,
-            submitted_by=self.actor_id, note=data.note, status='pending')
+            submitted_by=self.actor_id, note=data.note, status='pending',
+            document_snapshot={field: getattr(document, field) for field in ('title', 'filename', 'region',
+                'source_type', 'source_url', 'object_key', 'size_bytes')})
         self.db.add(review)
         try:
             await self.db.flush()

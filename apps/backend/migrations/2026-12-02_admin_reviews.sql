@@ -8,11 +8,13 @@ CREATE TABLE IF NOT EXISTS admin_document_review (
     note TEXT NOT NULL DEFAULT '',
     submitted_by INTEGER NOT NULL,
     decided_by INTEGER,
+    document_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_admin_review_document_revision UNIQUE(document_id, document_revision),
     CONSTRAINT ck_admin_review_status CHECK (status IN ('pending','approved','changes_requested'))
 );
+ALTER TABLE admin_document_review ADD COLUMN IF NOT EXISTS document_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
 CREATE INDEX IF NOT EXISTS ix_admin_review_document ON admin_document_review(document_id);
 CREATE INDEX IF NOT EXISTS ix_admin_review_status ON admin_document_review(status);
 COMMIT;
