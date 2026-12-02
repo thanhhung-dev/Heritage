@@ -351,3 +351,15 @@ def generate_response(
         resolved_question=resolved_question, dialogue_recall=dialogue_recall,
         web_grade_schema=web_grade_schema, follow_up_schema=follow_up_schema, generation_timeout=generation_timeout,
     ).answer
+
+
+def warm_llama_prefix() -> None:
+    """Prefill the chat system prompt so the first user request reuses KV cache."""
+    generate_response(
+        "Di sản.",
+        context="",
+        max_tokens=1,
+        conversation=True,
+        retrieval_status="not_required",
+        generation_timeout=90,
+    )

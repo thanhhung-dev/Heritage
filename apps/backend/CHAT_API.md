@@ -374,7 +374,9 @@ alone does not extend the chat deadline. A 504 detail reports the configured
 chat limit rather than a hard-coded 30 seconds.
 
 The backend initializes BGE-M3 and encodes a short warmup query in its lifespan
-before accepting requests. First-start imports/model loading therefore do not
+before accepting requests. It then sends one 1-token chat completion with the
+same system prompt so llama-server can fill its KV cache. A missing llama server
+does not block startup. First-start imports/model loading therefore do not
 consume the first user's chat deadline. Startup can take longer on a cold cache;
 wait for `Query embedding model ready` and Uvicorn's startup-complete log before
 sending chat requests. Embedding initialization failure fails startup and releases
