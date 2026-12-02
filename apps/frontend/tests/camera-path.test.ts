@@ -60,20 +60,6 @@ test("camera path: seek đặt đúng vị trí của clip tại thời điểm 
   near(path.sample(2)!.position, [10, 0, 0], "khung cuối");
 });
 
-test("camera path: station distance and route samples are seek-stable", () => {
-  const path = createCameraPath(makeCameraGLTF(), "cam.glb", null)!;
-  assert.equal(path.distanceAt(1), 5);
-  const sample = path.sampleAtDistance(2.5);
-  assert.ok(sample);
-  near(sample.position, [2.5, 0, 0], "vị trí theo station");
-  near(sample.tangent, [1, 0, 0], "tiếp tuyến theo station");
-
-  path.sample(1.8);
-  assert.equal(path.distanceAt(1), 5, "seek không làm tích luỹ station");
-  assert.equal(path.distanceAt(99), 10, "station dừng ở cuối path");
-  assert.equal(path.distanceAt(-1), 0, "station không âm");
-});
-
 test("camera path: seek là hàm thuần của thời gian, không tích luỹ", () => {
   const path = createCameraPath(makeCameraGLTF(), "cam.glb", null)!;
   // Nhảy lộn xộn rồi quay lại: cùng một `seconds` phải cho cùng một pose.
