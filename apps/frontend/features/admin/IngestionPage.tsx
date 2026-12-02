@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { adminApi, jsonBody, queryString } from './api';
 import { useAdminAccess } from './AdminShell';
 import styles from './figma-ops.module.css';
 import { ragAdminClient } from './rag/client';
 import type { RagJobOut, RagPipelineOut } from './rag/contracts';
-import type { DocumentRecord, JobRecord, Page } from './types';
+import type { DocumentRecord } from './types';
+import { opsAdminClient } from './ops/client';
 
 interface EnrichedJobItem {
   id: string;
@@ -27,88 +27,6 @@ interface EnrichedJobItem {
   error: string | null;
 }
 
-const TRACKED_RAG_JOB_IDS_KEY = 'hg_admin_rag_job_ids_v1';
-
-const APPROVED_REVISIONS = [
-  { id: 'doc-hoian-1', label: 'Hoi An conservation guide.pdf · Revision 1 · Approved', region: 'Vietnam / Central' },
-  { id: 'doc-vanmieu-1', label: 'Temple of Literature stelae register.pdf · Revision 2 · Approved', region: 'Vietnam / Northern' },
-  { id: 'doc-redriver-1', label: 'Red River oral histories.pdf · Revision 1 · Approved', region: 'Vietnam / Northern' },
-];
-
-const INITIAL_DEMO_JOBS: EnrichedJobItem[] = [
-  {
-    id: 'JOB-104',
-    raw_id: 'JOB-104',
-    document_ids: ['doc-redriver-1'],
-    document_title: 'Red River oral histories.pdf',
-    region_label: 'Vietnam / Northern',
-    revision: 1,
-    started_at: '20 Oct, 09:12',
-    finished_at: null,
-    initiated_by: 'Hung · Admin',
-    stage: 'BGE-M3 embeddings',
-    progress: 65,
-    indexed_passages: 42,
-    processed_documents: 0,
-    state: 'processing',
-    error: null,
-  },
-  {
-    id: 'JOB-103',
-    raw_id: 'JOB-103',
-    document_ids: ['doc-mekong-1'],
-    document_title: 'Mekong craft survey.pdf',
-    region_label: 'Vietnam / Southern',
-    revision: 1,
-    started_at: '20 Oct, 09:05',
-    finished_at: '20 Oct, 09:07',
-    initiated_by: 'Hung · Admin',
-    stage: 'OpenSearch / pgvector',
-    progress: 92,
-    indexed_passages: 0,
-    processed_documents: 0,
-    state: 'failed',
-    error: 'Vector index write timed out after 30s. Safe to retry with the same approved revision.',
-  },
-  {
-    id: 'JOB-102',
-    raw_id: 'JOB-102',
-    document_ids: ['doc-hoian-1'],
-    document_title: 'Hoi An conservation guide.pdf',
-    region_label: 'Vietnam / Central',
-    revision: 1,
-    started_at: '19 Oct, 10:20',
-    finished_at: '19 Oct, 10:22',
-    initiated_by: 'Hung · Admin',
-    stage: 'Complete',
-    progress: 100,
-    indexed_passages: 128,
-    processed_documents: 1,
-    state: 'indexed',
-    error: null,
-  },
-];
-
-function readTrackedJobIds(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(TRACKED_RAG_JOB_IDS_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveTrackedJobId(jobId: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const next = [jobId, ...readTrackedJobIds().filter(id => id !== jobId)].slice(0, 25);
-    window.localStorage.setItem(TRACKED_RAG_JOB_IDS_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 function mapRagJob(row: RagJobOut, docsById: Map<string, DocumentRecord>): EnrichedJobItem {
   const normState: EnrichedJobItem['state'] =
     row.status === 'COMPLETED'
@@ -124,8 +42,8 @@ function mapRagJob(row: RagJobOut, docsById: Map<string, DocumentRecord>): Enric
     normState === 'indexed'
       ? 100
       : normState === 'queued'
-        ? 10
-        : Math.max(25, Math.min(95, ratio || 50));
+        ? 0
+        : Math.max(0, Math.min(100, ratio));
   const firstDoc = docsById.get(row.document_ids[0] ?? '');
   return {
     id: row.id.slice(0, 8).toUpperCase(),
@@ -172,40 +90,6 @@ function mapRagJob(row: RagJobOut, docsById: Map<string, DocumentRecord>): Enric
   };
 }
 
-function mapLegacyJob(row: JobRecord): EnrichedJobItem {
-  const normState: EnrichedJobItem['state'] =
-    row.state === 'completed'
-      ? 'indexed'
-      : row.state === 'failed'
-        ? 'failed'
-        : row.state === 'queued'
-          ? 'queued'
-          : 'processing';
-  return {
-    id: row.id.slice(0, 8).toUpperCase(),
-    raw_id: row.id,
-    document_ids: [row.document_id],
-    document_title: row.document_id,
-    region_label: 'Managed Document',
-    revision: row.document_revision,
-    started_at: new Date(row.created_at).toLocaleString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'UTC',
-    }),
-    finished_at: null,
-    initiated_by: 'Admin',
-    stage: row.stage || (normState === 'indexed' ? 'Complete' : 'Processing'),
-    progress: row.progress,
-    indexed_passages: 0,
-    processed_documents: normState === 'indexed' ? 1 : 0,
-    state: normState,
-    error: row.error,
-  };
-}
-
 export default function IngestionPage() {
   const { can } = useAdminAccess();
   const searchParams = useSearchParams();
@@ -214,8 +98,7 @@ export default function IngestionPage() {
   const [pipelines, setPipelines] = useState<RagPipelineOut[]>([]);
   const [selectedPipelineId, setSelectedPipelineId] = useState<string>('');
   const [registeredDocs, setRegisteredDocs] = useState<DocumentRecord[]>([]);
-  const [jobs, setJobs] = useState<EnrichedJobItem[]>(INITIAL_DEMO_JOBS);
-  const [isDemo, setIsDemo] = useState(true);
+  const [jobs, setJobs] = useState<EnrichedJobItem[]>([]);
   const [ragConnected, setRagConnected] = useState(false);
 
   const [pipelineName, setPipelineName] = useState('Default Heritage Hybrid RAG');
@@ -226,74 +109,37 @@ export default function IngestionPage() {
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [selectedRevision, setSelectedRevision] = useState(APPROVED_REVISIONS[0].id);
+  const [selectedRevision, setSelectedRevision] = useState('');
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState<'all' | EnrichedJobItem['state']>('all');
-  const [selectedJobId, setSelectedJobId] = useState<string>(queryJobId || 'JOB-103');
+  const [selectedJobId, setSelectedJobId] = useState<string>(queryJobId || '');
   const [busy, setBusy] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
     setErrorMsg('');
-    const [pipeRes, docsRes] = await Promise.allSettled([
-      ragAdminClient.listPipelines(),
-      ragAdminClient.listRegisteredDocuments(undefined, 100),
-    ]);
-
-    const docs = docsRes.status === 'fulfilled' ? docsRes.value.items : [];
-    setRegisteredDocs(docs);
-    if (docs[0]) {
-      setSelectedRevision(prev => (docs.some(d => d.id === prev) ? prev : docs[0].id));
-    }
-
-    const docsById = new Map(docs.map(d => [d.id, d]));
-
-    if (pipeRes.status === 'fulfilled') {
-      setRagConnected(true);
-      setPipelines(pipeRes.value.items);
-      const firstPipe = pipeRes.value.items[0];
-      if (firstPipe) {
-        setSelectedPipelineId(prev =>
-          pipeRes.value.items.some(p => p.id === prev) ? prev : firstPipe.id,
-        );
-      }
-
-      const idsToCheck = Array.from(
-        new Set([...(queryJobId ? [queryJobId] : []), ...readTrackedJobIds()]),
-      );
-      if (idsToCheck.length > 0) {
-        const fetched = await Promise.allSettled(idsToCheck.map(id => ragAdminClient.getJob(id)));
-        const validJobs = fetched
-          .filter((r): r is PromiseFulfilledResult<RagJobOut> => r.status === 'fulfilled')
-          .map(r => mapRagJob(r.value, docsById));
-        if (validJobs.length > 0) {
-          setJobs(validJobs);
-          setIsDemo(false);
-          setSelectedJobId(prev =>
-            validJobs.some(j => j.id === prev || j.raw_id === prev) ? prev : validJobs[0].id,
-          );
-          return;
-        }
-      }
-      setJobs([]);
-      setIsDemo(false);
-      return;
-    }
-
     try {
-      const legacy = await adminApi<Page<JobRecord>>('/ingestion/jobs' + queryString({}));
-      const mapped = legacy.items.map(mapLegacyJob);
+      const [pipePage, docsPage, jobPage, approved] = await Promise.all([
+        ragAdminClient.listPipelines(), ragAdminClient.listRegisteredDocuments(undefined, 200),
+        ragAdminClient.listJobs(), opsAdminClient.listReviews('approved', 200),
+      ]);
+      const approvedVersions = new Set(approved.items.map(row => `${row.document_id}:${row.document_revision}`));
+      const docs = docsPage.items.filter(doc => approvedVersions.has(`${doc.id}:${doc.revision}`));
+      setRegisteredDocs(docs);
+      setSelectedRevision(current => docs.some(doc => doc.id === current) ? current : docs[0]?.id ?? '');
+      setPipelines(pipePage.items); setRagConnected(true);
+      setSelectedPipelineId(current => pipePage.items.some(row => row.id === current) ? current : pipePage.items[0]?.id ?? '');
+      const byId = new Map(docsPage.items.map(doc => [doc.id, doc]));
+      const allJobs = [...jobPage.items];
+      if (queryJobId && !allJobs.some(row => row.id === queryJobId)) allJobs.unshift(await ragAdminClient.getJob(queryJobId));
+      const mapped = allJobs.map(row => mapRagJob(row, byId));
       setJobs(mapped);
-      setIsDemo(false);
-      if (mapped[0]) setSelectedJobId(prev => (mapped.some(j => j.id === prev) ? prev : mapped[0].id));
-    } catch {
-      setJobs(INITIAL_DEMO_JOBS);
-      setIsDemo(true);
+      setSelectedJobId(current => mapped.some(row => row.raw_id === current || row.id === current) ? current : mapped[0]?.raw_id ?? '');
+    } catch (failure) {
+      setJobs([]); setRegisteredDocs([]); setPipelines([]); setRagConnected(false);
+      setErrorMsg(failure instanceof Error ? failure.message : 'Unable to load ingestion workspace.');
     }
   }, [queryJobId]);
-
-  useEffect(() => {
-    void loadWorkspace();
-  }, [loadWorkspace]);
+  useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
 
   const activePipeline = useMemo(
     () => pipelines.find(p => p.id === selectedPipelineId) ?? pipelines[0] ?? null,
@@ -317,7 +163,7 @@ export default function IngestionPage() {
         region: doc.region || doc.bucket,
       }));
     }
-    return APPROVED_REVISIONS;
+    return [];
   }, [registeredDocs]);
 
   const filtered = useMemo(() => {
@@ -348,7 +194,7 @@ export default function IngestionPage() {
   );
 
   async function handleSavePipeline(createNew = false) {
-    if (busy) return;
+    if (busy || !can('ingestion.run')) return;
     if (overlapChars >= Math.floor(maxChars / 2)) {
       setErrorMsg('Overlap chars must be less than half of max_chars.');
       return;
@@ -384,46 +230,16 @@ export default function IngestionPage() {
   }
 
   async function handleRunIngestion() {
-    if (busy) return;
+    if (busy || !can('ingestion.run')) return;
     setBusy(true);
     setErrorMsg('');
     setNotice('');
     try {
       const target = selectableRevisions.find(r => r.id === selectedRevision) ?? selectableRevisions[0];
-      if (ragConnected && activePipeline && registeredDocs.some(d => d.id === target.id)) {
-        const job = await ragAdminClient.triggerReindex(activePipeline.id, [target.id]);
-        saveTrackedJobId(job.id);
-        setNotice(`Triggered RAG reindex job ${job.id.slice(0, 8).toUpperCase()}.`);
-        await loadWorkspace();
-        setSelectedJobId(job.id);
-      } else if (!isDemo && !ragConnected) {
-        await adminApi('/ingestion/jobs', {
-          method: 'POST',
-          ...jsonBody({ document_id: target.id, expected_revision: 1 }),
-        });
-        await loadWorkspace();
-      } else {
-        const docTitle = target.label.split(' · ')[0];
-        const nextJob: EnrichedJobItem = {
-          id: `JOB-${105 + jobs.length}`,
-          raw_id: `JOB-${105 + jobs.length}`,
-          document_ids: [target.id],
-          document_title: docTitle,
-          region_label: target.region,
-          revision: 1,
-          started_at: 'Just now',
-          finished_at: null,
-          initiated_by: 'Admin',
-          stage: 'Text extraction',
-          progress: 25,
-          indexed_passages: 0,
-          processed_documents: 0,
-          state: 'processing',
-          error: null,
-        };
-        setJobs(prev => [nextJob, ...prev]);
-        setSelectedJobId(nextJob.id);
-      }
+      if (!target || !ragConnected || !activePipeline) throw new Error('Select an approved document and a saved pipeline.');
+      const job = await ragAdminClient.triggerReindex(activePipeline.id, [target.id]);
+      setNotice(`Queued ingestion ${job.id.slice(0, 8).toUpperCase()}.`);
+      await loadWorkspace(); setSelectedJobId(job.id);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Unable to trigger ingestion job.');
     } finally {
@@ -432,27 +248,13 @@ export default function IngestionPage() {
   }
 
   async function handleRetry(job: EnrichedJobItem) {
-    if (busy) return;
+    if (busy || !can('ingestion.run')) return;
     setBusy(true);
     setErrorMsg('');
     try {
-      if (ragConnected && activePipeline && job.document_ids.length > 0) {
-        const retried = await ragAdminClient.triggerReindex(activePipeline.id, job.document_ids);
-        saveTrackedJobId(retried.id);
-        await loadWorkspace();
-        setSelectedJobId(retried.id);
-      } else if (!isDemo) {
-        await adminApi(`/ingestion/jobs/${job.raw_id}/retry`, { method: 'POST' });
-        await loadWorkspace();
-      } else {
-        setJobs(prev =>
-          prev.map(item =>
-            item.id === job.id
-              ? { ...item, state: 'indexed', progress: 100, stage: 'Complete', error: null }
-              : item,
-          ),
-        );
-      }
+      const retried = await ragAdminClient.retryJob(job.raw_id);
+      await loadWorkspace(); setSelectedJobId(retried.id);
+      setNotice('Queued a new attempt using the verified source revision.');
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Retry failed.');
     } finally {
@@ -477,14 +279,7 @@ export default function IngestionPage() {
         </div>
       </header>
 
-      {isDemo && (
-        <div className={styles['demo-bar']}>
-          <span className={styles['demo-tag']}>DEMO DATA</span>
-          <span className={styles['demo-desc']}>
-            Preview mode · Illustrative records until Backend Ingestion/RAG API responds · All times UTC
-          </span>
-        </div>
-      )}
+
 
       {errorMsg && (
         <div className={styles['inline-error']} role="alert">
