@@ -61,3 +61,12 @@ async def list_events(db, limit=50, before_id=None, actor=None, action='', resul
     rows = (await db.scalars(query.order_by(AdminAuditEvent.id.desc()).limit(limit+1))).all()
     return AuditPage(items=[audit_out(row) for row in rows[:limit]],
         next_before_id=str(rows[limit-1].id) if len(rows) > limit else None)
+
+
+async def record_if_installed(db, actor_id, action, resource_type, resource_id, metadata=None):
+    # Existing deployments can install the additive audit migration independently.
+    from sqlalchemy import inspect
+    connection = await db.connection()
+    installed = await connection.run_sync(lambda conn: inspect(conn).has_table('admin_audit_event'))
+    if installed:
+        await record_event(db,actor_id,action,resource_type,resource_id,metadata=metadata)
