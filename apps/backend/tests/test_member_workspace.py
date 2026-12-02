@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -14,7 +15,7 @@ from apps.backend.core import email as email_core
 from apps.backend.core.r2 import R2Storage
 from apps.backend.models.knowledge import KnowledgeDocument
 from apps.backend.models.member_workspace import MemberLibraryGrant, MemberSetupToken, MemberWorkspace
-from apps.backend.services.member_setup import hash_setup_token
+from apps.backend.services.member_setup import hash_setup_token, issue_setup_token
 from apps.backend.tests import test_admin_auth as fixtures
 
 
@@ -68,6 +69,25 @@ class MemberWorkspaceTests(unittest.TestCase):
 
     def tearDown(self):
         email_core._email_service = None
+
+    def test_concurrent_setup_requests_can_claim_a_token_only_once(self):
+        self.sql('INSERT INTO member_workspace (account_id, setup_required) VALUES (2, 1)')
+
+        async def issue():
+            async with self.factory() as db:
+                token = await issue_setup_token(db, 2)
+                await db.commit()
+                return token
+
+        token = asyncio.run(issue())
+        def complete(_):
+            return self.client.post('/api/auth/setup-password', json={
+                'token': token, 'new_password': self.password,
+            }).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = sorted(executor.map(complete, range(2)))
+        self.assertEqual(statuses, [200, 400])
 
     def test_capabilities_and_r2_library_catalog(self):
         caps = self.client.get('/api/admin/members/capabilities', headers=self.admin)
@@ -273,6 +293,10 @@ class MemberWorkspaceTests(unittest.TestCase):
             json={'token': second_token, 'new_password': self.password},
         )
         self.assertEqual(completed.status_code, 200, completed.text)
+
+        # Password setup itself is not a successful sign-in.
+        activity = self.sql('SELECT last_active_at FROM member_workspace WHERE account_id=:id', {'id': body['id']})
+        self.assertIsNone(activity[0][0])
 
         replay = self.client.post(
             '/api/auth/setup-password',

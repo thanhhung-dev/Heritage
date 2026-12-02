@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
 
 from apps.backend.models.member_workspace import MemberWorkspace
 from apps.backend.services.member_schema import workspace_ready
@@ -14,13 +15,11 @@ async def touch_last_active(db: AsyncSession, account_id: int) -> None:
     if not await workspace_ready(db):
         return
     now = datetime.now(timezone.utc)
-    workspace = await db.get(MemberWorkspace, account_id)
-    if workspace is None:
-        workspace = MemberWorkspace(account_id=account_id, last_active_at=now, setup_required=False)
-        db.add(workspace)
-    else:
-        workspace.last_active_at = now
-    await db.flush()
+    # Two simultaneous first sign-ins must not race to insert the same profile.
+    # Keep the existing name and setup state on conflict.
+    await db.execute(text('''INSERT INTO member_workspace (account_id, last_active_at, setup_required)
+        VALUES (:account_id, :now, false) ON CONFLICT (account_id)
+        DO UPDATE SET last_active_at=excluded.last_active_at'''), {'account_id': account_id, 'now': now})
 
 
 async def is_setup_required(db: AsyncSession, account_id: int) -> bool:
