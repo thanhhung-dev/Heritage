@@ -81,6 +81,10 @@ export interface TourSceneItem {
   code: string;
   title: string;
   description: string;
+  use_interior_model?: boolean;
+  use_ambient_audio_alt?: boolean;
+  media?: PublicSceneDetailOut['media'];
+  guide_stories?: PublicSceneDetailOut['guide_stories'];
   duration_seconds: number;
   camera_mode: 'ab' | 'path';
   camera_path_url: string | null;
@@ -1056,11 +1060,14 @@ function mapDetailToTourScene(
     code: row.sequence < 0 ? 'Overview' : `S${row.sequence + 1}`,
     title: row.title,
     description: row.description ?? detail?.description ?? '',
-    duration_seconds: 30,
+    use_interior_model: detail?.use_interior_model ?? false,
+    use_ambient_audio_alt: detail?.use_ambient_audio_alt ?? false,
+    media: detail?.media ?? [], guide_stories: detail?.guide_stories ?? [],
+    duration_seconds: 0,
     camera_mode: camera?.path_url ? 'path' : 'ab',
     camera_path_url: camera?.path_url ?? null,
     instant_move: camera?.instant_move ?? false,
-    has_model: hasModel || hasCameraPose,
+    has_model: hasModel,
     hotspot_count: hotspotCount,
     audio_ready: audioReady,
     transcript_cue_count: clips.filter(c => Boolean(c.captions_url)).length,
@@ -1150,7 +1157,7 @@ export async function listTourScenes(
 }
 
 export async function saveTourScene(heritageId: number, scene: Partial<TourSceneItem> & { title: string }): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
-  const payload = { title: scene.title.trim(), description: scene.description ?? null };
+  const payload = { title: scene.title.trim(), description: scene.description ?? null, use_interior_model: scene.use_interior_model, use_ambient_audio_alt: scene.use_ambient_audio_alt };
   if (scene.id) await heritageAdminClient.updateScene(heritageId,scene.id,payload);
   else await heritageAdminClient.createScene(heritageId,payload);
   return listTourScenes(heritageId);

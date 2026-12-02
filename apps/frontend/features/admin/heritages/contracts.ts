@@ -196,6 +196,8 @@ export interface AdminSceneCreate {
 }
 
 export interface AdminSceneUpdate {
+  use_interior_model?: boolean;
+  use_ambient_audio_alt?: boolean;
   title?: string;
   description?: string | null;
 }

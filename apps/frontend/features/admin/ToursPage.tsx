@@ -15,29 +15,8 @@ import {
   type TourSceneItem,
 } from './content-adapter';
 import styles from './tours/tours.module.css';
-
-interface GuideStoryItem {
-  id: string;
-  question: string;
-  sourceRef: string;
-}
-
-interface SceneMediaRef {
-  id: string;
-  label: string;
-  kind: 'image' | 'video';
-}
-
-const DEFAULT_GUIDE_STORIES: GuideStoryItem[] = [
-  { id: 'gs-1', question: 'Vì sao Ngọ Môn có năm lối đi?', sourceRef: 'KP-HUE-014' },
-  { id: 'gs-2', question: 'Mái lầu Ngũ Phụng có gì đặc biệt?', sourceRef: 'KP-HUE-021' },
-];
-
-const DEFAULT_SCENE_MEDIA: SceneMediaRef[] = [
-  { id: 'sm-1', label: 'Toàn cảnh Ngọ Môn', kind: 'image' },
-  { id: 'sm-2', label: 'Chi tiết mái ngói', kind: 'image' },
-  { id: 'sm-3', label: 'Clip giới thiệu · 00:24', kind: 'video' },
-];
+import { uploadHeritageAsset } from './heritages/asset-client';
+import { adminApi, jsonBody } from './api';
 
 function formatDurationMmSs(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -68,8 +47,7 @@ export default function ToursPage() {
   const [editDesc, setEditDesc] = useState('');
   const [modelSource, setModelSource] = useState<'exterior' | 'interior'>('exterior');
   const [ambientSource, setAmbientSource] = useState<'primary' | 'alt'>('primary');
-  const [stories, setStories] = useState<GuideStoryItem[]>(DEFAULT_GUIDE_STORIES);
-  const [sceneMedia, setSceneMedia] = useState<SceneMediaRef[]>(DEFAULT_SCENE_MEDIA);
+
 
   const loadWorkspace = useCallback(async (heritageId: number) => {
     const hRes = await listHeritages();
@@ -89,7 +67,7 @@ export default function ToursPage() {
   }, []);
 
   useEffect(() => {
-    void loadWorkspace(selectedHeritageId);
+    void loadWorkspace(selectedHeritageId).catch(error => { setScenes([]); setSavedToast(error instanceof Error ? error.message : 'Cannot load tours.'); });
   }, [loadWorkspace, selectedHeritageId]);
 
   const activeHeritage = useMemo(
@@ -107,6 +85,8 @@ export default function ToursPage() {
     setEditTitle(activeScene.title);
     setEditSlug(slugifyVietnamese(activeScene.title));
     setEditDesc(activeScene.description);
+    setModelSource(activeScene.use_interior_model ? 'interior' : 'exterior');
+    setAmbientSource(activeScene.use_ambient_audio_alt ? 'alt' : 'primary');
     setSavedToast('');
   }, [activeScene]);
 
@@ -134,7 +114,7 @@ export default function ToursPage() {
           ? 'Đã đồng bộ thứ tự phân cảnh lên Backend API.'
           : 'Đã lưu thứ tự phân cảnh (local draft).',
       );
-    } finally {
+    } catch (error) { setSavedToast(error instanceof Error ? error.message : 'The operation failed.'); } finally {
       setBusy(false);
     }
   }
@@ -151,7 +131,7 @@ export default function ToursPage() {
       setScenes(res.items);
       const created = res.items[res.items.length - 1];
       if (created) setSelectedSceneId(created.id);
-    } finally {
+    } catch (error) { setSavedToast(error instanceof Error ? error.message : 'The operation failed.'); } finally {
       setBusy(false);
     }
   }
@@ -164,10 +144,11 @@ export default function ToursPage() {
         ...activeScene,
         title: editTitle.trim(),
         description: editDesc.trim(),
+        use_interior_model: modelSource === 'interior', use_ambient_audio_alt: ambientSource === 'alt',
       });
       setScenes(res.items);
       setSavedToast('Đã lưu thay đổi phân cảnh.');
-    } finally {
+    } catch (error) { setSavedToast(error instanceof Error ? error.message : 'The operation failed.'); } finally {
       setBusy(false);
     }
   }
@@ -180,31 +161,29 @@ export default function ToursPage() {
       const res = await deleteTourScene(activeHeritage.id, scene);
       setScenes(res.items);
       setSelectedSceneId(res.items[0]?.id ?? null);
-    } finally {
+    } catch (error) { setSavedToast(error instanceof Error ? error.message : 'The operation failed.'); } finally {
       setBusy(false);
     }
   }
 
-  function handleAddStory() {
-    const question = window.prompt('Nhập câu hỏi gợi ý cho AI Guide:');
-    if (!question?.trim()) return;
-    setStories(prev => [
-      ...prev,
-      {
-        id: `gs-${Date.now()}`,
-        question: question.trim(),
-        sourceRef: `KP-${(activeHeritage?.slug ?? 'HUE').slice(0, 3).toUpperCase()}-0${prev.length + 30}`,
-      },
-    ]);
+  async function handleAddMedia(file: File) {
+    if (!activeScene || !activeHeritage || busy) return;
+    setBusy(true);
+    try {
+      const receipt = await uploadHeritageAsset(file, /\.(mp4|webm)$/i.test(file.name) ? 'video' : 'image', new AbortController().signal, () => {});
+      await adminApi(`/scenes/${activeScene.id}/media`,{ method:'POST',...jsonBody({upload_id:receipt.upload_id}) });
+      await loadWorkspace(activeHeritage.id);
+    } catch (error) { setSavedToast(error instanceof Error ? error.message : 'Media upload failed.'); }
+    finally { setBusy(false); }
+  }
+  async function removeMedia(id: number) {
+    if (!activeScene || !activeHeritage || busy) return;
+    setBusy(true);
+    try { await adminApi(`/scenes/${activeScene.id}/media/${id}`,{method:'DELETE'}); await loadWorkspace(activeHeritage.id); }
+    catch(error) { setSavedToast(String(error)); } finally { setBusy(false); }
   }
 
-  function handleAddMedia() {
-    const label = window.prompt('Nhập tên tư liệu minh họa:');
-    if (!label?.trim()) return;
-    setSceneMedia(prev => [...prev, { id: `sm-${Date.now()}`, label: label.trim(), kind: 'image' }]);
-  }
-
-  const firstSceneId = scenes[0]?.id ?? 101;
+  const firstSceneId = scenes[0]?.id ?? null;
 
   return (
     <div className={styles['page']}>
@@ -490,26 +469,19 @@ export default function ToursPage() {
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-sm']}`}
-                onClick={handleAddStory}
+                onClick={() => { if (activeScene) window.location.assign(`/admin/studio/${activeScene.id}?tab=hotspots`); }}
               >
                 + Thêm câu hỏi
               </button>
             </div>
 
             <div className={styles['story-grid']}>
-              {stories.map(story => (
+              {(activeScene.guide_stories ?? []).map(story => (
                 <div key={story.id} className={styles['story-card']}>
                   <div className={styles['story-question']}>{story.question}</div>
                   <div className={styles['story-ref']}>
-                    <span>Nguồn liên kết · {story.sourceRef} ↗</span>
-                    <button
-                      type="button"
-                      className={styles['icon-btn']}
-                      aria-label="Xóa câu hỏi"
-                      onClick={() => setStories(prev => prev.filter(s => s.id !== story.id))}
-                    >
-                      ×
-                    </button>
+                    <span>Nguồn liên kết · {story.source_ids.join(', ')} ↗</span>
+
                   </div>
                 </div>
               ))}
@@ -520,19 +492,21 @@ export default function ToursPage() {
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-sm']}`}
-                onClick={handleAddMedia}
+                onClick={() => document.getElementById('scene-media-upload')?.click()}
               >
                 + Thêm tư liệu
               </button>
             </div>
 
+            <input id="scene-media-upload" aria-label="Upload scene media" type="file" accept=".png,.jpg,.jpeg,.webp,.mp4,.webm" hidden disabled={busy}
+              onChange={event => { const file=event.target.files?.[0];event.target.value='';if(file)void handleAddMedia(file); }} />
             <div className={styles['media-grid']}>
-              {sceneMedia.map(media => (
+              {(activeScene.media ?? []).map(media => (
                 <div key={media.id} className={styles['media-card']}>
                   <div className={styles['media-thumb']}>
-                    {media.kind === 'video' ? '▶ VIDEO' : '🖼 3D SNAPSHOT'}
+                    {media.type === 'video' ? '▶ VIDEO' : '🖼 3D SNAPSHOT'}
                   </div>
-                  <div className={styles['media-caption']}>{media.label}</div>
+                  <div className={styles['media-caption']}>{media.title}<button type="button" disabled={busy} onClick={() => void removeMedia(media.id)}>Remove</button></div>
                 </div>
               ))}
             </div>
