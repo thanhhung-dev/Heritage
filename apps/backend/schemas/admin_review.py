@@ -11,6 +11,13 @@ class ReviewSubmit(AdminWrite):
     note: str = Field(default='', max_length=5000)
 
 
+class DocumentWorkflowOut(BaseModel):
+    revision: int
+    document_status: str
+    review_status: str
+    job: dict | None = None
+
+
 class ReviewDecision(AdminWrite):
     status: Literal['approved', 'changes_requested']
     expected_revision: int = Field(gt=0, strict=True)

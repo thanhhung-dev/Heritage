@@ -25,6 +25,15 @@ class ReviewService:
     async def ready(self):
         await require_tables(self.db, 'admin_document_review', 'admin_audit_event', 'knowledge_document')
 
+    async def workflow(self, identifier):
+        await self.ready()
+        document=await self.db.get(KnowledgeDocument,str(identifier))
+        if document is None or document.status=='deleted': raise HTTPException(404,'Document not found.')
+        review=await self.db.scalar(select(DocumentReview).where(DocumentReview.document_id==document.id,
+            DocumentReview.document_revision==document.revision))
+        return {'revision':document.revision,'document_status':document.status,
+            'review_status':review.status if review else 'not_submitted','job':None}
+
     async def document(self, identifier):
         document = await self.db.get(KnowledgeDocument, str(identifier), with_for_update=True)
         if document is None or document.status == 'deleted':

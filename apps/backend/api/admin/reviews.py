@@ -2,10 +2,11 @@ from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from apps.backend.core.security import get_auth_db, require_admin
-from apps.backend.schemas.admin_review import ReviewDecision, ReviewOut, ReviewPage, ReviewSubmit
+from apps.backend.schemas.admin_review import ReviewDecision, ReviewOut, ReviewPage, ReviewSubmit, DocumentWorkflowOut
 from apps.backend.services.admin_review import ReviewService
 
 router = APIRouter(prefix='/api/admin/reviews', tags=['Admin reviews'])
+workflow_router = APIRouter(prefix='/api/admin/documents', tags=['Admin document workflow'])
 
 
 def service(request: Request, response: Response, db=Depends(get_auth_db), actor=Depends(require_admin)):
@@ -27,3 +28,8 @@ async def submit(data: ReviewSubmit, svc=Depends(service)):
 @router.post('/{review_id}/decision', response_model=ReviewOut)
 async def decide(review_id: UUID, data: ReviewDecision, svc=Depends(service)):
     return await svc.decide(review_id, data)
+
+
+@workflow_router.get('/{document_id}/workflow',response_model=DocumentWorkflowOut)
+async def workflow(document_id: UUID,svc=Depends(service)):
+    return await svc.workflow(document_id)

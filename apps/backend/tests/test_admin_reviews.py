@@ -31,6 +31,7 @@ class ReviewTests(unittest.TestCase):
                 return row.id
         self.document_id = asyncio.run(tables())
         self.app.include_router(reviews.router)
+        self.app.include_router(reviews.workflow_router)
         self.app.include_router(audit.router)
         self.admin = self.headers(self.login().json()['access_token'])
 
@@ -73,3 +74,9 @@ class ReviewTests(unittest.TestCase):
         token = self.client.post('/api/auth/login', json={'email': 'user@example.com', 'password': self.password}).json()['access_token']
         for url in ('/api/admin/reviews', '/api/admin/audit-log'):
             self.assertEqual(self.client.get(url, headers=self.headers(token)).status_code, 403)
+
+    def test_document_workflow_tracks_current_review_revision(self):
+        path=f'/api/admin/documents/{self.document_id}/workflow'
+        self.assertEqual(self.client.get(path,headers=self.admin).json()['review_status'],'not_submitted')
+        self.assertEqual(self.submit().status_code,201)
+        self.assertEqual(self.client.get(path,headers=self.admin).json()['review_status'],'pending')

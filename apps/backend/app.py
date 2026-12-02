@@ -14,7 +14,7 @@ from apps.backend.api.admin.auth import router as admin_auth_router
 from apps.backend.api.admin.accounts import router as admin_accounts_router
 from apps.backend.api.admin.members import router as admin_members_router
 from apps.backend.api.admin.audit import router as admin_audit_router
-from apps.backend.api.admin.reviews import router as admin_reviews_router
+from apps.backend.api.admin.reviews import router as admin_reviews_router, workflow_router as admin_workflow_router
 from apps.backend.api.admin.heritages import router as admin_heritages_router
 from apps.backend.api.admin.heritages import catalog_router as admin_catalog_router
 from apps.backend.api.admin.assets import router as admin_assets_router
@@ -102,6 +102,7 @@ app.include_router(admin_accounts_router)
 app.include_router(admin_members_router)
 app.include_router(admin_audit_router)
 app.include_router(admin_reviews_router)
+app.include_router(admin_workflow_router)
 app.include_router(admin_heritages_router)
 app.include_router(admin_catalog_router)
 app.include_router(admin_assets_router)
