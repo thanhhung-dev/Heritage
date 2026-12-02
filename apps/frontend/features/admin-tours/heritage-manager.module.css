@@ -1,0 +1,50 @@
+.manager { min-height: 100dvh; padding: 24px; color: var(--admin-login-text); background: var(--admin-workspace-background); font: 14px/1.5 var(--font-sans); color-scheme: light; }
+.manager h1 { font-size: 24px; margin: 2px 0; } .manager h2 { font-size: 20px; margin: 0 0 12px; } .manager h3 { font-size: 16px; } .manager p { color: var(--admin-login-secondary); margin: 8px 0 14px; }
+.header { display: flex; align-items: center; gap: 16px; background: var(--admin-login-background); padding: 20px 24px; border-radius: 12px; border: 1px solid var(--admin-login-border); margin-bottom: 24px; flex-wrap: wrap; }
+.header > div:first-child { flex: 1; min-width: 200px; } .header p { margin: 0; } .header :global(.ant-btn-link) { padding: 0; color: var(--admin-login-secondary); }
+.backButton { height: 40px; margin-bottom: 14px; font-weight: 600; border-radius: 8px; border-color: var(--admin-login-border); color: var(--admin-login-text); background: var(--admin-login-background); }
+.editorial { padding: 24px; border-radius: 12px; background: var(--auth-field); margin: 16px 0; }
+.editorial h2 { font-size: 16px; margin-bottom: 14px; } .editorial p { margin: 0; font-size: 13px; line-height: 1.6; }
+.prepublishList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; list-style-type: circle; padding-left: 16px; font-size: 13px; line-height: 1.6; color: var(--admin-login-secondary); }
+.manager :global(.ant-alert) details { font-size: 13px; } .manager :global(.ant-alert) summary { cursor: pointer; } .manager :global(.ant-alert) ul { padding-left: 20px; margin-top: 8px; }
+.panel ul { padding-left: 20px; }
+.primary { background: var(--admin-login-text) !important; color: var(--admin-login-background) !important; border-color: var(--admin-login-text) !important; } .primary:disabled { opacity: .4; }
+.panel, .library, .assetCard { border: 1px solid var(--admin-login-border); background: var(--admin-login-background); border-radius: 12px; padding: 20px; margin-bottom: 20px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; } .kpiValue { font-size: 28px; } .kpis p { margin: 0 0 8px; }
+.actions, .statusTabs { display: flex; flex-wrap: wrap; gap: 8px; } .statusTabs { margin-bottom: 12px; }
+.filterActive, .warningBadge { background: var(--admin-warning-background) !important; color: var(--admin-warning-text) !important; }
+.filters { display: grid; grid-template-columns: minmax(200px, 2fr) minmax(160px, 1fr) minmax(160px, 1fr) auto; align-items: end; gap: 16px; }
+.filters label { display: grid; gap: 4px; } .filters :global(.ant-select) { width: 100%; }
+.library { padding: 0; overflow: hidden; } .libraryHeading { padding: 20px; } .libraryHeading h2, .libraryHeading p { margin: 0; }
+.tableScroll { width: 100%; overflow-x: auto; } .table { border-collapse: collapse; width: 100%; min-width: 1000px; text-align: left; }
+.table th { background: var(--auth-field); color: var(--admin-login-secondary); font-weight: 500; padding: 14px 20px; white-space: nowrap; }
+.table td { padding: 12px 20px; border-bottom: 1px solid var(--admin-login-border); vertical-align: middle; } .table td p { margin: 4px 0 0; font-size: 12px; }
+.identity { display: flex; align-items: center; gap: 12px; min-width: 200px; } .identity p { margin: 4px 0 0; }
+.thumbnail { display: inline-grid; place-items: center; width: 64px; height: 50px; flex-shrink: 0; background: var(--auth-field); border-radius: 8px; overflow: hidden; color: var(--admin-login-secondary); font-size: 24px; }
+.thumbnail img { max-width: 100%; height: auto; object-fit: cover; } .rowActions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 290px; } .rowActions :global(.ant-btn) { font-size: 12px; }
+.badge, .successBadge, .warningBadge, .errorBadge { display: inline-block; border-radius: 10px; padding: 5px 12px; font-size: 12px; white-space: nowrap; }
+.badge { background: var(--auth-field); } .successBadge { background: var(--admin-success-background); color: var(--admin-success-text); } .errorBadge { background: var(--admin-error-background); color: var(--auth-error); }
+.modelLink { background: transparent; border: 0; text-align: left; font: inherit; color: var(--admin-login-secondary); cursor: pointer; white-space: nowrap; }
+.listFooter { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 16px 20px; } .listFooter p { margin: 0; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 20px; } .grid .rowActions { min-width: 0; } .grid .thumbnail { width: 100%; height: 120px; }
+.empty { display: grid; justify-items: center; align-content: center; min-height: 440px; padding: 32px; text-align: center; }
+.notice, .helper { font-size: 12px; } .twoColumns, .assetGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 20px; }
+.twoFields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } .coordinates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; } .coordinates :global(.ant-input-number) { width: 100%; }
+.softPanel { padding: 24px; background: var(--auth-field); border-radius: 12px; margin: 16px 0; } .softPanel ul { padding-left: 20px; } .softPanel p { margin-bottom: 0; }
+.tabs { display: flex; align-items: center; gap: 16px; padding: 8px; margin: 20px 0; border: 1px solid var(--admin-login-border); border-radius: 8px; background: var(--admin-login-background); flex-wrap: wrap; }
+.tabs button { border: 0; background: transparent; font: inherit; color: inherit; padding: 10px 16px; border-radius: 8px; cursor: pointer; } .tabs button[aria-selected='true'] { background: var(--admin-warning-background); color: var(--admin-warning-text); } .tabs span { margin-left: auto; color: var(--admin-login-secondary); }
+.map { min-height: 160px; display: flex; align-items: center; justify-content: center; flex-direction: column; background: var(--auth-field); border: 1px solid var(--admin-login-border); border-radius: 8px; text-align: center; padding: 16px; } .map > :global(.anticon) { font-size: 32px; }
+.cardHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.assetCard { height: fit-content; margin: 0; } .assetCard h3 { margin: 0; } .assetPlaceholder { display: grid; place-items: center; width: 100%; height: 100px; background: var(--auth-field); border-radius: 8px; font-size: 40px; color: var(--admin-login-secondary); }
+.assetColumn { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.assetBody { display: flex; align-items: center; gap: 24px; margin-bottom: 14px; } .assetPreview { width: 160px; min-width: 0; flex-shrink: 0; } .assetInfo { flex: 1; min-width: 0; }
+.table td:nth-child(3), .table td:nth-child(6) { white-space: nowrap; }
+.assetImage { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; max-height: 220px; background: var(--auth-field); } .audio { width: 100%; }
+.filename { overflow-wrap: anywhere; font-weight: 500; } .errorText { color: var(--auth-error) !important; }
+.filePicker { display: inline-flex; position: relative; padding: 6px 16px; border: 1px solid var(--admin-login-border); border-radius: 6px; cursor: pointer; min-height: 32px; align-items: center; }
+.filePicker input { position: absolute; width: 100%; inset: 0; opacity: 0; cursor: pointer; } .filePicker:focus-within { outline: 2px solid var(--auth-focus); outline-offset: 2px; }
+.manager :focus-visible { outline: 2px solid var(--auth-focus); outline-offset: 2px; }
+@media (max-width: 1200px) { .filters { grid-template-columns: 1fr 1fr; } .kpis { grid-template-columns: 1fr 1fr; } .twoColumns, .assetGrid { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 767px) { .manager { padding: 12px; } .header { padding: 16px; gap: 10px; } .header > div:first-child { min-width: 0; flex-basis: 100%; } .manager h1 { font-size: 21px; } .filters, .grid, .twoFields, .coordinates { grid-template-columns: 1fr; } .panel, .assetCard { padding: 16px; } .kpis { gap: 10px; } .kpis .panel { padding: 12px; } .tabs span { margin-left: 0; } .listFooter { padding: 12px; } }
+@media (max-width: 600px) { .assetBody { flex-direction: column; align-items: stretch; gap: 8px; } .assetPreview { width: 100%; } }
+@media (max-width: 767px) { .prepublishList { grid-template-columns: 1fr; } }

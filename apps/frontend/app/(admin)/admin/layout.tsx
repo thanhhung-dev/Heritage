@@ -68,6 +68,7 @@ function HeritageLogo({ size = 24 }: { size?: number }) {
 
 const ADMIN_NAV = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
+  { key: '/admin/tours', label: 'Heritage Tours', icon: <FileTextOutlined /> },
   { key: '/admin/documents', label: 'Document library', icon: <FileTextOutlined /> },
   { key: '/admin/review-queue', label: 'Pending review', icon: <AuditOutlined /> },
   { key: '/admin/ingestion', label: 'Ingestion', icon: <NumberOutlined /> },
@@ -90,13 +91,23 @@ export default function AdminLayout({
   const [access, setAccess] = useState<{ path: string; state: 'checking' | 'allowed' | 'unavailable' | 'forbidden' }>({ path: '', state: 'checking' });
 
   useEffect(() => {
+    if (pathname !== '/admin/tours') return;
+    const mobile = window.matchMedia('(max-width: 767px)');
+    const updateSidebar = () => setCollapsed(mobile.matches);
+    updateSidebar();
+    mobile.addEventListener('change', updateSidebar);
+    return () => mobile.removeEventListener('change', updateSidebar);
+  }, [pathname]);
+
+  useEffect(() => {
     if (pathname === '/admin/login') { setAccess({ path: '', state: 'checking' }); return; }
     let controller: AbortController | undefined;
     function revalidate() {
       controller?.abort();
       const current = new AbortController();
       controller = current;
-      setAccess({ path: pathname, state: 'checking' });
+      // Keep an already-authorized page mounted while rechecking this same route.
+      setAccess(previous => previous.path === pathname && previous.state === 'allowed' ? previous : { path: pathname, state: 'checking' });
       const token = adminToken();
       if (!token) { router.replace('/admin/login'); return; }
       void verifyAdmin(token, current.signal).then(result => {

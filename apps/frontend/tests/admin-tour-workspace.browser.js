@@ -1,0 +1,56 @@
+async page => {
+  const check = (condition, message) => { if (!condition) throw new Error(message); };
+  await page.goto('http://localhost:3000/preview-tour-workspace', { waitUntil: 'domcontentloaded' });
+  await page.setViewportSize({ width: 1660, height: 1200 });
+  const scenes = page.locator('[data-scene-id]');
+  await scenes.first().waitFor();
+  await page.locator('[data-ready="true"]').waitFor();
+  const ids = () => scenes.evaluateAll(items => items.map(item => item.getAttribute('data-scene-id')));
+  await page.getByRole('button', { name: 'Drag Architectural Highlights', exact: true }).dragTo(page.locator('[data-scene-id="scene-1"]'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-scene-id]')[1]?.getAttribute('data-scene-id') === 'scene-4');
+  check((await ids())[1] === 'scene-4', 'Drag reorder failed');
+  check((await ids())[0] === 'scene-0', 'Overview moved');
+  await page.getByText('Mock testing tools', { exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Simulate next save failure' }).check();
+  await page.getByRole('button', { name: 'Save order', exact: true }).click();
+  await page.getByText('Unable to save the order. Your reordered scenes are still available.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByText('Scene order saved in the mock workspace.', { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Scene name', exact: false }).fill('Updated gate');
+  await page.getByRole('button', { name: /Scene 01.*Architectural Highlights/ }).click();
+  await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  check(await page.getByRole('textbox', { name: 'Scene name' }).inputValue() === 'Updated gate', 'Unsaved input lost');
+  await page.getByRole('checkbox', { name: 'Simulate next save failure' }).check();
+  await page.getByRole('button', { name: 'Save scene', exact: true }).click();
+  await page.getByText('Unable to save the scene. Your changes are still available.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByRole('heading', { name: 'Updated gate', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Add scene', exact: false }).click();
+  await page.getByRole('button', { name: 'Save scene', exact: true }).click();
+  await page.getByText('Enter a scene name.', { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Scene name' }).fill('New scene');
+  await page.getByRole('textbox', { name: 'Slug', exact: false }).fill('ngo-mon');
+  await page.getByRole('button', { name: 'Save scene', exact: true }).click();
+  await page.getByText('This slug is already used in this tour.', { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Slug' }).fill('new-scene');
+  await page.getByRole('button', { name: 'Save scene', exact: true }).click();
+  await page.getByRole('heading', { name: 'New scene', exact: true }).waitFor();
+  check(await scenes.count() === 6, 'Create scene failed');
+  await page.getByLabel('Add materials', { exact: true }).setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7B0AAAAASUVORK5CYII=', 'base64') });
+  await page.getByRole('button', { name: 'Save scene', exact: true }).click();
+  check(await page.getByAltText('sample.png', { exact: true }).count() === 1, 'Image preview missing');
+  await page.getByRole('combobox', { name: 'Heritage tour' }).click();
+  await page.getByText('New heritage tour', { exact: true }).click();
+  await page.getByText('No scenes yet. Add the overview to start this tour.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Add scene', exact: false }).click();
+  check(await page.getByRole('textbox', { name: 'Scene name' }).inputValue() === '', 'New form not empty');
+  const responsive = [];
+  for (const width of [320, 375, 767, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, { timeout: 5000 });
+    check(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'Overflow at ' + width);
+    responsive.push(width);
+  }
+  return { dragAndDrop: true, pinnedOverview: true, dirtyGuard: true, saveRetry: true, validation: true, createEdit: true, imagePreview: true, emptyTour: true, responsive };
+}
