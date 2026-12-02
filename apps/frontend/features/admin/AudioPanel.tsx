@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatVttTime,
+  parseVttToCues,
   type AudioTrackItem,
   type TranscriptCueItem,
 } from './content-adapter';
@@ -47,11 +48,37 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 1.5>(1);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const vttFileRef = useRef<HTMLInputElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const active = useMemo(
     () => tracks.find(t => t.id === selectedId) ?? tracks[0] ?? null,
     [tracks, selectedId]
   );
+
+  const playableUrl = Boolean(
+    active?.audio_url && (active.audio_url.startsWith('http') || active.audio_url.startsWith('blob:')),
+  );
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !playableUrl) return;
+    el.playbackRate = speed;
+    el.volume = Math.max(0, Math.min(1, (active?.volume ?? 80) / 100));
+    if (playing) {
+      void el.play().catch(() => setPlaying(false));
+    } else {
+      el.pause();
+    }
+  }, [playing, speed, active?.volume, playableUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (active?.audio_url.startsWith('blob:')) {
+        URL.revokeObjectURL(active.audio_url);
+      }
+    };
+  }, [active?.audio_url]);
 
   const conflicts = useMemo(
     () => (active ? detectCueConflicts(active.cues) : []),
@@ -177,7 +204,11 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
                 style={{ display: 'none' }}
                 onChange={e => {
                   const file = e.target.files?.[0];
-                  if (file) updateTrack({ audio_url: `r2://audio/${file.name}` });
+                  if (file) {
+                    const blobUrl = URL.createObjectURL(file);
+                    updateTrack({ audio_url: blobUrl });
+                    setPlaying(false);
+                  }
                 }}
               />
               <button
@@ -188,6 +219,23 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
                 Replace audio
               </button>
             </div>
+
+            {playableUrl && (
+              <audio
+                ref={audioRef}
+                src={active.audio_url}
+                preload="metadata"
+                onLoadedMetadata={e => {
+                  const dur = Math.ceil(e.currentTarget.duration);
+                  if (Number.isFinite(dur) && dur > 0 && dur !== active.duration_sec) {
+                    updateTrack({ duration_sec: dur });
+                  }
+                }}
+                onTimeUpdate={e => setPlayhead(Number(e.currentTarget.currentTime.toFixed(1)))}
+                onEnded={() => setPlaying(false)}
+                style={{ display: 'none' }}
+              />
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -207,7 +255,17 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
               >
                 {speed}x
               </button>
-              <span style={{ fontSize: 12, color: '#615f57' }}>Âm lượng {active.volume}%</span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#615f57' }}>
+                <span>Volume {active.volume}%</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={active.volume}
+                  onChange={e => updateTrack({ volume: Number(e.target.value) })}
+                  style={{ width: 72 }}
+                />
+              </label>
             </div>
 
             <input
@@ -216,7 +274,11 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
               max={active.duration_sec}
               step={0.5}
               value={playhead}
-              onChange={e => setPlayhead(Number(e.target.value))}
+              onChange={e => {
+                const nextTime = Number(e.target.value);
+                setPlayhead(nextTime);
+                if (audioRef.current && playableUrl) audioRef.current.currentTime = nextTime;
+              }}
               className={styles['timeline-slider']}
             />
           </div>
@@ -247,6 +309,27 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
               </small>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <input
+                ref={vttFileRef}
+                type="file"
+                accept=".vtt,text/vtt"
+                style={{ display: 'none' }}
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  void file.text().then(text => {
+                    const parsed = parseVttToCues(text);
+                    if (parsed.length > 0) updateTrack({ cues: parsed });
+                  });
+                }}
+              />
+              <button
+                type="button"
+                className={`${styles['btn']} ${styles['btn-xs']}`}
+                onClick={() => vttFileRef.current?.click()}
+              >
+                Import VTT
+              </button>
               <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} onClick={exportVtt}>
                 Export VTT
               </button>
