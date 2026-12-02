@@ -85,7 +85,7 @@ class PipelineService:
             KnowledgeDocument.id.in_(document_ids)).with_for_update())).all())
         if len(documents) != len(document_ids):
             raise HTTPException(404, "One or more documents were not found.")
-        bucket = os.environ.get("R2_BUCKET", "")
+        bucket = os.environ.get('R2_KNOWLEDGE_BUCKET') or os.environ.get("R2_BUCKET", "")
         if not bucket:
             raise HTTPException(503, "R2_BUCKET must be configured.")
         snapshots = {}

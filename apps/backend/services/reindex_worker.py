@@ -74,7 +74,7 @@ async def run_next(factory=AsyncSessionLocal, *, storage=None, store=None, embed
             config = PipelineCreate.model_validate({key: job.config_snapshot[key]
                 for key in ("name", "chunking", "embedding", "retrieval")})
             if storage is None:
-                storage = R2Storage()
+                storage = R2Storage(bucket=os.environ.get('R2_KNOWLEDGE_BUCKET') or os.environ.get('R2_BUCKET'))
                 # A long-lived worker creates one SDK client per job. Close
                 # owned clients on success and on every failure path; injected
                 # clients remain the caller's responsibility.

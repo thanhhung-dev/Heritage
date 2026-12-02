@@ -34,7 +34,7 @@ router = APIRouter(prefix='/admin', tags=['Admin knowledge'],
 
 
 def get_storage():
-    return R2Storage()
+    return R2Storage(bucket=os.environ.get('R2_KNOWLEDGE_BUCKET') or os.environ.get('R2_BUCKET'))
 
 
 async def get_db():
