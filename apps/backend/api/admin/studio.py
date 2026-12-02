@@ -2,7 +2,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Response
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
-from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut
+from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut
 from apps.backend.services.admin_studio import StudioService
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
@@ -39,3 +39,16 @@ async def preview(scene_id: Identifier,svc=Depends(service)):
     data = await HeritageService(svc.db).get_content_by_slug(heritage.slug,include_drafts=True)
     content = _content_out(data)
     return {'modelUrl':_model_url(content),'payload':content,'playback':_playback_map(content)}
+
+
+content_router = APIRouter(prefix='/api/admin/heritages',tags=['Admin tour content'])
+
+@content_router.get('/{heritage_id}/content',response_model=HeritageContentOut)
+async def admin_content(heritage_id: Identifier,svc=Depends(service)):
+    from fastapi import HTTPException
+    from apps.backend.api.heritage import _content_out
+    from apps.backend.services.heritageServices import HeritageService
+    from apps.backend.models.heritage import Heritage
+    heritage = await svc.db.get(Heritage,heritage_id)
+    if heritage is None: raise HTTPException(404,'Heritage not found.')
+    return _content_out(await HeritageService(svc.db).get_content_by_slug(heritage.slug,include_drafts=True))

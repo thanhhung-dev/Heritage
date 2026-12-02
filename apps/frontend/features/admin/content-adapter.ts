@@ -1143,150 +1143,28 @@ export async function listTourScenes(
   heritageId: number,
   heritageSlug?: string,
 ): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
-  let content: PublicHeritageContentOut | null = null;
-  try {
-    let slug = heritageSlug;
-    if (!slug) {
-      const publicList = await heritageAdminClient.listPublicHeritages();
-      slug = publicList.find(h => h.id === heritageId)?.slug;
-    }
-    if (slug) {
-      content = await heritageAdminClient.getHeritageContent(slug);
-    }
-  } catch {
-    content = null;
-  }
-
-  const detailById = new Map<number, PublicSceneDetailOut>();
-  if (content) {
-    if (content.overview) detailById.set(content.overview.id, content.overview);
-    for (const s of content.scenes) detailById.set(s.id, s);
-  }
-  const heritageHasModel = Boolean(
-    content?.heritage.exterior_model_url ||
-    content?.heritage.interior_model_url ||
-    content?.heritage.metaverse_model_url,
-  );
-
-  try {
-    const sceneList = await heritageAdminClient.listScenes(heritageId);
-    const items = sceneList.items
-      .filter(row => row.sequence >= 0)
-      .map(row => mapDetailToTourScene(heritageId, row, detailById.get(row.id), heritageHasModel));
-    return { items, source: 'api' };
-  } catch {
-    if (content) {
-      const items = content.scenes
-        .filter(s => s.sequence >= 0)
-        .map(s =>
-          mapDetailToTourScene(
-            heritageId,
-            { id: s.id, sequence: s.sequence, title: s.title, description: s.description },
-            s,
-            heritageHasModel,
-          ),
-        );
-      return { items, source: 'api' };
-    }
-    const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-    if (map[heritageId]) return { items: map[heritageId], source: 'mock' };
-    return { items: INITIAL_MOCK_SCENES[1], source: 'mock' };
-  }
+  const content = await adminApi<PublicHeritageContentOut>(`/heritages/${heritageId}/content`);
+  const heritageHasModel = Boolean(content.heritage.exterior_model_url || content.heritage.interior_model_url || content.heritage.metaverse_model_url);
+  return { source: 'api', items: content.scenes.filter(scene => scene.sequence >= 0).map(scene =>
+    mapDetailToTourScene(heritageId,scene,scene,heritageHasModel)) };
 }
 
-export async function saveTourScene(
-  heritageId: number,
-  scene: Partial<TourSceneItem> & { title: string }
-): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
-  const isNew = !scene.id;
-  try {
-    if (isNew) {
-      await heritageAdminClient.createScene(heritageId, {
-        title: scene.title.trim(),
-        description: scene.description ?? null,
-      });
-    } else {
-      await heritageAdminClient.updateScene(heritageId, scene.id!, {
-        title: scene.title.trim(),
-        description: scene.description ?? null,
-      });
-    }
-    return listTourScenes(heritageId);
-  } catch {
-    const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-    const current = map[heritageId] ?? (await listTourScenes(heritageId)).items;
-    let next: TourSceneItem[];
-    if (isNew) {
-      const nextId = current.reduce((m, s) => Math.max(m, s.id), heritageId * 100) + 1;
-      next = [
-        ...current,
-        {
-          id: nextId,
-          heritage_id: heritageId,
-          sequence: current.length,
-          code: `S${current.length + 1}`,
-          title: scene.title,
-          description: scene.description ?? '',
-          duration_seconds: scene.duration_seconds ?? 30,
-          camera_mode: scene.camera_mode ?? 'ab',
-          camera_path_url: scene.camera_path_url ?? null,
-          instant_move: Boolean(scene.instant_move),
-          has_model: scene.has_model ?? true,
-          hotspot_count: 0,
-          audio_ready: false,
-          transcript_cue_count: 0,
-          status: 'draft',
-          signature: `sig-${nextId}`,
-        },
-      ];
-    } else {
-      next = current.map(item => (item.id === scene.id ? { ...item, ...scene } : item));
-    }
-    writeLocal(STORAGE_KEY_SCENES, { ...map, [heritageId]: next });
-    return { items: next, source: 'mock' };
-  }
+export async function saveTourScene(heritageId: number, scene: Partial<TourSceneItem> & { title: string }): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
+  const payload = { title: scene.title.trim(), description: scene.description ?? null };
+  if (scene.id) await heritageAdminClient.updateScene(heritageId,scene.id,payload);
+  else await heritageAdminClient.createScene(heritageId,payload);
+  return listTourScenes(heritageId);
 }
 
-export async function reorderTourScenes(
-  heritageId: number,
-  orderedScenes: TourSceneItem[],
-  expectedSceneIds?: number[],
-): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
-  const normalized = orderedScenes.map((s, idx) => ({ ...s, sequence: idx, code: `S${idx + 1}` }));
-  try {
-    const currentServerIds =
-      expectedSceneIds ??
-      (await heritageAdminClient.listScenes(heritageId)).items
-        .filter(s => s.sequence >= 0)
-        .map(s => s.id);
-    await heritageAdminClient.reorderScenes(heritageId, {
-      scene_ids: normalized.map(s => s.id),
-      expected_scene_ids: currentServerIds,
-    });
-    return listTourScenes(heritageId);
-  } catch {
-    const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-    writeLocal(STORAGE_KEY_SCENES, { ...map, [heritageId]: normalized });
-    return { items: normalized, source: 'mock' };
-  }
+export async function reorderTourScenes(heritageId: number, scenes: TourSceneItem[], expectedSceneIds?: number[]): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
+  const expected = expectedSceneIds ?? (await heritageAdminClient.listScenes(heritageId)).items.filter(scene => scene.sequence >= 0).map(scene => scene.id);
+  await heritageAdminClient.reorderScenes(heritageId,{ scene_ids: scenes.map(scene => scene.id), expected_scene_ids: expected });
+  return listTourScenes(heritageId);
 }
 
-export async function deleteTourScene(
-  heritageId: number,
-  scene: TourSceneItem
-): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
-  try {
-    await heritageAdminClient.deleteScene(heritageId, scene.id);
-    return listTourScenes(heritageId);
-  } catch {
-    const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-    const current = map[heritageId] ?? [];
-    const next = current
-      .filter(s => s.id !== scene.id)
-      .map((s, idx) => ({ ...s, sequence: idx, code: `S${idx + 1}` }));
-    writeLocal(STORAGE_KEY_SCENES, { ...map, [heritageId]: next });
-    return { items: next, source: 'mock' };
-  }
+export async function deleteTourScene(heritageId: number, scene: TourSceneItem): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
+  await heritageAdminClient.deleteScene(heritageId,scene.id);
+  return listTourScenes(heritageId);
 }
 
 export async function loadStudioSceneBundle(
