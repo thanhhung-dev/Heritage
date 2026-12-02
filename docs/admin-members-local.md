@@ -75,47 +75,51 @@ Responses use `Cache-Control: private, no-store`.
 
 | Method | Route | Result |
 | --- | --- | --- |
-| GET | `/api/admin/members?q=&cursor=&limit=100` | `{items, total, next_cursor}`; account ID cursor, maximum 200 per page |
-| GET | `/api/admin/members/roles` | Actual `{id, name}` role catalog |
-| POST | `/api/admin/members` | 201; `{email, username, password, role_id}` creates an active account |
-| PATCH | `/api/admin/members/{id}` | `{expected_updated_at, role_id?, is_active?, username?, email?}` updates an account; expected timestamp is required but may be NULL for legacy rows |
+| GET | `/api/admin/members?q=&role_id=&status=&offset=0&limit=20&cursor=` | `{items, total, offset, has_more, admin_count, member_count, next_cursor}` (maximum 200 per page; enriches `full_name`, `last_active_at`, `library_scopes`, `setup_required`) |
+| GET | `/api/admin/members/roles` | Actual `{id, name}` role catalog from PostgreSQL `roles` |
+| GET | `/api/admin/members/capabilities` | `{workspace_ready, setup_email, library_permissions, last_active}` |
+| GET | `/api/admin/members/libraries?prefix=` | R2 folder scopes `[{bucket, prefix, label}]` from `R2_KNOWLEDGE_BUCKET` |
+| POST | `/api/admin/members` | 201 `MemberCreateOut`; supports `full_name`, `email`, `role_id`, `library_scopes`, and either `send_setup_email: true` or initial `password` (>= 12 chars); returns `setup_email_status` (`not_requested` \| `sent` \| `failed`) |
+| PATCH | `/api/admin/members/{id}` | `{expected_updated_at, full_name?, email?, username?, role_id?, is_active?, library_scopes?}`; nullable `expected_updated_at` enforces optimistic concurrency |
+| POST | `/api/admin/members/{id}/setup-email` | `{expected_updated_at}` invalidates unused setup tokens, issues a fresh 24h SHA-256 token, and sends `{status: "sent" \| "failed"}` |
+| POST | `/api/auth/setup-password` | Public endpoint `{token, new_password}` (>= 12 chars) consuming the single-use token, setting Argon2 password, and clearing `setup_required` |
+| GET | `/api/member-library/documents` | Lists documents permitted for the signed-in user (filtered by `member_library_grant`, unrestricted for `ADMIN`) |
+| GET | `/api/member-library/documents/{document_id}/download-url` | Returns presigned R2 URL (10 min expiry) if permitted for the signed-in user |
 
 Passwords require at least 12 characters and are stored as Argon2 hashes. API
-responses exclude password hashes and token versions. Duplicate accounts and
-stale updates return 409. Invalid roles/fields return 422. Role/access changes
-increment the token version, permanently invalidating previous sessions even
-after unlocking. An administrator cannot lock or change their own role, and
-serialized mutations protect the last active administrator.
+responses exclude password hashes, raw setup tokens, and token versions.
+Duplicate accounts and stale updates return 409. Invalid roles/fields/paths
+return 422. Role, library grant, or access changes increment `token_version`,
+permanently invalidating previous sessions even after unlocking. An administrator
+cannot lock or change their own role, and serialized mutations (`pg_advisory_xact_lock`
+on PostgreSQL) protect the last active administrator.
 
-The create form supplies an initial password. Setup emails, folder-level grants,
-and account deletion are not part of this contract.
+## Rollout checklist for `https://dev-api.worldheritagea.tech/api`
+
+Until the updated backend is deployed to the server hosting
+`https://dev-api.worldheritagea.tech/api`, `/admin/members` will honestly report
+404 missing-endpoint errors without substituting mock or local accounts.
+
+1. Deploy backend code from branch `feat/admin-tours-di-san-fe`.
+2. Run the additive SQL migration on PostgreSQL (preserving existing `account` and `roles` rows):
+   `apps/backend/migrations/2026-12-01_member_workspace.sql` (`member_workspace`, `member_library_grant`, `member_setup_token`).
+3. Configure server environment variables for full Figma functionality:
+   - `FRONTEND_URL=https://<your-frontend-origin>` (used for `/setup-password?token=...` links)
+   - `R2_KNOWLEDGE_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, optional `MEMBER_LIBRARY_ROOT_PREFIX`
+   - SMTP credentials (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SENDER_EMAIL`) for setup invitation emails
 
 ## Schema and checks
 
-With explicit user approval, the existing additive migrations
-`2026-11-19_account_token_version.sql` and `2026-11-17_revoked_access_token.sql`
-were applied to the local `heritagegraph` database on 2026-12-01. Account count
-remained 14 before and after. A subsequent read-only call through the Members
-service returned all 14 active accounts and the two existing roles.
-
 ```powershell
-& 'C:/Capstone 1/.venv/Scripts/python.exe' -m unittest apps.backend.tests.test_admin_members
+& 'C:/Capstone 1/.venv/Scripts/python.exe' -m unittest apps.backend.tests.test_admin_members apps.backend.tests.test_member_workspace
+apps\frontend\node_modules\.bin\tsx.cmd --tsconfig apps/frontend/tsconfig.json --test apps/frontend/tests/admin-workspace.test.ts apps/frontend/tests/admin-members.test.ts
+apps\frontend\node_modules\.bin\tsc.cmd --noEmit -p apps\frontend\tsconfig.json
 ```
 
-These seven tests use isolated SQLite storage, real password hashing, and ordinary
-login requests. They cover authorization, response privacy, pagination, creation,
-duplicate/invalid input, session invalidation, stale writes and self-protection.
-Existing real account records are not used for mutation tests.
-
-Frontend validation: TypeScript, lint, and the 11 Admin gate/middleware/session/
-workspace tests passed. The broader backend auth run passed 30 of 31 tests; its
-full-application import check is blocked by the environment's missing `redis`
-package, outside the lightweight Members entry point.
-
-An isolated Chrome run against the actual auth/Members routers and SQLite test
-database also passed: Admin sign-in, create account, lock, reload persistence,
-unlock, role assignment, and username/email search. At a 390px viewport the page
-had no horizontal overflow (the account table scrolls inside its container).
+Verified locally:
+- **Backend**: `apps.backend.tests.test_admin_members` and `apps.backend.tests.test_member_workspace` — 12/12 tests passed in 5.833s with isolated SQLite, mocked R2 catalog/presign, mocked SMTP setup-link delivery, SHA-256 single-use token consumption, replay protection, resend invalidation, and `last_active_at` sign-in recording.
+- **Frontend tests**: `apps/frontend/tests/admin-workspace.test.ts` and `apps/frontend/tests/admin-members.test.ts` — 9/9 tests passed in 480ms.
+- **TypeScript**: `tsc --noEmit -p apps/frontend/tsconfig.json` exited with code 0 (zero errors).
 
 ## User-requested local administrator
 
