@@ -6,15 +6,16 @@ import AudioPanel, { detectCueConflicts, serializeCuesToVtt } from './AudioPanel
 import {
   listHeritages,
   listTourScenes,
-  loadStudioSceneBundle,
-  saveStudioSceneBundle,
   type AudioTrackItem,
   type DataSourceMode,
   type HeritageAdminItem,
   type StudioSceneBundle,
   type TourSceneItem,
+  createDefaultStudioBundle,
+  parseVttToCues,
 } from './content-adapter';
 import { heritageAdminClient } from './heritages/client';
+import { audioClient, type SceneAudio } from './heritages/audio-client';
 import styles from './studio/studio.module.css';
 
 export default function AudioTranscriptPage() {
@@ -27,15 +28,30 @@ export default function AudioTranscriptPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [audioState, setAudioState] = useState<SceneAudio | null>(null);
+
+  async function applyAudio(state: SceneAudio) {
+    const tracks = await Promise.all(state.tracks.map(async track => {
+      const text = track.captions_url ? await heritageAdminClient.fetchVttText(track.captions_url) : null;
+      if (track.captions_url && text === null) throw new Error('Cannot load existing captions. Retry before editing.');
+      const cues = text ? parseVttToCues(text) : [];
+      return { ...track, scene_id: state.scene_id, narrator_name: track.voice.name, language: 'vi',
+        audio_url: track.audio_url ?? '', captions_url: track.captions_url ?? '', bubble_text: track.bubble_text ?? '',
+        volume: 85, duration_sec: Math.max(30, ...cues.map(cue => cue.end_sec)), cues };
+    }));
+    return { ...createDefaultStudioBundle(state.scene_id), audioTracks: tracks };
+  }
 
   const loadHeritageList = useCallback(async () => {
     setLoading(true);
+    try {
     const res = await listHeritages();
     setHeritages(res.items);
     setSource(res.source);
     const firstId = res.items[0]?.id ?? 1;
     setSelectedHeritageId(prev => (res.items.some(h => h.id === prev) ? prev : firstId));
-    setLoading(false);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Unable to load heritages.'); }
+    finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -51,10 +67,8 @@ export default function AudioTranscriptPage() {
       setScenes(res.items);
       const firstScene = res.items[0]?.id ?? null;
       setSelectedSceneId(prev => (res.items.some(s => s.id === prev) ? prev : firstScene));
-    });
-    return () => {
-      active = false;
-    };
+    }).catch(error => { if (active) { setScenes([]); setSelectedSceneId(null); setNotice(String(error)); } });
+    return () => { active = false; };
   }, [heritages, selectedHeritageId]);
 
   useEffect(() => {
@@ -64,11 +78,12 @@ export default function AudioTranscriptPage() {
     }
     let active = true;
     setNotice('');
-    void loadStudioSceneBundle(selectedSceneId).then(res => {
-      if (!active) return;
-      setBundle(res.bundle);
-      setSource(res.source);
-    });
+    setBundle(null);
+    setAudioState(null);
+    void audioClient.get(selectedSceneId).then(async state => {
+      const next = await applyAudio(state);
+      if (active) { setBundle(next); setAudioState(state); setSource('api'); }
+    }).catch(error => { if (active) setNotice(error instanceof Error ? error.message : 'Cannot load scene audio.'); });
     return () => {
       active = false;
     };
@@ -81,33 +96,20 @@ export default function AudioTranscriptPage() {
 
   async function handleSave() {
     if (!selectedSceneId || !bundle || saving) return;
-    const activeTrack = bundle.audioTracks[0];
-    if (activeTrack && detectCueConflicts(activeTrack.cues).length > 0) {
-      setNotice('Cần xử lý các xung đột thời gian giữa các Cue trước khi lưu.');
-      return;
+    if (!audioState) return;
+    if (bundle.audioTracks.some(track => detectCueConflicts(track.cues).length > 0)) {
+      setNotice('Resolve caption timing conflicts before saving.'); return;
     }
-    setSaving(true);
-    setNotice('');
+    setSaving(true); setNotice('');
     try {
-      await saveStudioSceneBundle(selectedSceneId, bundle);
-      if (activeTrack) {
-        try {
-          await heritageAdminClient.saveSceneVoiceClip(selectedSceneId, activeTrack.id || null, {
-            voice_id: activeTrack.voice_id,
-            audio_url: activeTrack.audio_url || null,
-            captions_url: activeTrack.captions_url || null,
-            bubble_text: activeTrack.bubble_text || null,
-            sort_order: activeTrack.sort_order,
-            vtt_content: serializeCuesToVtt(activeTrack.cues),
-          });
-          setNotice('Đã đồng bộ Audio & WebVTT cues lên Backend API.');
-        } catch {
-          setNotice('Đã lưu bản nháp Audio & Transcript (sẵn sàng đồng bộ khi BE bật endpoint voice-clips).');
-        }
-      }
-    } finally {
-      setSaving(false);
-    }
+      const state = await audioClient.save(selectedSceneId, audioState.signature, bundle.audioTracks, serializeCuesToVtt);
+      setAudioState(state);
+      const next = await applyAudio(state);
+      setBundle(next);
+      setNotice('Audio and captions saved to the database and R2.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Audio save failed. Your edits remain open.');
+    } finally { setSaving(false); }
   }
 
   const activeHeritage = heritages.find(h => h.id === selectedHeritageId) ?? null;
@@ -193,6 +195,7 @@ export default function AudioTranscriptPage() {
           sceneId={selectedSceneId}
           heritageId={selectedHeritageId}
           tracks={bundle.audioTracks}
+          voices={audioState?.voices}
           onChange={handleTracksChange}
         />
       )}
