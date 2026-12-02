@@ -114,6 +114,7 @@ class DevelopmentAnswerTests(unittest.IsolatedAsyncioTestCase):
 
 class LocalFallbackPersistenceTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.fixture = persistence_tests.ChatConversationTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)

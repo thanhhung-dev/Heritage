@@ -58,6 +58,7 @@ export function useConversationSession({
   const visibleMessages = useRef(messages);
   const heritageId = context.heritage_id;
   const areaId = context.active_area_id;
+  const sceneId = context.tour_context?.scene_id;
   const isOwner = useCallback(() => persistTour
     ? getAccessToken() === ownerToken : getConversationAccountId() === owner,
   [owner, ownerToken, persistTour]);
@@ -96,12 +97,12 @@ export function useConversationSession({
       if (!persistTour) return;
       if (owner) {
         if (!heritageId || !areaId) throw new Error("Tour chưa có danh tính hợp lệ để khôi phục chat.");
-        const saved = await getCurrentConversation(heritageId, areaId, controller.signal);
+        const saved = await getCurrentConversation(heritageId, areaId, controller.signal, sceneId);
         if (!current()) return;
         if (saved) {
           const history = await getConversationHistory(saved.id, controller.signal, { latest: true });
           if (!current()) return;
-          if (history.activeAreaId !== areaId) throw new Error("Lịch sử không khớp tour đang mở.");
+          if (history.activeAreaId !== areaId || (sceneId !== undefined && history.sceneId !== sceneId)) throw new Error("Lịch sử không khớp cảnh đang mở.");
           conversationId.current = saved.id;
           showMessages(history.messages);
           setBefore(history.hasMore ? history.before : null);
@@ -125,7 +126,7 @@ export function useConversationSession({
     } finally {
       if (pending.current === controller) { pending.current = null; setRestoring(false); }
     }
-  }, [areaId, heritageId, initialMessages, isOwner, owner, persistTour, scope, showMessages, storageWarning]);
+  }, [areaId, heritageId, sceneId, initialMessages, isOwner, owner, persistTour, scope, showMessages, storageWarning]);
 
   const startNewConversation = useCallback(async () => {
     pending.current?.abort();

@@ -15,18 +15,21 @@ from apps.backend.ai.answering.conversation import (
     dialogue_turns, is_social_turn, prior_user_questions, related_follow_ups, rewrite_followup,
     visible_answer,
 )
-from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse
-from apps.backend.common.config import chat_timeout_seconds
+from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
+from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.core.llm import generate_response, get_generation_details
 from apps.backend.core.observability import correlation_id, observe_grounded_qa, rag_observation
 from apps.backend.core.search import PassageStore, SearchError
 from apps.backend.services.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
 from apps.backend.services.tour_chat import TourChatError, answer_in_area
+from apps.backend.services.tour_suggestions import suggest_tour_questions
 from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
+from apps.backend.services.web_research import WEB_LABEL, research_heritage, web_search_requested
 
 log = logging.getLogger(__name__)
 router = APIRouter(lifespan=answer_cache_lifespan)
@@ -35,6 +38,36 @@ router = APIRouter(lifespan=answer_cache_lifespan)
 async def get_repository():
     async with PassageStore() as store:
         yield PassageRepository(store)
+
+
+@router.post("/chat/suggestions", response_model=ChatSuggestionsResponse)
+async def chat_suggestions(
+    req: ChatRequest, request: Request, repository: PassageRepository = Depends(get_repository),
+):
+    """Generate optional opening chips from server-validated tour evidence."""
+    if req.active_area_id is None or req.heritage_id is None or req.tour_context is None:
+        raise HTTPException(422, "Gợi ý tham quan cần đầy đủ ngữ cảnh tour.")
+    reply_context = await validated_tour_context(req)
+    if reply_context is None:
+        raise HTTPException(422, "Không thể xác minh ngữ cảnh tham quan.")
+    try:
+        async with abort_llama_on_disconnect(request):
+            suggestions = await asyncio.wait_for(
+                suggest_tour_questions(
+                    request=req,
+                    repository=repository,
+                    reply_context=reply_context,
+                    area_id=req.active_area_id,
+                    generate=generate_response,
+                    generation_details=get_generation_details,
+                    answer_cache=getattr(request.app.state, "answer_cache", None),
+                    timeout=min(chat_timeout_seconds(), 8.0),
+                ),
+                timeout=min(chat_timeout_seconds(), 8.5),
+            )
+    except TimeoutError:
+        suggestions = []
+    return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 
 
 @router.post("/chat", response_model=ChatResponse, responses={
@@ -137,6 +170,13 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
             ))
         except TourChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None
+    if not chat_requires_sources():
+        try:
+            return ChatResponse(**await answer_as_companion(
+                req, generate_response, get_generation_details, on_status=on_status, repository=repository,
+            ))
+        except CompanionChatError as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from None
     started = time.perf_counter()
     question = req.message.strip()
     if not question:
@@ -184,6 +224,13 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
             answer_type="suggestion",
         )
     missing = "Tôi không tìm thấy bằng chứng phù hợp trong dữ liệu hiện có."
+    research = await research_heritage(
+        asked, "", (), area_id="", context="\n\n".join(item.text for item in result.evidence)[:4800],
+        focus="", generate=generate_response, generation_details=get_generation_details,
+        on_status=on_status, force=web_search_requested(question),
+    )
+    if research.evidence:
+        result = PassageSearch(result.query, [*research.evidence, *result.evidence], result.graph_context)
     if not result.evidence:
         return ChatResponse(
             answer=missing, sources=[], resolution_status="not_found", answer_type="insufficient_evidence",
@@ -250,7 +297,8 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
     )
     correction = query.corrections[0] if query.corrections and selected else {}
     return ChatResponse(
-        answer=visible_answer(parsed.answer), sources=[item.to_source() for item in selected],
+        answer=(WEB_LABEL + "\n\n" if any(item.to_source().get("source_type") == "web" for item in selected) else "")
+            + visible_answer(parsed.answer), sources=[item.to_source() for item in selected],
         corrected_from=correction.get("original", ""),
         corrected_to=correction.get("suggested", ""),
         intent=",".join(sorted(query.intent)) if selected else "",

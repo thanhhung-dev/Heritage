@@ -163,7 +163,10 @@ class PassageStore:
         if result.get('failures') or result.get('version_conflicts'):
             raise SearchError('Không xóa hết chunk cũ; cần kiểm tra và chạy lại reindex.')
 
-    async def search(self, question, vector, limit=20):
+    async def search(self, question, vector, limit=20, *, active_area_id=None, artifact_key=None,
+                     passage_ids=None):
+        if passage_ids is not None and not passage_ids:
+            return []
         threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
         if not math.isfinite(threshold) or not 0 <= threshold <= 1:
             raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')

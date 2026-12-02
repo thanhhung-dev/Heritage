@@ -35,6 +35,7 @@ from apps.backend.core.observability import (
 
 class ObservabilityTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.client = TestClient(app)
 
     def test_rag_trace_groups_children_and_enforces_capture_mode(self) -> None:

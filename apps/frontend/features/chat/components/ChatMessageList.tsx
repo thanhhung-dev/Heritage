@@ -1,13 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useId, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { ChatSourceLinks } from "@/features/chat/components/ChatSourceLinks";
 import { ChatMarkdown } from "@/features/chat/components/ChatMarkdown";
 import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
-import type { Source } from "@/features/chat/types";
 import type { ChatOverlayMessage, ChatOverlaySuggestion } from "@/features/chat/types/chatOverlay";
 import type { ChatProgressStage } from "@/services/chatService";
-import { safeSourceUrl } from "@/lib/safe-source-url";
 import styles from "@/features/chat/chat-overlay.module.css";
 
 interface ChatMessageListProps {
@@ -20,59 +19,6 @@ interface ChatMessageListProps {
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
   fallbackSuggestions?: readonly ChatOverlaySuggestion[];
-}
-
-function SourceLink({ url, source }: { url: string; source: Source }) {
-  const [iconFailed, setIconFailed] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const previewId = useId();
-  const website = new URL(url);
-  const hostname = website.hostname.replace(/^www\./, "");
-  const title = source.doc?.trim() || source.heading?.trim() || hostname;
-  const label = `${title} — ${hostname}${source.source_type === "web" ? " — Nguồn web chưa được thẩm định" : ""}`;
-
-  return (
-    <a className={styles.sourceLink} href={url} target="_blank" rel="noopener noreferrer"
-      aria-label={`${label} (mở trong tab mới)`} aria-describedby={previewOpen ? previewId : undefined}
-      onMouseEnter={() => setPreviewOpen(true)} onMouseLeave={() => setPreviewOpen(false)}
-      onFocus={() => setPreviewOpen(true)} onBlur={() => setPreviewOpen(false)}
-      onKeyDown={(event) => { if (event.key === "Escape") setPreviewOpen(false); }}>
-      <span className={styles.sourceIcon} aria-hidden="true">
-        <span className={styles.sourceInitial}>{hostname.charAt(0).toUpperCase()}</span>
-        {!iconFailed && (
-          // Favicons come directly from the cited website and need no image optimization.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img className={styles.sourceFavicon} src={`${website.origin}/favicon.ico`} alt=""
-            width={14} height={14} loading="lazy" referrerPolicy="no-referrer"
-            onError={() => setIconFailed(true)} />
-        )}
-      </span>
-      <span className={styles.sourceTitle}>{title}</span>
-      {previewOpen && <span className={styles.sourcePreview} id={previewId} role="tooltip">
-        <strong>{title}</strong>
-        <span>{hostname}</span>
-        {source.source_type === "web" && <span>Nguồn web chưa được thẩm định</span>}
-      </span>}
-    </a>
-  );
-}
-
-function SourceLinks({ sources }: { sources: Source[] }) {
-  const urls = new Set<string>();
-  const links = sources.flatMap((source) => {
-    if (source.source_type !== "web") return [];
-    const url = safeSourceUrl(source.url);
-    if (!url || urls.has(url)) return [];
-    urls.add(url);
-    return [{ url, source }];
-  });
-
-  if (!links.length) return null;
-  return (
-    <span className={styles.sourceLinks} role="group" aria-label="Nguồn của câu trả lời">
-      {links.map(({ url, source }) => <SourceLink key={url} url={url} source={source} />)}
-    </span>
-  );
 }
 
 export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [], hasOlder, loadingOlder, onLoadOlder }: ChatMessageListProps) {
@@ -114,7 +60,7 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
             <div className={styles.messageText}>
               {message.role === "assistant" ? (
                 <ChatMarkdown content={message.content} animate={message.id !== "mila-welcome"}
-                  trailing={message.sources?.length ? <SourceLinks sources={message.sources} /> : undefined} />
+                  trailing={message.sources?.length ? <ChatSourceLinks sources={message.sources.filter((source) => source.source_type === "web")} iconOnly /> : undefined} />
               ) : (
                 <p>{message.content}</p>
               )}

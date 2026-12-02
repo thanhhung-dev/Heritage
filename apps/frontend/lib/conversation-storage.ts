@@ -13,6 +13,11 @@ export interface GuestConversation {
   messages: Message[];
 }
 
+/** Scene identity is independent of selected point, mode and camera position. */
+export function sceneConversationScope(heritageId: number, areaId: string, sceneKey: string): string {
+  return `tour:${heritageId}:${areaId}:scene:${sceneKey}`;
+}
+
 export function guestConversationKey(scope: string): string {
   return `${GUEST_PREFIX}${encodeURIComponent(scope)}`;
 }

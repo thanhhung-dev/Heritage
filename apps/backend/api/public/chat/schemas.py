@@ -147,7 +147,7 @@ class ChatOutcome(BaseModel):
     resolution_status: str | None = None
     answer_type: str | None = Field(default=None, description=(
         "answered, conversation, insufficient_evidence, out_of_scope hoặc suggestion. "
-        "Chỉ answered có sources; conversation không yêu cầu bằng chứng lịch sử."
+        "Chỉ answered có sources; conversation gồm hội thoại và kiến thức model chưa kiểm chứng, không kèm nguồn."
     ))
     abstained: bool = False
     abstention_reason: Literal["insufficient_evidence", "out_of_scope", "service_unavailable"] | None = None
@@ -173,6 +173,14 @@ class ChatResponse(ChatOutcome):
         "Nguồn đã dùng trong câu trả lời. Nguồn web bổ sung có source_type=web, "
         "verification_status=unreviewed; không phải passage KB đã thẩm định."
     ))
+
+
+class ChatSuggestionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    active_area_id: str
+    suggestions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=3,
+    )
 
 
 class MessageCitationResponse(BaseModel):
@@ -201,6 +209,7 @@ class ChatMessageResponse(ChatOutcome):
 
 
 class ConversationResponse(BaseModel):
+    scene_id: int | None = None
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     account_id: int | None

@@ -11,6 +11,7 @@ from apps.backend.tests.test_opensearch import vectors
 
 class ChatGraphRagTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.row = {'id': '42', 'text': 'Chùa Thiên Mụ được dựng năm 1601.',
                     'object_key': 'raw/temple.pdf', 'content_hash': 'h42', 'bucket': 'knowledge'}
         self.source = {k: self.row[k] for k in ('object_key', 'content_hash', 'bucket')}

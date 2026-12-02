@@ -68,6 +68,7 @@ class AsyncTestSession:
 
 class ChatConversationTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         self.enterContext(patch.dict(os.environ, {
             "LANGFUSE_ENABLED": "false", "OTEL_TRACING_ENABLED": "false", "APP_ENVIRONMENT": "test",
             "JWT_SECRET_KEY": secrets.token_urlsafe(48), "JWT_ISSUER": "", "JWT_AUDIENCE": "",
@@ -120,6 +121,8 @@ class ChatConversationTests(unittest.TestCase):
             ])
             connection.execute(scenes.insert(), [
                 {"id": 100, "heritage_id": 10, "sequence": 2, "title": "Cảnh Thiên Mụ"},
+                {"id": 101, "heritage_id": 10, "sequence": 0, "title": "Cảnh thứ hai"},
+                {"id": 102, "heritage_id": 11, "sequence": 0, "title": "Cảnh di sản khác"},
             ])
 
         self.source = {
@@ -170,10 +173,22 @@ class ChatConversationTests(unittest.TestCase):
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
     def test_answer_cache_hit_keeps_account_ids_auth_history_and_commits_separate(self):
+        from fastapi import HTTPException
+
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
         from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.services.tour_guide import resolve_tour_context
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory
+
+        async def validate(request):
+            database = AsyncTestSession(self.engine)
+            try:
+                return await resolve_tour_context(request, database)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            finally:
+                database.session.close()
 
         redis = RedisMemory()
         store = RedisAnswerStore(redis, revision="test-http")
@@ -211,16 +226,26 @@ class ChatConversationTests(unittest.TestCase):
                 **payload, "conversation_id": first.json()["conversation_id"],
             })
             self.assertEqual(denied.status_code, 403, denied.text)
-            guest = client.post("/api/chat", json=payload)
-            self.assertEqual(guest.status_code, 200, guest.text)
-            self.assertEqual(guest.json()["answer"], first.json()["answer"])
+            # Use relational validation after the successful writes. Independent
+            # sessions must not share SQLite's single connection during a write.
+            with patch.object(chat_api, "validated_tour_context", side_effect=validate):
+                guest = client.post("/api/chat", json=payload)
+                self.assertEqual(guest.status_code, 200, guest.text)
+                self.assertEqual(guest.json()["answer"], first.json()["answer"])
+                # A warm answer cannot authorize a forged scene or draft tour.
+                for path, headers in (("/api/chat", {}), ("/api/chat/message", self.headers())):
+                    invalid = client.post(path, headers=headers, json={**payload, "tour_context": {"scene_id": 999}})
+                    self.assertEqual(invalid.status_code, 422, invalid.text)
+                unpublished = client.post("/api/chat", json={**payload, "heritage_id": 11})
+                self.assertEqual(unpublished.status_code, 422, unpublished.text)
             self.assertEqual(self.counts(), (2, 4, 2))
             if "/api/chat/stream" in client.app.openapi()["paths"]:
                 stream = client.post("/api/chat/stream", json=payload)
                 self.assertIn('"type": "result"', stream.text)
                 self.assertNotIn('"stage": "synthesizing"', stream.text)
-            with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")):
+            with patch.object(AsyncTestSession, "commit", side_effect=SQLAlchemyError("offline")) as commit:
                 failed = client.post("/api/chat/message/stream", headers=self.headers(2), json={**payload, "start_new": True})
+            commit.assert_awaited_once()
             self.assertIn('"type": "error"', failed.text)
             self.assertNotIn('"type": "result"', failed.text)
             self.assertEqual(self.counts(), (2, 4, 2))
@@ -234,6 +259,102 @@ class ChatConversationTests(unittest.TestCase):
             self.assertEqual(later.status_code, 201, later.text)
             self.assertEqual(later.json()["answer"], "Tư liệu ghi chùa được dựng năm 1601.")
         self.assertTrue(redis.closed)
+
+    def test_scene_sessions_restore_independently_and_reject_cross_scene_appends(self):
+        from apps.backend.schemas.chat import ChatAnswer, TourChatMessageCreate
+
+        observed = []
+
+        async def exercise():
+            db = AsyncTestSession(self.engine)
+            service = conversation_service.ConversationService(db)
+
+            async def answer(request, history):
+                observed.append((request.tour_context.scene_id, [item.content for item in history]))
+                return ChatAnswer(answer="Phản hồi thử", answer_type="conversation", sources=[])
+
+            def request(scene_id, **extra):
+                return TourChatMessageCreate(message="hi " + str(scene_id), heritage_id=10,
+                    active_area_id="chua-thien-mu", tour_context={"scene_id": scene_id}, **extra)
+
+            try:
+                first = await service.send(request(100), 1, answer)
+                second = await service.send(request(101), 1, answer)
+                self.assertNotEqual(first.conversation_id, second.conversation_id)
+                # A -> B -> A -> B resumes each scene without client conversation IDs.
+                again_a = await service.send(request(100), 1, answer)
+                again_b = await service.send(request(101), 1, answer)
+                self.assertEqual(again_a.conversation_id, first.conversation_id)
+                self.assertEqual(again_b.conversation_id, second.conversation_id)
+                self.assertEqual(observed[0][1], [])
+                self.assertEqual(observed[1][1], [])
+                self.assertIn("hi 100", observed[2][1])
+                self.assertNotIn("hi 101", observed[2][1])
+                self.assertIn("hi 101", observed[3][1])
+                self.assertNotIn("hi 100", observed[3][1])
+
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(101, conversation_id=first.conversation_id), 1, answer)
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(102), 1, answer)
+                with self.assertRaises(conversation_service.ChatServiceError):
+                    await service.send(request(100, conversation_id=first.conversation_id), 2, answer)
+
+                async def fail(*args):
+                    raise RuntimeError("provider offline")
+                with self.assertRaises(RuntimeError):
+                    await service.send(request(100, start_new=True), 1, fail)
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 100)).id, first.conversation_id)
+                replacement = await service.send(request(100, start_new=True), 1, answer)
+                self.assertNotEqual(replacement.conversation_id, first.conversation_id)
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 101)).id, second.conversation_id)
+                await service.delete_conversation(replacement.conversation_id, 1)
+                self.assertIsNone(await service.get_current(1, 10, "chua-thien-mu", 100))
+                self.assertEqual((await service.get_current(1, 10, "chua-thien-mu", 101)).id, second.conversation_id)
+                return str(second.conversation_id)
+            finally:
+                db.session.close()
+
+        cid = asyncio.run(exercise())
+        path = "/api/chat/conversations/current?heritage_id=10&active_area_id=chua-thien-mu"
+        restored = self.client.get(path + "&scene_id=101", headers=self.headers())
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["conversation"]["id"], cid)
+        self.assertEqual(restored.json()["conversation"]["scene_id"], 101)
+        self.assertEqual(self.client.get(path + "&scene_id=100", headers=self.headers()).json(), {"conversation": None})
+        self.assertEqual(self.client.get(path + "&scene_id=101", headers=self.headers(2)).json(), {"conversation": None})
+        self.assertEqual(self.client.get(path + "&scene_id=102", headers=self.headers()).status_code, 400)
+        self.assertEqual(self.client.get(path + "&scene_id=0", headers=self.headers()).status_code, 422)
+        self.assertEqual(self.client.get(path + "&scene_id=101").status_code, 401)
+        history = self.client.get(f"/api/chat/conversations/{cid}/messages", headers=self.headers()).json()
+        self.assertEqual(history["scene_id"], 101)
+        self.assertEqual(history["total_messages"], 4)
+        self.assertEqual(self.client.get(path, headers=self.headers()).json(), {"conversation": None})
+
+    def test_companion_answers_without_sources_are_persisted_and_restored(self):
+        with patch.dict(os.environ, {"CHAT_REQUIRE_SOURCES": "false"}):
+            self.generate.return_value = json.dumps({
+                "answer_type": "conversation", "answer": "Mình có thể trò chuyện với bạn.", "source_ids": [],
+            })
+            response = self.client.post("/api/chat/message", headers=self.headers(), json={"message": "Kể chuyện vui đi"})
+            self.assertEqual(response.status_code, 201, response.text)
+            data = response.json()
+            self.assertEqual(data["answer_type"], "conversation")
+            self.assertEqual(data["resolution_status"], "unverified")
+            self.assertEqual(data["sources"], [])
+            self.assertEqual(self.counts(), (1, 2, 0))
+            restored = self.client.get(f"/api/chat/conversations/{data['conversation_id']}/messages", headers=self.headers())
+            self.assertEqual(restored.status_code, 200, restored.text)
+            assistant = restored.json()["messages"][-1]
+            self.assertEqual(assistant["content"], data["answer"])
+            self.assertEqual(assistant["answer_type"], "conversation")
+            self.assertEqual(assistant["sources"], [])
+            again = self.client.post("/api/chat/message", headers=self.headers(), json={
+                "message": "Nói tiếp đi", "conversation_id": data["conversation_id"],
+            })
+            self.assertEqual(again.status_code, 201, again.text)
+            self.assertEqual(again.json()["conversation_id"], data["conversation_id"])
+            self.assertEqual(self.counts(), (1, 4, 0))
 
     def test_current_is_read_only_and_stream_reuses_server_history_across_clients(self):
         path = "/api/chat/conversations/current?heritage_id=10&active_area_id=thien-mu-pagoda"

@@ -1,17 +1,21 @@
 # Hội thoại và bộ nhớ AI — MVP HeritageGraph
 
-MVP giữ một hội thoại đang tiếp tục cho mỗi tour: tài khoản lưu trong PostgreSQL, khách lưu trên trình duyệt. Đợt 0–2 chỉ triển khai lưu/khôi phục; tóm tắt phần cũ kết hợp lượt gần nhất là thiết kế cho giai đoạn sau, chưa được bật.
+MVP giữ một hội thoại đang tiếp tục cho mỗi cảnh trong tour: tài khoản lưu trong PostgreSQL, khách lưu trên trình duyệt. Đợt 0–2 chỉ triển khai lưu/khôi phục; tóm tắt phần cũ kết hợp lượt gần nhất là thiết kế cho giai đoạn sau, chưa được bật.
 
 Ngày tổng hợp: 30/11/2026. Nguồn quyết định: [phiên vấn đáp về hội thoại](https://ampcode.com/threads/T-01a22d5c-47aa-7791-83f5-f615dbb221d7).
 
 **Trạng thái:** đã triển khai source cục bộ bước 0–2 và kiểm thử API/service trong môi trường cô lập: 56/58 test backend qua, hai lỗi test có sẵn đã tái hiện trên code gốc; kiểm tra concurrency/rollback trên PostgreSQL tạm qua. Chưa nghiệm thu triển khai thật, chưa chạy migration, chưa làm summary, chưa commit/push/deploy. Chi tiết tại mục 7.
 
+> **Thay đổi yêu cầu ngày 01/12/2026:** `/content/lang-tu-duc/s0` và `/content/lang-tu-duc/s2` có phiên chat riêng. Chuyển cảnh khôi phục phiên của cảnh đích; cảnh chưa chat hiển thị trống. Quyết định này thay thế yêu cầu chia theo tour và giữ chung chat khi đổi scene trong các ghi chép triển khai cũ bên dưới. Đổi mode/điểm tương tác trong cùng cảnh vẫn giữ phiên. Lịch sử tour cũ không có danh tính cảnh được giữ nguyên, không tự gán vào một cảnh bất kỳ.
+>
+> Source đã thêm phạm vi scene cho khách và tài khoản. Tài khoản cần backend mới và migration `20261201_scene_conversations`; chưa chạy migration hoặc nghiệm thu trên server thật.
+
 ## 1. Những quyết định đã thống nhất
 
 | Nội dung | Quyết định |
 | --- | --- |
-| Đơn vị hội thoại | Mỗi tour một hội thoại riêng; A → B → A mở lại hội thoại A. |
-| Đổi cảnh trong cùng tour | Tiếp tục hội thoại, không reset chỉ vì đổi cảnh. |
+| Đơn vị hội thoại | Mỗi cảnh trong mỗi tour một hội thoại riêng; s0 → s2 → s0 khôi phục chat s0, quay lại s2 khôi phục chat s2. |
+| Đổi cảnh trong cùng tour | Đổi sang phiên của cảnh đích; cảnh chưa có lịch sử hiển thị chat trống. |
 | Tài khoản đã đăng nhập | Lưu DB; cùng tài khoản có thể mở lại trên thiết bị khác. |
 | Khách chưa đăng nhập | Lưu lịch sử trên trình duyệt đang dùng; không hứa đồng bộ thiết bị. |
 | Khách đăng nhập | Bỏ ngữ cảnh chat khách khỏi phiên đang hiển thị; chuyển sang hội thoại của tài khoản ở tour đó. Không import hoặc gộp chat khách. |
@@ -61,7 +65,7 @@ Chưa xác minh schema/migration đã tồn tại trong DB runtime hoặc chức
 ### Tài khoản: DB là nguồn chuẩn
 
 - Tái sử dụng bảng hội thoại và tin nhắn hiện có; không tạo hệ thống session thứ hai chỉ để đổi tên.
-- Phân tách hội thoại bằng chủ sở hữu và danh tính tour chuẩn do backend xác minh. Scene là ngữ cảnh từng lượt, không phải khóa chia hội thoại.
+- Phân tách hội thoại bằng chủ sở hữu và danh tính tour chuẩn do backend xác minh. Scene là một phần khóa chia hội thoại; backend xác minh scene thuộc đúng di sản.
 - Khi vào tour, backend tìm hội thoại hiện hành của tài khoản tại tour đó. Không phụ thuộc ID trong localStorage để tìm lại chat trên thiết bị mới.
 - Nếu người dùng chủ động bắt đầu hội thoại mới, hội thoại đó trở thành hội thoại hiện hành của tour. MVP chưa cần giao diện chọn nhiều hội thoại cũ.
 - Lưu nội dung gốc, citation và metadata phản hồi cần thiết để khôi phục đúng UI. Hiển thị lịch sử có phân trang, không tải toàn bộ vô hạn.
@@ -339,7 +343,7 @@ Các hành động cần duyệt riêng sau khi viết code: chạy migration tr
 ## 8. Tiêu chí nghiệm thu khi triển khai
 
 - [ ] Khách và tài khoản đều đi A → B → A mà chat A/B không trộn nhau; reload vẫn khôi phục đúng theo nguồn lưu của mình.
-- [ ] Đổi scene trong cùng tour không mất chat; phản hồi vẫn mang ngữ cảnh tại thời điểm gửi.
+- [ ] s0 → s2 → s0 → s2 khôi phục riêng lịch sử từng cảnh; reload giữ đúng phiên, không trộn tin; phản hồi trễ không xuất hiện ở cảnh khác.
 - [ ] Cùng tài khoản đăng nhập thiết bị khác khôi phục đúng chat tour, không cần localStorage của thiết bị cũ.
 - [ ] Khách đăng nhập không mang câu hỏi, summary hoặc phản hồi đang chạy của khách sang tài khoản; có/không có chat tài khoản đều đúng.
 - [ ] Đăng xuất, đổi tài khoản và phản hồi trễ không làm lộ lịch sử của chủ sở hữu trước.

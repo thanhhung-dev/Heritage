@@ -82,6 +82,7 @@ async def propose_follow_ups(
     dialogue: list[dict[str, str]], recent_suggestions: Sequence[str],
     evidence: Sequence[Evidence], generate: Callable[..., str],
     generation_details: Callable[[], Details], timeout: float,
+    max_tokens: int = 896, max_questions: int = 2,
 ) -> list[str]:
     """Rank new, supported directions; planner failure never replaces the answer."""
     if not evidence or timeout <= 0:
@@ -98,7 +99,7 @@ async def propose_follow_ups(
 
     def plan() -> FollowUpPlan:
         raw = generate(
-            question=payload, follow_up_schema=schema, max_tokens=896,
+            question=payload, follow_up_schema=schema, max_tokens=max_tokens,
             generation_timeout=timeout,
         )
         if generation_details().truncated:
@@ -126,7 +127,7 @@ async def propose_follow_ups(
         and not any(_overlap(candidate.question, old) >= .85 for old in previous)
     )]
     selected: list[Candidate] = []
-    while candidates and len(selected) < 2:
+    while candidates and len(selected) < max(0, max_questions):
         best = max(candidates, key=lambda candidate: (
             candidate.relevance + candidate.novelty
             - 3 * max((_overlap(candidate.question, item.question) for item in selected), default=0)

@@ -146,6 +146,7 @@ def area_system_policy(area: TourArea, *, artifact_title: str | None = None) -> 
         "Tập trung vào địa điểm này. Hỏi rõ sang địa điểm khác thì out_of_scope "
         "và chỉ nhắc tên nơi đó, không kể dữ kiện. "
         "Chủ đề không thuộc di sản này cũng là out_of_scope, dù nguồn có Passage của khu này. "
+        "Nhân vật, quan hệ gia đình và sự kiện gắn với di sản vẫn thuộc phạm vi. "
         "Thiếu Passage không phải out_of_scope."
         "\nChỉ trả answered khi Passage hỗ trợ trực tiếp ít nhất một phần điều đang hỏi, "
         "và trích source_ids tương ứng. Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời. "
@@ -154,7 +155,8 @@ def area_system_policy(area: TourArea, *, artifact_title: str | None = None) -> 
     )
     if artifact_title:
         policy += (
-            f"\nCổ vật đang chọn: {artifact_title}. Chỉ kể dữ kiện Passage có về cổ vật này. "
-            "Hỏi cổ vật khác thì out_of_scope, không kể dữ kiện về cổ vật đó."
+            f"\nCổ vật đang chọn: {artifact_title}. Dùng để giải nghĩa khi câu hỏi nói cổ vật này. "
+            "Nếu câu hỏi nêu rõ đối tượng khác, ưu tiên đối tượng trong câu hỏi và kiểm tra "
+            "phạm vi di sản ở trên; không tự đổi đối tượng thành cổ vật đang chọn."
         )
     return policy

@@ -40,6 +40,7 @@ def model_answer(text, answer_type="answered", source_ids=None, follow_up_questi
 
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
         app = FastAPI()
         app.include_router(chat_api.router, prefix="/api")
         self.client = self.enterContext(TestClient(app))
@@ -345,6 +346,10 @@ class ChatApiTests(unittest.TestCase):
 
 
 class ChatGenerationContractTests(unittest.TestCase):
+    def setUp(self):
+        # These assertions exercise the opt-in, source-required RAG contract.
+        self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
+
     """Exercise both entry points through generation, mocking only external IO."""
 
     def test_default_and_configured_deadlines_cover_standalone_and_tour_chat(self):

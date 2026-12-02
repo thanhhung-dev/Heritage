@@ -13,6 +13,72 @@ progress for logs, the two baseline failures and remaining acceptance gates.
 Both legacy and refactored router paths mount `api/conversations.py` around
 `services/conversations.py`.
 
+## Scene conversation update — 2026-12-01
+
+The current conversation scope is now account + heritage + canonical area + scene.
+`/content/lang-tu-duc/s0` and `/content/lang-tu-duc/s2` use separate conversations;
+returning to either scene restores its own history. An unvisited scene is empty.
+Changing mode or selected highlight within a scene does not start a new session.
+This supersedes the older tour-wide scope description below.
+
+- Owned sends derive scene identity from the existing `tour_context.scene_id`.
+  The server checks that the scene belongs to the requested published heritage.
+- Restore with `GET /api/chat/conversations/current?heritage_id=1&active_area_id=lang-tu-duc&scene_id=<actual_scene_id>`.
+  `scene_id` is the positive database ID, not the route's `s0`/`s2` number.
+- Conversation metadata and history now include nullable `scene_id`.
+- Omitting scene context/query keeps the legacy tour-wide scope for old clients.
+  A scene-scoped conversation ID cannot be appended from another or missing scene.
+- `start_new`, deletion, current selection and transaction locks are scoped to
+  the selected scene; they do not replace another scene's current conversation.
+- Guest storage and component lifecycle use heritage + area + route scene key.
+  Guest API requests remain transient and carry only that scene's local history.
+- Migration `20261201_scene_conversations` adds nullable `conversation.scene_id`
+  and separate partial unique indexes for legacy tour scope and scene scope.
+  Existing mixed-scene history is retained without guessing a scene assignment.
+  **Migration has been written, not executed on a deployment.**
+
+## Companion mode — sources optional (2026-12-01)
+
+Per the updated product decision, the default is now `CHAT_REQUIRE_SOURCES=false`.
+The assistant can discuss heritage, ordinary life, general knowledge, translation,
+writing and other topics using model knowledge and the supplied conversation.
+It should admit uncertainty and never pretend to have browsed or verified sources.
+
+- `CHAT_REQUIRE_SOURCES=false` controls mandatory citations, not whether search is
+  available. Factual questions query the internal repository first (unless
+  `use_rag=false`), then grade coverage and search the web for missing details.
+- Follow-up questions are resolved using bounded conversation history before both
+  RAG and web retrieval. Prior assistant turns identify the subject only; their
+  historical claims never become evidence.
+- Greetings, conversation recall and explicit translation/creative tasks retain
+  ordinary companion responses. Retrieved answers use `answer_type=answered`,
+  verified citation IDs and `resolution_status=resolved`; plain conversation uses
+  `answer_type=conversation`, `sources=[]`, `resolution_status=unverified`.
+- Both standalone and tour chat can use bounded Tavily research. It requires
+  `TAVILY_API_KEY` and `WEB_RESEARCH_ENABLED=true` (the default). Explicit requests
+  to search the web bypass a sufficient-coverage decision, but retain tour scope,
+  approved HTTPS domains, extraction limits and the existing research deadline.
+- Grounded prompts support historical people and family relationships; they are
+  not restricted to places/artifacts unless an explicit server-owned scope applies.
+  Source coverage is assessed before answer generation, independently of web
+  availability. `sufficient` means all requested information is directly supported;
+  `partial` means at least one requested point is supported; topical overlap alone
+  is `none`. Partial/absent coverage triggers web supplementation. The same assessor
+  evaluates the assembled internal/web context before the single final-answer pass.
+  Partial evidence supports a qualified partial answer; absent evidence produces
+  `insufficient_evidence`. Invalid assessment or answer/citation output is a 503
+  service error, not evidence that retrieval found nothing. Citation failures never
+  trigger another search or generation pass. Sources are never attached by guess.
+- Web sources remain marked `source_type=web`, `verification_status=unreviewed`;
+  they are never ingested into the internal knowledge base. Failed or disabled
+  search is reported accurately rather than presented as successful research.
+- Tour identity, same-area passage/highlight filters, JWT ownership, server
+  history, cancellation and deadlines remain enforced. Scene labels are not evidence.
+- `CHAT_REQUIRE_SOURCES=true` retains strict source-required answers, with web
+  supplementation also available for standalone chat. No migration or frontend
+  schema change is required. A running deployment must reload the backend code.
+- The older sections below describe source-required mode unless stated otherwise.
+
 ## Endpoints
 
 | Method and route | Authentication | Success |
