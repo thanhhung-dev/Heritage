@@ -1,15 +1,22 @@
 import asyncio
+import unittest
 from sqlalchemy import MetaData, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from apps.backend.api.admin import studio
 from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
 from apps.backend.models.interactive import Interactive
 from apps.backend.models.interactive_highlight import InteractiveHighlight
-from apps.backend.tests.test_admin_audio import AudioTests as Fixture
+from apps.backend.tests import test_admin_audio as fixtures
 
-class StudioTests(Fixture):
+class StudioTests(unittest.TestCase):
+    setUpClass = classmethod(fixtures.AudioTests.setUpClass.__func__)
+    create_database = fixtures.AudioTests.create_database
+    sql = fixtures.AudioTests.sql
+    login = fixtures.AudioTests.login
+    headers = staticmethod(fixtures.AudioTests.headers)
+    create = fixtures.AudioTests.create
     def setUp(self):
-        super().setUp()
+        fixtures.AudioTests.setUp(self)
         async def tables():
             from apps.backend.db.base import Base
             metadata = MetaData()

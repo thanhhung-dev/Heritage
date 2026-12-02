@@ -56,7 +56,11 @@ class SceneService:
         row = Scene(heritage_id=heritage_id, title=data.title, description=data.description,
                     sequence=sequence, instant_move=False)
         self.db.add(row)
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError:
+            await self.db.rollback()
+            raise HTTPException(409, 'Scene sequence conflicts with current data.') from None
         await record_if_installed(self.db,self.actor_id,'scene.create','scene',row.id,{'heritage_id':heritage_id})
         await self.commit()
         return SceneOut.model_validate(row)

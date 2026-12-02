@@ -1,14 +1,21 @@
 import asyncio
+import unittest
 from sqlalchemy import Integer, MetaData
 from apps.backend.api.admin import audio
 from apps.backend.models.voice import Voice
 from apps.backend.models.heritage_voice import HeritageVoice
 from apps.backend.models.voice_clip import VoiceClip
-from apps.backend.tests.test_admin_heritages import HeritageTests as Fixture
+from apps.backend.tests import test_admin_heritages as fixtures
 
-class AudioTests(Fixture):
+class AudioTests(unittest.TestCase):
+    setUpClass = classmethod(fixtures.HeritageTests.setUpClass.__func__)
+    create_database = fixtures.HeritageTests.create_database
+    sql = fixtures.HeritageTests.sql
+    login = fixtures.HeritageTests.login
+    headers = staticmethod(fixtures.HeritageTests.headers)
+    create = fixtures.HeritageTests.create
     def setUp(self):
-        super().setUp()
+        fixtures.HeritageTests.setUp(self)
         async def tables():
             metadata = MetaData()
             for name in ('heritage', 'scene'):
