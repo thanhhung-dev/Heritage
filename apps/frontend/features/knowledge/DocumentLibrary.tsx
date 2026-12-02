@@ -54,6 +54,8 @@ export function DocumentLibrary() {
   const listing = useKnowledgeFolder(query.has("prefix") ? query.get("prefix")! : undefined);
 
   const [search, setSearch] = useState("");
+  const [reviewFilter, setReviewFilter] = useState<string>("all");
+  const [ingestionFilter, setIngestionFilter] = useState<string>("all");
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (query.get("focus") === "search") searchInput.current?.focus(); }, [query]);
   const [page, setPage] = useState(1);
@@ -65,11 +67,14 @@ export function DocumentLibrary() {
   useEffect(() => {
     setPage(1);
     setSearch("");
+    setReviewFilter("all");
+    setIngestionFilter("all");
     setSelectedKey(null);
   }, [listing.prefix]);
 
   const files = listing.page?.files;
   const preview = listing.page?.preview === true;
+  const indexing = useDocumentStates((files ?? []).map(file => file.key), listing.page);
   const subFolders = useMemo(
     () => (listing.page?.folders ?? []).filter(folder =>
       folder.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
@@ -77,8 +82,21 @@ export function DocumentLibrary() {
     [listing.page?.folders, search],
   );
   const filtered = useMemo(
-    () => (files ?? []).filter(file => file.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())),
-    [files, search],
+    () =>
+      (files ?? []).filter(file => {
+        if (!file.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())) return false;
+        const doc = indexing.documents.find(item => item.object_key === file.key);
+        if (reviewFilter !== "all") {
+          const rev = doc?.review_status ?? "draft";
+          if (rev !== reviewFilter) return false;
+        }
+        if (ingestionFilter !== "all") {
+          const ing = doc?.status ?? "not_run";
+          if (ing !== ingestionFilter) return false;
+        }
+        return true;
+      }),
+    [files, search, reviewFilter, ingestionFilter, indexing.documents],
   );
 
   useEffect(() => {
@@ -91,7 +109,6 @@ export function DocumentLibrary() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const shownPage = Math.min(page, totalPages);
   const visible = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
-  const indexing = useDocumentStates(visible.map(file => file.key), listing.page);
 
   async function download(file: KnowledgeFile) {
     try {
@@ -109,7 +126,7 @@ export function DocumentLibrary() {
           <p>Manage original files, metadata, review status, and ingestion in one place.</p>
         </div>
         <div className={styles.actions}>
-          <Link className={styles.figmaBtn} href="/admin/documents"><DesignIcon name="library-Database" />Browse R2 files</Link>
+          <Link className={styles.figmaBtn} href="/admin/documents/files"><DesignIcon name="library-Database" />Browse R2 files</Link>
           <button
             type="button"
             className={styles.figmaBtn}
@@ -156,18 +173,37 @@ export function DocumentLibrary() {
               placeholder="Search file names…"
               aria-label="Search loaded file names"
             />
-            <Tooltip title={advancedUnavailable}>
-              <Link href="/admin/review-queue" className={styles.filterPill} aria-label="Open review queue">
-                <span>Review queue</span>
-                <DesignIcon name="library-ChevronDown" />
-              </Link>
-            </Tooltip>
-            <Tooltip title={advancedUnavailable}>
-              <Link href="/admin/ingestion" className={styles.filterPill} aria-label="Open ingestion jobs">
-                <span>Ingestion jobs</span>
-                <DesignIcon name="library-ChevronDown" />
-              </Link>
-            </Tooltip>
+            <select
+              aria-label="Filter by review status"
+              className={styles.filterPill}
+              value={reviewFilter}
+              onChange={e => {
+                setReviewFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">Review: All</option>
+              <option value="pending_review">Review: Pending review</option>
+              <option value="approved">Review: Approved</option>
+              <option value="changes_requested">Review: Changes requested</option>
+              <option value="draft">Review: Draft / Unregistered</option>
+            </select>
+            <select
+              aria-label="Filter by ingestion status"
+              className={styles.filterPill}
+              value={ingestionFilter}
+              onChange={e => {
+                setIngestionFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">Ingestion: All</option>
+              <option value="indexed">Ingestion: Indexed</option>
+              <option value="processing">Ingestion: Processing</option>
+              <option value="failed">Ingestion: Failed</option>
+              <option value="uploaded">Ingestion: Uploaded</option>
+              <option value="not_run">Ingestion: Not run</option>
+            </select>
             <div className={styles.toolbarSpacer} />
             <span className={styles.resultsNote}>
               {(listing.page?.folders.length ?? 0) > 0 ? `${listing.page?.folders.length ?? 0} folders · ` : ""}{files?.length ?? 0} documents loaded
