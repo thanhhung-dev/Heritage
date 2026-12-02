@@ -87,7 +87,7 @@ class StudioService(SceneConfigService):
         return interactives, highlights
 
     async def signature(self, scene, workspace, interactives, highlights):
-        value = {'scene': {key: getattr(scene,key) for key in ('title','description','sequence','sky_preset_id', *CAMERA_COLUMNS.values())},
+        value = {'scene': {key: getattr(scene,key) for key in ('title','description','sequence','sky_preset_id','use_interior_model','use_ambient_audio_alt', *CAMERA_COLUMNS.values())},
             'version': workspace.version if workspace else 0,
             'interactive': [{col.name:getattr(row,col.name) for col in Interactive.__table__.columns if col.name != 'created_at'} for row in interactives],
             'highlights': [{col.name:getattr(row,col.name) for col in InteractiveHighlight.__table__.columns if col.name != 'created_at'} for row in highlights]}
@@ -111,6 +111,15 @@ class StudioService(SceneConfigService):
         explore = settings.get('exploreArea') or {'enabled':False,'mode':'orbit','min_bounds':{'x':-10,'y':-10,'z':-10},
             'max_bounds':{'x':10,'y':10,'z':10},'spawn_pos':vector(None),'spawn_target':vector(None),
             'min_distance':0,'max_distance':100,'max_polar_deg':90,'collision_enabled':False}
+        if 'exploreArea' not in settings:
+            legacy = next((row for row in interactives if row.mode == 'free_explore'),None)
+            if legacy is not None:
+                explore.update(enabled=True,mode='walk',spawn_pos=vector(legacy.cam_pos),spawn_target=vector(legacy.cam_target))
+                area = legacy.explore_area if isinstance(legacy.explore_area,dict) else {}
+                center,extents = area.get('center'),area.get('extents')
+                if isinstance(center,list) and isinstance(extents,list) and len(center)==len(extents)==3:
+                    explore['min_bounds']=dict(zip(('x','y','z'),[c-e for c,e in zip(center,extents)]))
+                    explore['max_bounds']=dict(zip(('x','y','z'),[c+e for c,e in zip(center,extents)]))
         extras = settings.get('hotspot_extras', {})
         from apps.backend.core.assets import asset_policy
         policy = asset_policy()
@@ -146,9 +155,9 @@ class StudioService(SceneConfigService):
         for item in data:
             for url in (item.media_url,item.audio_url):
                 if url and policy.resolve(url) is None: raise HTTPException(422, 'Hotspot asset host is not allowed.')
-        parent = next((row for row in interactives if row.mode == 'highlight'),None)
+        parent = next((row for row in interactives if row.mode in {'standard','highlight'}),None)
         if data and parent is None:
-            parent = Interactive(scene_id=scene.id, mode='highlight')
+            parent = Interactive(scene_id=scene.id, mode='standard')
             self.db.add(parent)
             await self.db.flush()
         hidden_parent = next((row for row in interactives if row.mode == 'admin_hidden_highlight'),None)
@@ -184,10 +193,15 @@ class StudioService(SceneConfigService):
         # A preset can be shared by many scenes. Never change another scene's lighting.
         previous = settings.get('environment')
         if previous != data.model_dump():
+            original=await self.db.get(SkyPreset,scene.sky_preset_id) if scene.sky_preset_id else None
+            inherited={column.name:getattr(original,column.name) for column in SkyPreset.__table__.columns
+                if column.name not in {'id','name','created_at','elevation','azimuth','exposure','light_settings'}} if original else {}
+            lights=dict(original.light_settings or {}) if original else {}
+            lights['hemi']={**lights.get('hemi',{}),'intensity':data.ambient_intensity}
+            lights['fog']={**lights.get('fog',{}),'color':data.fog_color,'density':2/data.fog_far if data.fog_enabled else 0}
             sky = SkyPreset(name=f'admin-scene-{scene.id}-{uuid4()}', elevation=data.sun_elevation,
                 azimuth=data.sun_azimuth,exposure=data.exposure,
-                light_settings={'hemi':{'intensity':data.ambient_intensity},
-                    'fog':{'color':data.fog_color,'density':2 / data.fog_far if data.fog_enabled else 0}})
+                light_settings=lights,**inherited)
             self.db.add(sky)
             await self.db.flush()
             scene.sky_preset_id = sky.id
@@ -203,8 +217,9 @@ class StudioService(SceneConfigService):
             row.mode = 'free_explore'
             row.cam_pos,row.cam_target = data.spawn_pos.model_dump(),data.spawn_target.model_dump()
             minimum, maximum = data.min_bounds, data.max_bounds
+            previous_area=row.explore_area if isinstance(row.explore_area,dict) else {}
             row.explore_area = {'center':[(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')],
-                'extents':[(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')], 'rotation':[0,0,0,1]}
+                'extents':[(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')], 'rotation':previous_area.get('rotation',[0,0,0,1])}
         elif row is not None:
             # Disable editor-created walking without deleting legacy interactions or highlights.
             row.mode = 'admin_disabled_explore'

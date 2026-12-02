@@ -2,7 +2,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Response
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
-from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut
+from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut, MediaItemOut
 from apps.backend.services.admin_studio import StudioService
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
@@ -29,7 +29,7 @@ async def model(scene_id: Identifier,data: ModelRegister,svc=Depends(service)):
     return await svc.register_model(scene_id,data)
 
 
-@router.post('/{scene_id}/media',status_code=201)
+@router.post('/{scene_id}/media',response_model=MediaItemOut,status_code=201)
 async def media(scene_id: Identifier,data: ModelRegister,svc=Depends(service)):
     return await svc.register_media(scene_id,data)
 
