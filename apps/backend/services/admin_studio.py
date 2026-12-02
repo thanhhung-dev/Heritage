@@ -47,6 +47,39 @@ class StudioService(SceneConfigService):
         await self.commit()
         return result
 
+    async def register_media(self,scene_id,data):
+        from fastapi import HTTPException
+        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.models.media_item import MediaItem
+        from apps.backend.schemas.heritage import MediaItemOut
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_asset_upload','admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        ticket=await self.db.get(AdminAssetUpload,data.upload_id)
+        if ticket is None or ticket.actor_account_id != self.actor_id: raise HTTPException(404,'Media upload not found.')
+        if ticket.completed_at is None or ticket.purpose not in {'image','video'}: raise HTTPException(409,'Complete a verified image or video upload first.')
+        row=await self.db.scalar(select(MediaItem).where(MediaItem.scene_id==scene_id,MediaItem.asset_url==ticket.public_url))
+        if row is None:
+            row=MediaItem(scene_id=scene_id,type=ticket.purpose,title=ticket.filename,asset_url=ticket.public_url,sort_order=0)
+            self.db.add(row)
+            await self.db.flush()
+            await record_event(self.db,self.actor_id,'scene.media_add','media_item',row.id,metadata={'scene_id':scene_id})
+        result=MediaItemOut.model_validate(row)
+        await self.commit()
+        return result
+
+    async def remove_media(self,scene_id,media_id):
+        from fastapi import HTTPException
+        from apps.backend.models.media_item import MediaItem
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        row=await self.db.get(MediaItem,media_id)
+        if row is None or row.scene_id != scene_id: raise HTTPException(404,'Media not found in this scene.')
+        await self.db.delete(row)
+        await record_event(self.db,self.actor_id,'scene.media_remove','media_item',media_id,metadata={'scene_id':scene_id})
+        await self.commit()
+
     async def components(self, scene_id):
         interactives = list((await self.db.scalars(select(Interactive).where(Interactive.scene_id == scene_id).order_by(Interactive.id))).all())
         highlights = list((await self.db.scalars(select(InteractiveHighlight).join(Interactive).where(

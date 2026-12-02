@@ -29,6 +29,17 @@ async def model(scene_id: Identifier,data: ModelRegister,svc=Depends(service)):
     return await svc.register_model(scene_id,data)
 
 
+@router.post('/{scene_id}/media',status_code=201)
+async def media(scene_id: Identifier,data: ModelRegister,svc=Depends(service)):
+    return await svc.register_media(scene_id,data)
+
+
+@router.delete('/{scene_id}/media/{media_id}',status_code=204)
+async def remove_media(scene_id: Identifier,media_id: Identifier,svc=Depends(service)):
+    await svc.remove_media(scene_id,media_id)
+    return Response(status_code=204)
+
+
 @router.get('/{scene_id}/preview',response_model=TourContentOut)
 async def preview(scene_id: Identifier,svc=Depends(service)):
     from apps.backend.api.heritage import _content_out, _model_url, _playback_map
