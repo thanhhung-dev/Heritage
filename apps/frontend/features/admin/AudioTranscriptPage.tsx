@@ -30,12 +30,12 @@ export default function AudioTranscriptPage() {
   const [notice, setNotice] = useState('');
   const [audioState, setAudioState] = useState<SceneAudio | null>(null);
 
-  async function applyAudio(state: SceneAudio) {
+  async function applyAudio(state: SceneAudio): Promise<StudioSceneBundle> {
     const tracks = await Promise.all(state.tracks.map(async track => {
       const text = track.captions_url ? await heritageAdminClient.fetchVttText(track.captions_url) : null;
       if (track.captions_url && text === null) throw new Error('Cannot load existing captions. Retry before editing.');
       const cues = text ? parseVttToCues(text) : [];
-      return { ...track, scene_id: state.scene_id, narrator_name: track.voice.name, language: 'vi',
+      return { ...track, scene_id: state.scene_id, narrator_name: track.voice.name, language: 'vi' as const,
         audio_url: track.audio_url ?? '', captions_url: track.captions_url ?? '', bubble_text: track.bubble_text ?? '',
         volume: 85, duration_sec: Math.max(30, ...cues.map(cue => cue.end_sec)), cues };
     }));

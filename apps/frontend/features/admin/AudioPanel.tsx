@@ -9,6 +9,7 @@ import {
 } from './content-adapter';
 import styles from './studio/studio.module.css';
 import { uploadHeritageAsset } from './heritages/asset-client';
+import { adminApi, jsonBody } from './api';
 import type { VoiceChoice } from './heritages/audio-client';
 
 interface AudioPanelProps {
@@ -50,6 +51,9 @@ export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
 }
 
 export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: AudioPanelProps) {
+  const [narratorName, setNarratorName] = useState('');
+  const [narratorBusy, setNarratorBusy] = useState(false);
+  const [createdVoices, setCreatedVoices] = useState<VoiceChoice[]>([]);
   const [uploadError, setUploadError] = useState('');
   const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => () => uploadAbort.current?.abort(), []);
@@ -133,9 +137,19 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
     URL.revokeObjectURL(url);
   }
 
-  function addNarratorTrack() {
-    const choice = voices.find(voice => !tracks.some(track => track.voice_id === voice.id));
-    if (!choice) { setUploadError('No unused narrator is assigned to this heritage. Assign a narrator first.'); return; }
+  async function addNarratorTrack() {
+    let choice = [...voices, ...createdVoices].find(voice => !tracks.some(track => track.voice_id === voice.id));
+    if (!choice) {
+      if (!narratorName.trim()) { setUploadError('Enter a narrator name to create a voice.'); return; }
+      setNarratorBusy(true);
+      try {
+        choice = await adminApi<VoiceChoice>(`/scenes/${sceneId}/narrators`, { method: 'POST', ...jsonBody({ name: narratorName.trim() }) });
+        setCreatedVoices(previous => [...previous, choice!]);
+        setNarratorName('');
+      } catch (error) { setUploadError(error instanceof Error ? error.message : 'Narrator creation failed.'); return; }
+      finally { setNarratorBusy(false); }
+    }
+    setUploadError('');
     const nextId = Math.min(0, ...tracks.map(track => track.id)) - 1;
     const created: AudioTrackItem = {
       id: nextId,
@@ -160,9 +174,10 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
     return (
       <div className={styles['panel-workspace']}>
       {uploadError && <p role="alert">{uploadError}</p>}
+      <label>New narrator name <input aria-label="New narrator name" value={narratorName} onChange={event => setNarratorName(event.target.value)} disabled={narratorBusy} /></label>
         <section className={styles['card']}>
           <p>Chưa có bản thuyết minh nào cho phân cảnh này.</p>
-          <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} onClick={addNarratorTrack}>
+          <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
             + Thêm giọng đọc
           </button>
         </section>
@@ -173,6 +188,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
   return (
     <div className={styles['panel-workspace']}>
       {uploadError && <p role="alert">{uploadError}</p>}
+      <label>New narrator name <input aria-label="New narrator name" value={narratorName} onChange={event => setNarratorName(event.target.value)} disabled={narratorBusy} /></label>
       <div className={styles['split-2']}>
         {/* Left: Narration audio + BubbleText */}
         <section className={styles['card']}>
@@ -181,7 +197,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: A
               <h2 className={styles['inspector-title']}>Narration audio</h2>
               <small style={{ color: '#928f86' }}>Chọn giọng đọc hoặc thay thế tệp âm thanh phân cảnh.</small>
             </div>
-            <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} onClick={addNarratorTrack}>
+            <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
               + Giọng đọc
             </button>
           </div>
