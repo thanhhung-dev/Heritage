@@ -4,8 +4,8 @@ import { FileImageOutlined, VideoCameraOutlined, SoundOutlined, CodeSandboxOutli
 import { ASSET_SLOTS, type Asset, type AssetKey } from './heritage-data';
 import styles from './heritage-manager.module.css';
 
-export default function HeritageAssetCard({ assetKey, asset, onChoose, onRemove }: {
-  assetKey: AssetKey; asset?: Asset; onChoose: (file: File) => void; onRemove: () => void;
+export default function HeritageAssetCard({ assetKey, asset, validationMessage, onChoose, onRemove }: {
+  assetKey: AssetKey; asset?: Asset; validationMessage?: string; onChoose: (file: File) => void; onRemove: () => void;
 }) {
   const slot = ASSET_SLOTS.find(item => item.key === assetKey)!;
   return <section className={styles.assetCard} aria-label={slot.label} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) onChoose(file); }}>
@@ -17,6 +17,7 @@ export default function HeritageAssetCard({ assetKey, asset, onChoose, onRemove 
       {asset.status === 'uploading' && <Progress percent={asset.progress || 0} size="small" />}
       {asset.error && <p className={styles.errorText} role="alert">{asset.error}</p>}
       </div></div> : <p>Drop a file here or choose one below.</p>}
+    {validationMessage && <p className={styles.errorText} role="alert">{validationMessage}</p>}
     <div className={styles.actions}><label className={styles.filePicker}>{asset ? 'Replace file' : 'Choose file'}<input type="file" aria-label={'Choose ' + slot.label} accept={slot.extensions.map(extension => '.' + extension).join(',')} onChange={event => { const file = event.target.files?.[0]; if (file) onChoose(file); event.target.value = ''; }} /></label>{asset && <Button onClick={onRemove}>{asset.status === 'uploading' ? 'Cancel upload' : 'Remove file'}</Button>}</div>
     <p className={styles.helper}>{slot.extensions.join(' / ').toUpperCase()} · Up to {slot.maxMB} MB{slot.kind === 'model' ? ' · GLB · 1 unit = 1 metre · Draco/KTX2 recommended' : ''}</p>
   </section>;

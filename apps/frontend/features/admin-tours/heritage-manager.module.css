@@ -6,7 +6,6 @@
 .editorial { padding: 24px; border-radius: 12px; background: var(--auth-field); margin: 16px 0; }
 .editorial h2 { font-size: 16px; margin-bottom: 14px; } .editorial p { margin: 0; font-size: 13px; line-height: 1.6; }
 .prepublishList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; list-style-type: circle; padding-left: 16px; font-size: 13px; line-height: 1.6; color: var(--admin-login-secondary); }
-.manager :global(.ant-alert) details { font-size: 13px; } .manager :global(.ant-alert) summary { cursor: pointer; } .manager :global(.ant-alert) ul { padding-left: 20px; margin-top: 8px; }
 .panel ul { padding-left: 20px; }
 .primary { background: var(--admin-login-text) !important; color: var(--admin-login-background) !important; border-color: var(--admin-login-text) !important; } .primary:disabled { opacity: .4; }
 .panel, .library, .assetCard { border: 1px solid var(--admin-login-border); background: var(--admin-login-background); border-radius: 12px; padding: 20px; margin-bottom: 20px; min-width: 0; }
@@ -20,6 +19,8 @@
 .table th { background: var(--auth-field); color: var(--admin-login-secondary); font-weight: 500; padding: 14px 20px; white-space: nowrap; }
 .table td { padding: 12px 20px; border-bottom: 1px solid var(--admin-login-border); vertical-align: middle; } .table td p { margin: 4px 0 0; font-size: 12px; }
 .identity { display: flex; align-items: center; gap: 12px; min-width: 200px; } .identity p { margin: 4px 0 0; }
+.identityLink { display: grid; justify-items: start; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.identityLink strong { color: var(--auth-link); } .identityLink:hover strong { text-decoration: underline; }
 .thumbnail { display: inline-grid; place-items: center; width: 64px; height: 50px; flex-shrink: 0; background: var(--auth-field); border-radius: 8px; overflow: hidden; color: var(--admin-login-secondary); font-size: 24px; }
 .thumbnail img { max-width: 100%; height: auto; object-fit: cover; } .rowActions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 290px; } .rowActions :global(.ant-btn) { font-size: 12px; }
 .badge, .successBadge, .warningBadge, .errorBadge { display: inline-block; border-radius: 10px; padding: 5px 12px; font-size: 12px; white-space: nowrap; }
