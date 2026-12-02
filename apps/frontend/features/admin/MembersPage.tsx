@@ -23,6 +23,7 @@ import {
 import { MemberFiltersBar } from './members/MemberFiltersBar';
 import { MembersTable } from './members/MembersTable';
 import { SelectedAccountPanel } from './members/SelectedAccountPanel';
+import { AccessEnforcementNotice, RoleSummary } from './members/RoleSummary';
 
 const PAGE_LIMIT = 20;
 
@@ -212,8 +213,10 @@ export default function MembersPage() {
     setNotice('');
     try {
       const saved = await memberClient.create(payload);
-      setSearch('');
-      setDebouncedSearch('');
+      // The new row may be beyond the first page. Fetch it by its unique email
+      // instead of selecting an ID that is absent from the current result.
+      setSearch(saved.email);
+      setDebouncedSearch(saved.email);
       setRoleFilter('');
       setStatusFilter('');
       setOffset(0);
@@ -226,7 +229,6 @@ export default function MembersPage() {
       } else {
         setNotice(`Created ${memberDisplayName(saved)}. Share the initial password securely with the member.`);
       }
-      await loadMembers();
       return true;
     } catch (failure) {
       setError(formatErrorMessage(failure));
@@ -238,7 +240,7 @@ export default function MembersPage() {
 
   return (
     <section
-      className={styles['page']}
+      className={`${styles['page']} ${styles['members-page']}`}
       aria-label={mode === 'create' ? 'Create member' : 'Members'}
       aria-busy={loading || busy}
     >
@@ -384,6 +386,11 @@ export default function MembersPage() {
               onResendSetup={handleResendSetup}
             />
           )}
+          <div className={styles['role-summary-grid']}>
+            <RoleSummary role="member" />
+            <RoleSummary role="admin" />
+          </div>
+          <AccessEnforcementNotice />
         </>
       )}
     </section>

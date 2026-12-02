@@ -11,6 +11,7 @@ import {
 } from './helpers';
 import { LibraryScopeSelector } from './LibraryScopeSelector';
 import { MembersTable } from './MembersTable';
+import { AccessEnforcementNotice, RoleSummary } from './RoleSummary';
 
 interface CreateMemberViewProps {
   roles: AccountRole[];
@@ -295,6 +296,9 @@ export function CreateMemberView({
             onToggleLock={() => {}}
             onPageChange={() => {}}
           />
+          <p className={styles['field-hint']}>Showing {existingMembers.length} accounts from the current result page.</p>
+          {selectedRole && <RoleSummary role={adminSelected ? 'admin' : 'member'} />}
+          <AccessEnforcementNotice />
         </aside>
       </div>
     </div>

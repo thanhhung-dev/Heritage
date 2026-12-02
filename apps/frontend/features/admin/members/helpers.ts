@@ -2,6 +2,11 @@ import type { LibraryScope, Member } from './contracts';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function parseUtc(value: string): number {
+  const normalized = value.replace(' ', 'T');
+  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized) ? normalized : `${normalized}Z`);
+}
+
 export function memberDisplayName(member: Pick<Member, 'full_name' | 'username' | 'email'>): string {
   const fullName = member.full_name?.trim();
   if (fullName) return fullName;
@@ -15,8 +20,8 @@ export function isMemberActive(
 ): boolean {
   if (!member.is_active) return false;
   if (!member.locked_until) return true;
-  const parsed = Date.parse(member.locked_until);
-  return Number.isNaN(parsed) || parsed <= nowMs;
+  const parsed = parseUtc(member.locked_until);
+  return !Number.isNaN(parsed) && parsed <= nowMs;
 }
 
 export function memberStatusLabel(
@@ -41,7 +46,7 @@ export function isAdminRole(name: string): boolean {
 
 export function formatUtcTimestamp(value: string | null, fallback = 'Not recorded'): string {
   if (!value) return fallback;
-  const date = new Date(value);
+  const date = new Date(parseUtc(value));
   if (Number.isNaN(date.getTime())) return fallback;
   const yyyy = date.getUTCFullYear();
   const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
