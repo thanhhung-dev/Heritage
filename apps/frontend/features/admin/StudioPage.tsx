@@ -51,7 +51,7 @@ export default function StudioPage() {
   const [heritage, setHeritage] = useState<HeritageAdminItem | null>(null);
   const [siblingScenes, setSiblingScenes] = useState<TourSceneItem[]>([]);
   const [bundle, setBundle] = useState<StudioSceneBundle | null>(null);
-  const [source, setSource] = useState<DataSourceMode>('mock');
+  const [source, setSource] = useState<DataSourceMode>('api');
 
   useEffect(() => {
     if (!valid) return;
@@ -69,7 +69,7 @@ export default function StudioPage() {
       const siblings = await listTourScenes(result.heritage.id);
       if (active) setSiblingScenes(siblings.items);
     }
-    void load();
+    void load().catch(error => { if (active) setSavedMsg(error instanceof Error ? error.message : 'Studio could not be loaded.'); });
     return () => {
       active = false;
     };
@@ -85,16 +85,17 @@ export default function StudioPage() {
     if (!bundle || saving) return;
     setSaving(true);
     try {
-      const res = await saveStudioSceneBundle(sceneId, bundle, {
+      await saveStudioSceneBundle(sceneId, bundle, {
         instantMove: scene?.instant_move ?? false,
         cameraPathUrl: scene?.camera_path_url ?? null,
       });
+      const loaded = await loadStudioSceneBundle(sceneId);
+      setBundle(loaded.bundle);
+      setScene(loaded.scene);
       setDirty(false);
-      setSavedMsg(
-        res.source === 'api'
-          ? 'Đã đồng bộ cấu hình 3D lên Backend API'
-          : 'Đã lưu phân cảnh (local draft)',
-      );
+      setSavedMsg('Studio configuration saved to the database.');
+    } catch (error) {
+      setSavedMsg(error instanceof Error ? error.message : 'Save failed. Your edits remain open.');
     } finally {
       setSaving(false);
     }
@@ -264,7 +265,7 @@ export default function StudioPage() {
             <div className={styles['asset-card']}>
               <div className={styles['asset-card-title']}>Camera Path .glb</div>
               <div className={styles['asset-card-file']}>
-                {scene.camera_path_url || 'camera_path_draft.json'}
+                {scene.camera_path_url || 'No camera path selected'}
               </div>
               <div className={styles['asset-card-meta']}>
                 {bundle.camera.keyframes.length} keyframes · 00:{String(bundle.camera.duration_sec).padStart(2, '0')}
@@ -273,7 +274,7 @@ export default function StudioPage() {
 
             <div className={styles['asset-card']}>
               <div className={styles['asset-card-title']}>Scene Highlight Models</div>
-              <div className={styles['asset-card-file']}>roof_detail.glb</div>
+              <div className={styles['asset-card-file']}>{bundle.models?.map(model => model.file_url).join(', ') || 'No scene model registered'}</div>
               <div className={styles['asset-card-meta']}>4,2 MB · LOD 0 · Draco</div>
             </div>
           </aside>
@@ -481,6 +482,7 @@ export default function StudioPage() {
           sceneId={scene.id}
           heritageId={heritage.id}
           tracks={bundle.audioTracks}
+          voices={bundle.voices}
           onChange={audioTracks => updateBundle({ audioTracks })}
         />
       ) : (
