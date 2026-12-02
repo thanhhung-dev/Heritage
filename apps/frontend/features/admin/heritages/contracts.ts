@@ -271,6 +271,8 @@ export interface AdminHeritageWritePayload {
   exterior_model_url?: string | null;
   interior_model_url?: string | null;
   expected_updated_at?: string | null;
+  language1_id?: number | null;
+  language2_id?: number | null;
 }
 
 export interface AdminVoiceClipWritePayload {

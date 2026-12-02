@@ -30,6 +30,7 @@ async function publicGet<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const heritageAdminClient = {
+  listLanguages: () => adminApi<{ id: number; code: string; name: string }[]>('/languages'),
   // Live Public Read Endpoints (https://dev-api.worldheritagea.tech/api)
   listPublicHeritages: (signal?: AbortSignal) =>
     publicGet<PublicHeritageOut[]>('/heritages', signal),

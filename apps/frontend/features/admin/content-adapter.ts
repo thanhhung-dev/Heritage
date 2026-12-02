@@ -991,10 +991,9 @@ function mapPublicHeritage(row: PublicHeritageOut | AdminHeritageOut): HeritageA
         : 'draft';
   const exteriorUrl = row.exterior_model_url ?? row.metaverse_model_url;
   const langs: ('vi' | 'en')[] = [];
-  if (row.language1?.code?.toLowerCase().startsWith('en') || row.language2?.code?.toLowerCase().startsWith('en')) {
-    langs.push('vi', 'en');
-  } else {
-    langs.push('vi');
+  for (const language of [row.language1, row.language2]) {
+    const code = language?.code.toLowerCase().split(/[-_]/)[0];
+    if ((code === 'vi' || code === 'en') && !langs.includes(code)) langs.push(code);
   }
   return {
     id: row.id,
@@ -1082,7 +1081,15 @@ export async function saveHeritageItem(
 ): Promise<{ item: HeritageAdminItem; source: DataSourceMode }> {
   const isNew = !payload.id;
   try {
+    const catalog = await heritageAdminClient.listLanguages();
+    const selectedLanguages = payload.languages.map(code => {
+      const match = catalog.find(language => language.code.toLowerCase().split(/[-_]/)[0] === code);
+      if (!match) throw new Error(`The database does not provide the ${code} language.`);
+      return match.id;
+    });
     const writeBody = {
+      language1_id: selectedLanguages[0] ?? null,
+      language2_id: selectedLanguages[1] ?? null,
       title: payload.title,
       slug: payload.slug,
       tagline: payload.tagline || null,
