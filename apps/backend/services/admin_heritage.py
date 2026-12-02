@@ -95,6 +95,8 @@ class HeritageAdminService:
             setattr(row, field, value)
         if data.publish_state == 'published':
             await self.require_publishable(row)
+            if row.publish_date is None:
+                row.publish_date = datetime.now(timezone.utc).date()
         row.updated_at = datetime.now(timezone.utc)
         return await self.finish(row, 'heritage.update')
 
@@ -110,6 +112,8 @@ class HeritageAdminService:
         require_version(row.updated_at, data.expected_updated_at)
         if data.publish_state == 'published':
             await self.require_publishable(row)
+            if row.publish_date is None:
+                row.publish_date = datetime.now(timezone.utc).date()
         row.publish_state = data.publish_state
         row.updated_at = datetime.now(timezone.utc)
         return await self.finish(row, 'heritage.publish')

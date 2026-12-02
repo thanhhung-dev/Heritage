@@ -22,6 +22,7 @@ class HeritageFields(AdminWrite):
     map_zoom: float | None = Field(default=None, ge=0, le=22)
     duration_seconds: int | None = Field(default=None, ge=0, le=604800, strict=True)
     launch_date: date | None = None
+    publish_date: date | None = None
     publish_state: Literal['draft', 'pending_review', 'published'] | None = None
     community_made: bool | None = Field(default=None, strict=True)
     display_map: bool | None = Field(default=None, strict=True)

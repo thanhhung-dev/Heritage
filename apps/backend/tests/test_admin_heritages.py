@@ -77,5 +77,6 @@ class HeritageTests(unittest.TestCase):
         result = self.client.post(f"/api/admin/heritages/{row['id']}/publish", headers=self.admin,
             json={'expected_updated_at': row['updated_at'], 'publish_state': 'published'})
         self.assertEqual(result.status_code, 200, result.text)
+        self.assertIsNotNone(result.json()['publish_date'])
         self.assertEqual(self.client.request('DELETE', f"/api/admin/heritages/{row['id']}", headers=self.admin,
             json={'expected_updated_at': result.json()['updated_at']}).status_code, 409)
