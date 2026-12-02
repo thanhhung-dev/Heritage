@@ -66,6 +66,8 @@ async def chat_suggestions(
                 timeout=min(chat_timeout_seconds(), 8.5),
             )
     except TimeoutError:
+        log.warning("tour_opening_suggestions_failed reason=timeout area_id=%s timeout_seconds=%.3f",
+                    req.active_area_id, min(chat_timeout_seconds(), 8.5))
         suggestions = []
     return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 

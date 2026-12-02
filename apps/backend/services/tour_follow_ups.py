@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import Literal, Protocol
 
@@ -85,8 +86,13 @@ async def propose_follow_ups(
     max_tokens: int = 896, max_questions: int = 2,
 ) -> list[str]:
     """Rank new, supported directions; planner failure never replaces the answer."""
+    started = asyncio.get_running_loop().time()
     if not evidence or timeout <= 0:
+        log.info("tour_follow_up_skipped reason=%s area_id=%s evidence_count=%d timeout_seconds=%.3f",
+                 "no_evidence" if not evidence else "budget_exhausted", area.id, len(evidence), timeout)
         return []
+    log.info("tour_follow_up_started area_id=%s evidence_count=%d timeout_seconds=%.3f max_tokens=%d",
+             area.id, len(evidence), timeout, max_tokens)
     sources = [{"id": str(item.id), "text": item.text} for item in evidence]
     valid_ids = {item["id"] for item in sources}
     schema = FollowUpPlan.model_json_schema()
@@ -96,36 +102,55 @@ async def propose_follow_ups(
         "dialogue": dialogue, "recent_suggestions": list(recent_suggestions),
         "sources": sources,
     }, ensure_ascii=False)
+    failure_reason = "generation_error"
 
     def plan() -> FollowUpPlan:
+        nonlocal failure_reason
         raw = generate(
             question=payload, follow_up_schema=schema, max_tokens=max_tokens,
             generation_timeout=timeout,
         )
         if generation_details().truncated:
+            failure_reason = "truncated_output"
             raise ValueError("Truncated follow-up plan")
+        failure_reason = "invalid_output"
         return FollowUpPlan.model_validate_json(raw)
 
     try:
         async with llama_abort_scope():
             result = await asyncio.wait_for(asyncio.to_thread(plan), timeout=timeout)
     except Exception as error:
-        log.warning("Tour follow-up planning unavailable: %s", type(error).__name__)
+        log.warning("Tour follow-up planning unavailable: %s reason=%s area_id=%s elapsed_seconds=%.3f",
+                    type(error).__name__, "timeout" if isinstance(error, TimeoutError) else failure_reason,
+                    area.id, asyncio.get_running_loop().time() - started)
         return []
     if result.intent in {"correct", "close"}:
+        log.info("tour_follow_up_completed reason=intent_%s candidate_count=%d selected_count=0 area_id=%s",
+                 result.intent, len(result.candidates), area.id)
         return []
     previous = [question, *recent_suggestions, *(
         item["content"] for item in dialogue if item["role"] == "user"
     )]
-    candidates = [candidate for candidate in result.candidates if (
-        candidate.answerable and not candidate.answered
-        and candidate.relevance >= 2 and candidate.novelty >= 2
-        and set(candidate.source_ids) <= valid_ids
-        and normalized(area.title) in normalized(candidate.question)
-        and not referenced_areas(candidate.question, exclude=area.id)
-        and allowed_tour_output(candidate.question, "answered", area)
-        and not any(_overlap(candidate.question, old) >= .85 for old in previous)
-    )]
+    candidates = []
+    # Count the first failed gate only; keep the same gates and evaluation order.
+    rejected: Counter[str] = Counter()
+    for candidate in result.candidates:
+        reason = (
+            "unanswerable" if not candidate.answerable else
+            "already_answered" if candidate.answered else
+            "low_relevance" if candidate.relevance < 2 else
+            "low_novelty" if candidate.novelty < 2 else
+            "unknown_source" if not set(candidate.source_ids) <= valid_ids else
+            "missing_area" if normalized(area.title) not in normalized(candidate.question) else
+            "other_area" if referenced_areas(candidate.question, exclude=area.id) else
+            "unsafe_output" if not allowed_tour_output(candidate.question, "answered", area) else
+            "repeated_question" if any(_overlap(candidate.question, old) >= .85 for old in previous) else
+            None
+        )
+        if reason:
+            rejected[reason] += 1
+        else:
+            candidates.append(candidate)
     selected: list[Candidate] = []
     while candidates and len(selected) < max(0, max_questions):
         best = max(candidates, key=lambda candidate: (
@@ -133,8 +158,18 @@ async def propose_follow_ups(
             - 3 * max((_overlap(candidate.question, item.question) for item in selected), default=0)
         ))
         selected.append(best)
+        before = len(candidates)
         candidates = [candidate for candidate in candidates if (
             normalized(candidate.topic) != normalized(best.topic)
             and _overlap(candidate.question, best.question) < .85
         )]
+        duplicates = before - len(candidates) - 1
+        if duplicates:
+            rejected["duplicate_topic_or_question"] += duplicates
+    reason = ("selected" if selected else "no_candidates" if not result.candidates
+              else "selection_limit" if candidates else "filtered")
+    log.info("tour_follow_up_completed reason=%s candidate_count=%d selected_count=%d "
+             "area_id=%s rejection_counts=%s elapsed_seconds=%.3f",
+             reason, len(result.candidates), len(selected), area.id, json.dumps(rejected, sort_keys=True),
+             asyncio.get_running_loop().time() - started)
     return [candidate.question for candidate in selected]

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { useHeritageTour } from "@/context/heritage-tour";
 import { resolveSceneByKey, sceneKeys } from "@/lib/heritage";
 import { createSceneDraft, parseSceneDraft, sampleSceneDraft, type EditorPose } from "./scene-draft";
 import { resolveWorldUrl } from "../three/world-model";
+import { resolveSceneWater } from "@/lib/scene-water";
 import styles from "./scene-editor.module.css";
 
 const timeLabel = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
@@ -32,6 +33,8 @@ export default function SceneEditor() {
   const { payload, heritageSlug, currentSceneKey, currentScene, engine, hasModel, modelError, modelProgress, scenePlayback } = useHeritageTour();
   // SceneSurface only mounts the editor for a valid scene.
   const scene = currentScene!;
+  const sourceWorldUrl = resolveWorldUrl(scene, engine?.defaultWorldUrl() ?? "", payload.heritage.interior_model_url);
+  const sourceWater = useMemo(() => resolveSceneWater(heritageSlug, scene, sourceWorldUrl), [heritageSlug, scene, sourceWorldUrl]);
   const [draft, setDraft] = useState(() => createSceneDraft(heritageSlug, currentSceneKey, scene));
   const [selected, setSelected] = useState<"start" | "end">("start");
   const [saved, setSaved] = useState(JSON.stringify(draft));
@@ -73,6 +76,8 @@ export default function SceneEditor() {
       if (raw) {
         const restored = parseSceneDraft(raw, heritageSlug, currentSceneKey, scene.id);
         if (restored) {
+          // Old camera-only drafts inherit the scene's current water settings.
+          if (restored.water === undefined) restored.water = structuredClone(sourceWater);
           setDraft(restored);
           setSaved(JSON.stringify(restored));
           setMessage("Đã mở bản nháp trên máy.");
@@ -80,7 +85,7 @@ export default function SceneEditor() {
       }
     } catch { setMessage("Trình duyệt không cho đọc bản nháp. Bạn vẫn có thể xuất JSON."); }
     setStorageReady(true);
-  }, [storageKey, heritageSlug, currentSceneKey, scene.id]);
+  }, [storageKey, heritageSlug, currentSceneKey, scene.id, sourceWater]);
 
   useEffect(() => {
     if (!engine || !storageReady) return;
@@ -122,7 +127,14 @@ export default function SceneEditor() {
       engine.stopCameraTimeline();
       engine.setPlaybackTime(0, false);
     };
-  }, [engine, storageReady, scene]);
+  }, [engine, storageReady, scene, payload.heritage.interior_model_url]);
+
+  useEffect(() => {
+    if (!engine || !storageReady) return;
+    engine.setWater(draft.water === undefined ? sourceWater : draft.water);
+    // Preview stays local to the editor; exiting restores the API configuration.
+    return () => engine.setWater(sourceWater);
+  }, [engine, storageReady, draft.water, sourceWater]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -297,6 +309,53 @@ export default function SceneEditor() {
           setDraft({ ...draft, [selected]: next }); applyPose(next);
         }} />
       </fieldset>
+
+      <div className={styles.sectionHeading}><h2>Mặt nước</h2><span>XEM THỬ</span></div>
+      <Link className={styles.capture} href="/water-preview" target="_blank" rel="noopener noreferrer">Xem bản Water Free nâng cao ↗</Link>
+      <button type="button" aria-pressed={!!draft.water} disabled={!storageReady}
+        onClick={() => setDraft({ ...draft, water: draft.water ? null : structuredClone(sourceWater) ?? {
+          position: [0, 0, 0], size: [100, 100], color: "#397f89",
+        } })}>{draft.water ? "Tắt mặt nước" : "Bật mặt nước"}</button>
+      <p className={styles.help}>Chỉnh vị trí và cao độ Y theo lòng sông. Lưu nháp để giữ cấu hình trên trình duyệt, chưa cần DB.</p>
+      {draft.water && <fieldset className={styles.coordinates}>
+        <legend className={styles.coordinateLabel}>Thông số mặt nước</legend>
+        {draft.water.effect === "fft" && <>
+          <p className={styles.help}>Water Free FFT · Ánh sáng theo scene hiện tại.</p>
+          <div className={styles.stops} role="group" aria-label="Trạng thái sóng trong scene">
+            {(["river", "storm"] as const).map((state) => <button type="button" key={state}
+              aria-pressed={(draft.water!.seaState ?? "river") === state}
+              className={(draft.water!.seaState ?? "river") === state ? styles.selectedStop : ""}
+              onClick={() => {
+                if (draft.water) setDraft({ ...draft, water: { ...draft.water, seaState: state,
+                  waves: state === "storm" ? 1 : 0.65, foam: state === "storm" ? 0.85 : 0.35 } });
+              }}>{state === "storm" ? "Bão" : "Sông êm"}</button>)}
+          </div>
+          <NumberField label="Độ mạnh sóng (×)" value={draft.water.waves ?? 0.65} min={0} max={3}
+            onCommit={(waves) => { if (draft.water) setDraft({ ...draft, water: { ...draft.water, waves } }); }} />
+          <NumberField label="Lượng bọt (0–1)" value={draft.water.foam ?? 0.35} min={0} max={1}
+            onCommit={(foam) => { if (draft.water) setDraft({ ...draft, water: { ...draft.water, foam } }); }} />
+        </>}
+        <div className={styles.vector}>{(["X", "Y", "Z"] as const).map((axis, index) => <NumberField
+          key={`water-${axis}`} label={`Nước ${axis}`} value={draft.water!.position[index]}
+          min={-1_000_000} max={1_000_000} onCommit={(value) => {
+            if (!draft.water) return;
+            const water = structuredClone(draft.water);
+            water.position[index] = value;
+            setDraft({ ...draft, water });
+          }} />)}</div>
+        {(["Rộng (X)", "Dài (Z)"] as const).map((label, index) => <NumberField
+          key={label} label={`Nước · ${label}`} value={draft.water!.size[index]}
+          min={0.001} max={1_000_000} onCommit={(value) => {
+            if (!draft.water) return;
+            const water = structuredClone(draft.water);
+            water.size[index] = value;
+            setDraft({ ...draft, water });
+          }} />)}
+        <label className={styles.field}>Màu nước<input type="color" value={draft.water.color ?? "#397f89"}
+          onChange={(event) => {
+            if (draft.water) setDraft({ ...draft, water: { ...draft.water, color: event.target.value } });
+          }} /></label>
+      </fieldset>}
 
       <div className={styles.sectionHeading}><h2>Thời lượng</h2><span>{narrationUrl ? "THEO AUDIO" : "TÙY CHỈNH"}</span></div>
       {narrationUrl ? <p className={styles.audioStatus}>{audioError ? "Không tải được audio. Kiểm tra nguồn thuyết minh." : audioDuration > 0 ? `♫ ${timeLabel(audioDuration)} · Đồng bộ thuyết minh` : "Đang đọc thời lượng audio…"}</p>

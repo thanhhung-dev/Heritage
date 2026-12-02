@@ -78,6 +78,7 @@ async def answer_as_companion(
     if retrieve:
         question = await asyncio.to_thread(rewrite_followup, question, history, generate)
         if area and (destination := question_outside_area(question, area)):
+            log.info("companion_follow_up_skipped reason=out_of_scope")
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
                     "sources": [], "active_area_id": area_id, "reply_context": snapshot,
                     "follow_up_questions": [], "resolution_status": "resolved"}
@@ -124,14 +125,17 @@ async def answer_as_companion(
         log.info("companion_evidence_ready coverage=%s web_status=%s evidence_count=%d",
                  assessment.coverage, research_status, len(evidence))
         if assessment.coverage == "unknown":
+            log.info("companion_follow_up_skipped reason=assessment_unknown")
             raise CompanionChatError(503, "Chưa đánh giá được tài liệu có đủ để trả lời. Bạn thử lại sau nhé.")
         if assessment.coverage == "out_of_scope":
             if area:
+                log.info("companion_follow_up_skipped reason=out_of_scope")
                 return {"answer": scoped_refusal(area), "answer_type": "out_of_scope", "sources": [],
                         "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                         "resolution_status": "resolved"}
             evidence, context = [], ""
         elif assessment.coverage == "none" or not evidence:
+            log.info("companion_follow_up_skipped reason=insufficient_evidence")
             internal_status = "Kho dữ liệu nội bộ hiện không khả dụng. " if retrieval_failed else ""
             message = internal_status + {
                 "disabled": "Kho dữ liệu chưa trả lời được chi tiết bạn hỏi. Tìm kiếm web hiện chưa được bật hoặc chưa cấu hình khóa truy cập.",
@@ -179,13 +183,20 @@ async def answer_as_companion(
     spoken = visible_answer(answer.answer) if sources else answer.answer
     questions = []
     if area and sources and answer.answer_type == "answered":
+        timeout = min(12.0, suggestion_deadline - asyncio.get_running_loop().time())
+        log.info("companion_follow_up_started area_id=%s source_count=%d timeout_seconds=%.3f",
+                 area.id, len(sources), timeout)
         questions = await propose_follow_ups(
             question=question, answer=spoken, area=area,
             focus=(reply_context.highlight_title or reply_context.scene_title) if reply_context else "",
             dialogue=dialogue_turns(history), recent_suggestions=request.recent_suggestions,
             evidence=evidence, generate=generate, generation_details=generation_details,
-            timeout=min(12.0, suggestion_deadline - asyncio.get_running_loop().time()),
+            timeout=timeout,
         )
+        log.info("companion_follow_up_completed selected_count=%d", len(questions))
+    else:
+        log.info("companion_follow_up_skipped reason=%s",
+                 "no_area" if not area else "no_sources" if not sources else "answer_not_answered")
     if any(source.get("source_type") == "web" for source in sources):
         spoken = f"{WEB_LABEL}\n\n{spoken}"
     return {

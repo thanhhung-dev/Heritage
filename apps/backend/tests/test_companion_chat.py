@@ -166,12 +166,17 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
         valid = {'question': self.question, 'topic': 'nội dung văn bia', 'source_ids': ['42'],
                  'relevance': 3, 'novelty': 3, 'answered': False, 'answerable': True}
         other = {**valid, 'question': 'Nhà bia tại Lăng Tự Đức dùng vật liệu gì?', 'topic': 'vật liệu'}
-        for invalid in (
-            {**other, 'source_ids': ['invented']},
-            {**other, 'source_ids': ['foreign']},
-            {**other, 'question': 'Văn bia ở Lăng Minh Mạng khác Lăng Tự Đức thế nào?'},
-            {**other, 'question': self.request.recent_suggestions[0]},
-            {**other, 'answered': True},
+        for invalid, reason in (
+            ({**other, 'source_ids': ['invented']}, 'unknown_source'),
+            ({**other, 'source_ids': ['foreign']}, 'unknown_source'),
+            ({**other, 'question': 'Văn bia ở Lăng Minh Mạng khác Lăng Tự Đức thế nào?'}, 'other_area'),
+            ({**other, 'question': self.request.recent_suggestions[0]}, 'repeated_question'),
+            ({**other, 'answered': True}, 'already_answered'),
+            ({**other, 'answerable': False}, 'unanswerable'),
+            ({**other, 'relevance': 1}, 'low_relevance'),
+            ({**other, 'novelty': 1}, 'low_novelty'),
+            ({**other, 'question': 'Nhà bia dùng vật liệu gì?'}, 'missing_area'),
+            ({**other, 'question': 'Lăng Tự Đức https://private.test'}, 'unsafe_output'),
         ):
             def generate(**kwargs):
                 if 'follow_up_schema' in kwargs:
@@ -180,12 +185,20 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                                    'source_ids': ['42'], 'follow_up_questions': ['Gợi ý chưa kiểm tra']})
 
             with self.subTest(invalid=invalid):
-                result = await answer_as_companion(self.request, generate, self.details,
-                    reply_context=self.snapshot, repository=self.repository)
+                with self.assertLogs('apps.backend.services', level='INFO') as logs:
+                    result = await answer_as_companion(self.request, generate, self.details,
+                        reply_context=self.snapshot, repository=self.repository)
                 self.assertEqual(result['follow_up_questions'], [self.question])
                 self.assertEqual(result['sources'], [self.evidence.to_source()])
                 self.assertEqual(result['answer_type'], 'answered')
                 self.assertIn(self.answer, result['answer'])
+                diagnostic = '\n'.join(logs.output)
+                self.assertIn(f'"{reason}": 1', diagnostic)
+                self.assertIn('candidate_count=2 selected_count=1', diagnostic)
+                self.assertIn('companion_follow_up_started', diagnostic)
+                self.assertIn('companion_follow_up_completed selected_count=1', diagnostic)
+                for private in (self.request.message, self.evidence.text, self.question, 'https://private.test'):
+                    self.assertNotIn(private, diagnostic)
 
     async def test_optional_planner_failure_keeps_the_cited_answer(self):
         for failure in (TimeoutError(), RuntimeError('private provider error'), 'invalid JSON'):
@@ -212,17 +225,20 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                 }]})
             return json.dumps({'answer_type': 'answered', 'answer': self.answer, 'source_ids': ['42']})
 
-        with patch('apps.backend.services.companion_chat.chat_timeout_seconds', return_value=1):
+        with patch('apps.backend.services.companion_chat.chat_timeout_seconds', return_value=1), \
+                self.assertLogs('apps.backend.services', level='INFO') as logs:
             result = await answer_as_companion(self.request, generate, self.details,
                 reply_context=self.snapshot, repository=self.repository)
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [self.evidence.to_source()])
         self.assertIn(self.answer, result['answer'])
+        self.assertIn('reason=budget_exhausted', '\n'.join(logs.output))
 
     async def test_missing_evidence_does_not_offer_model_invented_questions(self):
         self.repository.search_evidence.return_value.evidence = []
         with patch('apps.backend.services.companion_chat.research_heritage',
-                   AsyncMock(return_value=ResearchResult())):
+                   AsyncMock(return_value=ResearchResult())), \
+                self.assertLogs('apps.backend.services', level='INFO') as logs:
             result = await answer_as_companion(self.request,
                 lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
                     'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
@@ -230,6 +246,7 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer_type'], 'insufficient_evidence')
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [])
+        self.assertIn('companion_follow_up_skipped reason=insufficient_evidence', '\n'.join(logs.output))
 
     async def test_invalid_answer_citation_is_still_rejected(self):
         with self.assertRaises(CompanionChatError) as caught:
