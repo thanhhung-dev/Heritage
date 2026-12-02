@@ -106,6 +106,8 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(evidence=[evidence], graph_context=[])
 
         def generate(*, question, context="", **kwargs):
+            if kwargs.get("rewrite"):
+                return json.dumps({"decision": "keep", "standalone_question": "", "context_refs": [], "clarification_question": ""})
             source = ("previous_topic" if "[Passage previous_topic]" in context else
                       "scene" if "[Passage scene]" in context else "overview")
             return json.dumps({"answer_type": "answered", "answer": "Dữ kiện về Khiêm Lăng.", "source_ids": [source]})
@@ -161,6 +163,8 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
         generate = Mock(return_value=json.dumps({
             "answer_type": "conversation", "answer": f"Bạn vừa hỏi: {asked}", "source_ids": [],
         }))
+        generate.side_effect = lambda **kwargs: json.dumps({"decision": "recall", "standalone_question": "",
+            "context_refs": [], "clarification_question": ""}) if kwargs.get("rewrite") else generate.return_value
         result = await answer_in_area(
             request, repository, generate, lambda: SimpleNamespace(truncated=False), reply_context=snapshot,
         )
@@ -193,6 +197,8 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
                                    to_source=lambda: {"passage_id": "42", "active_area_id": "lang-tu-duc"})
         repository = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(evidence=[evidence], graph_context=[])))
         generate = Mock(return_value=json.dumps({"answer_type": "answered", "answer": evidence.text, "source_ids": ["42"]}))
+        generate.side_effect = lambda **kwargs: json.dumps({"decision": "keep", "standalone_question": "",
+            "context_refs": [], "clarification_question": ""}) if kwargs.get("rewrite") else generate.return_value
         with patch.dict(GUIDE_STORIES, {("lang-tu-duc", snapshot.scene_title, snapshot.highlight_title): (story,)}):
             result = await answer_in_area(request, repository, generate, lambda: SimpleNamespace(truncated=False), reply_context=snapshot)
             self.assertEqual(result["reply_context"]["story_id"], story.id)
@@ -200,9 +206,9 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["sources"][0]["passage_id"], "42")
             self.assertGreaterEqual(len(result["follow_up_questions"]), 1)
             self.assertLessEqual(len(result["follow_up_questions"]), 3)
-            self.assertEqual(generate.call_args.kwargs["user_history"], ["Vua Tự Đức là ai?"])
+            self.assertIsNone(generate.call_args.kwargs["user_history"])
             self.assertIn("Điểm đang chọn: Điểm thử nghiệm", repository.search_evidence.call_args.args[0])
-            self.assertEqual(generate.call_count, 1)
+            self.assertEqual(generate.call_count, 2)
             self.assertTrue(generate.call_args.kwargs.get("conversation"))
 
             generate.reset_mock()
@@ -210,7 +216,8 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             missing = await answer_in_area(request, repository, generate, lambda: SimpleNamespace(truncated=False), reply_context=snapshot)
             self.assertEqual(missing["answer_type"], "insufficient_evidence")
             self.assertIsNone(missing["reply_context"]["story_id"])
-            generate.assert_not_called()
+            self.assertEqual(generate.call_count, 1)
+            self.assertTrue(generate.call_args.kwargs.get("rewrite"))
             evidence.id = "42"
             generate.return_value = json.dumps({"answer_type": "answered", "answer": evidence.text, "source_ids": ["invented"]})
             invented = await answer_in_area(request, repository, generate, lambda: SimpleNamespace(truncated=False), reply_context=snapshot)
@@ -219,7 +226,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(invented["sources"], [])
             self.assertIsNone(invented["reply_context"]["story_id"])
 
-    async def test_followup_uses_history_without_a_second_model_call(self):
+    async def test_followup_resolves_before_retrieval_without_replaying_history(self):
         from apps.backend.services.tour_chat import answer_in_area
         from apps.backend.ai.answering.conversation import conversation_json_schema, conversation_messages
 
@@ -233,23 +240,27 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
         generate = Mock(return_value=json.dumps({
             "answer_type": "answered", "answer": evidence.text, "source_ids": ["42"],
         }))
+        resolved = "Vua Tự Đức làm gì ở Cảnh mới?"
+        generate.side_effect = lambda **kwargs: json.dumps({"decision": "resolved", "standalone_question": resolved,
+            "context_refs": [{"source": "turn_0", "quote": "Vua Tự Đức"},
+                             {"source": "ui_scene_title", "quote": "Cảnh mới"}],
+            "clarification_question": ""}) if kwargs.get("rewrite") else generate.return_value
         result = await answer_in_area(request, repository, generate, lambda: SimpleNamespace(truncated=False), reply_context=snapshot)
         self.assertEqual(result["answer_type"], "answered")
         self.assertEqual(
             repository.search_evidence.call_args.args[0],
-            "Câu hỏi trước của người dùng: Vua Tự Đức là ai?\nCâu hỏi hiện tại: Ông ấy làm gì ở đây?"
-            "\nCảnh đang xem: Cảnh mới",
+            resolved,
         )
-        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(generate.call_count, 2)
         self.assertEqual(generate.call_args.kwargs["question"], request.message)
-        self.assertEqual(generate.call_args.kwargs["user_history"], ["Vua Tự Đức là ai?"])
+        self.assertIsNone(generate.call_args.kwargs["user_history"])
         prompt = conversation_messages(
             "[Passage 42]\nDữ kiện", request.message, "available",
-            active_area_id="khiem-lang", user_history=["Vua Tự Đức là ai?"],
+            active_area_id="khiem-lang", resolved_question=generate.call_args.kwargs["resolved_question"],
         )
-        self.assertEqual([item["role"] for item in prompt], ["system", "user", "user"])
-        self.assertEqual(prompt[1]["content"], "Vua Tự Đức là ai?")
-        self.assertIn("Câu hỏi: Ông ấy làm gì ở đây?", prompt[-1]["content"])
+        self.assertEqual([item["role"] for item in prompt], ["system", "user"])
+        self.assertIn("Yêu cầu gốc: Ông ấy làm gì ở đây?", prompt[-1]["content"])
+        self.assertIn("Câu hỏi: " + resolved, prompt[-1]["content"])
         self.assertNotIn("LỊCH SỬ CÂU HỎI", prompt[-1]["content"])
         self.assertEqual(
             set(conversation_json_schema()["required"]),
@@ -270,6 +281,9 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
 
         def generate(**kwargs):
             time.sleep(.04)
+            if kwargs.get("rewrite"):
+                return json.dumps({"decision": "resolved", "standalone_question": "Nhà bia làm bằng gì?",
+                    "context_refs": [{"source": "turn_0", "quote": "nhà bia"}], "clarification_question": ""})
             return json.dumps({"answer_type": "answered", "answer": evidence.text, "source_ids": ["42"]})
 
         for budget in (.05, 1):
@@ -357,9 +371,10 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
                                         to_source=lambda: dict(self.source))
         self.result = SimpleNamespace(evidence=[self.evidence], graph_context=[])
         self.repository = SimpleNamespace(search_evidence=AsyncMock(return_value=self.result))
-        self.generate = Mock(side_effect=lambda **_: json.dumps({
-            "answer_type": "answered", "answer": self.text, "source_ids": ["p42"],
-        }))
+        self.generate = Mock(side_effect=lambda **kwargs: json.dumps({"decision": "keep", "standalone_question": "",
+            "context_refs": [], "clarification_question": ""}) if kwargs.get("rewrite") else json.dumps({
+                "answer_type": "answered", "answer": self.text, "source_ids": ["p42"],
+            }))
         self.details = SimpleNamespace(truncated=False)
         self.request = ChatRequest(message=self.question, heritage_id=7, active_area_id="lang-tu-duc",
                                    tour_context={"scene_id": 31, "mode": "standard", "highlight_id": 61})
@@ -373,8 +388,6 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
         }, clear=True))
         self.research = self.enterContext(patch("apps.backend.services.tour_chat.research_heritage",
                                                new=AsyncMock(return_value=ResearchResult())))
-        self.enterContext(patch("apps.backend.services.tour_chat.propose_follow_ups",
-                                new=AsyncMock(return_value=[{"question": "Kiến trúc có gì?", "kind": "detail"}])))
 
     async def ask(self, request=None, snapshot=None, **kwargs):
         from apps.backend.services.tour_chat import answer_in_area
@@ -572,9 +585,38 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FollowupRewriteTests(unittest.TestCase):
+    def test_keep_preserves_original_and_empty_history_needs_no_inference(self):
+        from apps.backend.ai.answering.conversation import rewrite_followup
+
+        question = 'Chùa Một Cột xây năm nào?'
+        history = [{'role': 'user', 'content': 'Ai viết Truyện Kiều?'}]
+        generate = Mock(return_value=json.dumps({'decision': 'keep', 'standalone_question': 'Một câu bị đổi ý',
+            'context_refs': [], 'clarification_question': ''}))
+        self.assertEqual(rewrite_followup(question, history, generate).standalone_question, question)
+        self.assertEqual(rewrite_followup(question, [], Mock(side_effect=AssertionError('No extra inference'))).standalone_question, question)
+
+    def test_resolution_rejects_invented_references_and_truncated_results(self):
+        from apps.backend.ai.answering.conversation import rewrite_followup
+
+        history = [{'role': 'user', 'content': 'Đây là gì?'}, {'role': 'assistant', 'content': 'Đó là Bình sen.'}]
+        for source, quote in [('turn_8', 'Bình sen'), ('turn_1', 'Một tên tự bịa'),
+                              ('ui_highlight_title', 'Tên khách gửi')]:
+            with self.subTest(source=source, quote=quote), self.assertRaises(ValueError):
+                rewrite_followup('Nó bằng gì?', history, Mock(return_value=json.dumps({
+                    'decision': 'resolved', 'standalone_question': 'Bình sen bằng gì?',
+                    'context_refs': [{'source': source, 'quote': quote}], 'clarification_question': '',
+                })), viewing={'client_scene_hint': {'highlight_title': 'Tên khách gửi'}})
+        valid = json.dumps({'decision': 'resolved', 'standalone_question': 'Bình sen bằng gì?',
+            'context_refs': [{'source': 'turn_1', 'quote': 'Bình sen'}], 'clarification_question': ''})
+        with self.assertRaises(ValueError):
+            rewrite_followup('Nó bằng gì?', history, Mock(return_value=valid),
+                             generation_details=lambda: SimpleNamespace(truncated=True))
+        self.assertEqual(rewrite_followup('Nó bằng gì?', history, Mock(return_value=valid)).standalone_question,
+                         'Bình sen bằng gì?')
+
     def test_prior_users_exclude_assistant_answers(self):
         from apps.backend.ai.answering.conversation import (
-            prior_user_questions, rewrite_followup, rewrite_messages, standalone_question,
+            prior_user_questions, rewrite_followup, rewrite_messages,
         )
 
         history = [
@@ -586,14 +628,16 @@ class FollowupRewriteTests(unittest.TestCase):
         self.assertIn("mộ được làm bằng gì", prompt)
         self.assertIn("Câu hỏi cuối: bia á?", prompt)
         self.assertNotIn("gạch", prompt)
-        self.assertEqual(standalone_question('{"answer": "x"}', "bia á?"), "bia á?")
+        prompt = rewrite_messages("bia á?", prior_user_questions(history), dialogue=history)[-1]["content"]
+        self.assertEqual(prompt.count("mộ được làm bằng gì"), 1)
+        self.assertIn("Mộ bằng gạch và đá.", prompt)
+        self.assertTrue(prompt.endswith("Câu hỏi cuối: bia á?"))
         self.assertEqual(
-            standalone_question("Bia trong di sản này được làm bằng gì?", "bia á?"),
-            "Bia trong di sản này được làm bằng gì?",
-        )
-        self.assertEqual(
-            rewrite_followup("bia á?", history, lambda **kwargs: "Bia được làm bằng gì?"),
+            rewrite_followup("bia á?", history, lambda **kwargs: json.dumps({
+                'decision': 'resolved', 'standalone_question': 'Bia được làm bằng gì?',
+                'context_refs': [{'source': 'turn_0', 'quote': 'được làm bằng gì'}], 'clarification_question': '',
+            })).standalone_question,
             "Bia được làm bằng gì?",
         )
-        self.assertEqual(rewrite_followup("bia á?", history, lambda **kwargs: (_ for _ in ()).throw(RuntimeError())), "bia á?")
-        self.assertEqual(rewrite_followup("bia á?", [], lambda **kwargs: (_ for _ in ()).throw(AssertionError())), "bia á?")
+        with self.assertRaises(RuntimeError):
+            rewrite_followup("bia á?", history, Mock(side_effect=RuntimeError()))

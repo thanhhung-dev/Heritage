@@ -31,12 +31,16 @@ class EvidenceFlowTests(unittest.IsolatedAsyncioTestCase):
             self.events.append('web')
             return ResearchResult((self.web,), 'available')
         def generate(**kwargs):
+            if kwargs.get('web_grade_schema'):
+                self.events.append('assess_web')
+                return json.dumps({'grades': [{'source_id': self.web.id, 'coverage': self.combined_coverage}]})
             if kwargs.get('research_grade'):
-                combined = 'WEB-fixture' in kwargs['context']
-                self.events.append('assess_combined' if combined else 'assess_rag')
-                return json.dumps({'coverage': self.combined_coverage if combined else self.internal_coverage,
-                                   'queries': ['danh tính chính thất vua Tự Đức']})
+                raise AssertionError('coverage grade must not run before the answer')
             self.events.append('answer')
+            has_web = 'WEB-fixture' in kwargs.get('context', '')
+            if not has_web and self.internal_coverage != 'sufficient':
+                return json.dumps({'answer_type': 'insufficient_evidence', 'answer': 'Nguồn nội bộ chưa đủ.',
+                                   'source_ids': []})
             return json.dumps({'answer_type': 'answered', 'answer': 'Câu trả lời từ nguồn đã chọn.',
                                'source_ids': [self.answer_source]})
         self.repository = SimpleNamespace(search_evidence=AsyncMock(side_effect=retrieve))
@@ -48,79 +52,102 @@ class EvidenceFlowTests(unittest.IsolatedAsyncioTestCase):
         return await answer_as_companion(ChatRequest(message='Vợ vua Tự Đức là ai?'),
             self.generate, self.details, repository=self.repository)
 
-    async def test_related_rag_without_answer_searches_web_before_generation(self):
+    async def test_insufficient_internal_answer_searches_web_then_regenerates(self):
         result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'web', 'assess_combined', 'answer'])
+        self.assertEqual(self.events, ['rag', 'answer', 'web', 'assess_web', 'answer'])
         self.assertEqual(result['sources'][0]['source_type'], 'web')
 
     async def test_sufficient_rag_answers_without_web(self):
         self.internal_coverage = 'sufficient'
         self.answer_source = '42'
         result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'answer'])
+        self.assertEqual(self.events, ['rag', 'answer'])
         self.lookup.assert_not_awaited()
         self.assertEqual(result['sources'][0]['passage_id'], '42')
 
-    async def test_rag_is_assessed_even_if_web_is_disabled(self):
+    async def test_sufficient_answer_skips_web_even_when_research_is_disabled(self):
         self.internal_coverage = 'sufficient'
         self.answer_source = '42'
         with patch.dict(os.environ, {'WEB_RESEARCH_ENABLED': 'false'}):
             result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'answer'])
+        self.assertEqual(self.events, ['rag', 'answer'])
         self.assertEqual(result['answer_type'], 'answered')
 
-    async def test_related_rag_and_irrelevant_web_never_generate_a_factual_answer(self):
+    async def test_rejected_web_excerpt_does_not_become_an_answer(self):
         self.combined_coverage = 'none'
         result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'web', 'assess_combined'])
+        self.assertEqual(self.events, ['rag', 'answer', 'web', 'assess_web'])
         self.assertEqual(result['answer_type'], 'insufficient_evidence')
         self.assertEqual(result['sources'], [])
         self.assertNotIn('đã tìm được tài liệu', result['answer'].lower())
 
-    async def test_disabled_web_does_not_turn_related_rag_into_an_answer(self):
+    async def test_disabled_web_does_not_turn_an_insufficient_answer_into_facts(self):
         with patch.dict(os.environ, {'WEB_RESEARCH_ENABLED': 'false'}):
             result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag'])
+        self.assertEqual(self.events, ['rag', 'answer'])
         self.assertEqual(result['answer_type'], 'insufficient_evidence')
         self.assertIn('web', result['answer'].lower())
 
-    async def test_partial_rag_searches_for_the_missing_information(self):
+    async def test_insufficient_answer_searches_with_the_question_not_a_grader(self):
         self.internal_coverage = 'partial'
         result = await self.answer()
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'web', 'assess_combined', 'answer'])
-        self.assertIn('danh tính chính thất', self.lookup.call_args.args[0][0])
+        self.assertEqual(self.events, ['rag', 'answer', 'web', 'assess_web', 'answer'])
+        self.assertIn('Vợ vua Tự Đức', self.lookup.call_args.args[0][0])
         self.assertEqual(result['answer_type'], 'answered')
 
-    async def test_partial_combined_evidence_can_support_a_partial_answer(self):
+    async def test_partial_web_grade_can_support_the_second_answer(self):
         self.combined_coverage = 'partial'
         result = await self.answer()
-        self.assertEqual(self.events.count('answer'), 1)
+        self.assertEqual(self.events.count('answer'), 2)
         self.assertEqual(result['sources'][0]['passage_id'], 'WEB-fixture')
 
-    async def test_invalid_citation_is_a_generation_error_not_a_search_signal(self):
+    async def test_invalid_citation_does_not_search_again(self):
         self.internal_coverage = 'sufficient'
         self.answer_source = 'invented'
-        with self.assertRaises(CompanionChatError) as caught:
-            await self.answer()
-        self.assertEqual(caught.exception.status, 503)
-        self.assertEqual(self.events, ['rag', 'assess_rag', 'answer'])
+        result = await self.answer()
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['sources'], [])
+        self.assertEqual(self.events, ['rag', 'answer'])
         self.lookup.assert_not_awaited()
 
-    async def test_invalid_coverage_output_does_not_authorize_an_answer(self):
+    async def test_invalid_web_grade_does_not_publish_the_excerpt(self):
         def generate(**kwargs):
-            if kwargs.get('research_grade'):
-                self.events.append('assess')
+            if kwargs.get('web_grade_schema'):
+                self.events.append('assess_web')
                 return 'invalid JSON'
             self.events.append('answer')
-            return json.dumps({'answer_type': 'answered', 'answer': 'Không được xuất bản.', 'source_ids': ['42']})
+            return json.dumps({'answer_type': 'insufficient_evidence', 'answer': 'Thiếu nguồn.', 'source_ids': []})
         self.generate.side_effect = generate
-        with self.assertRaises(CompanionChatError) as caught:
-            await self.answer()
-        self.assertEqual(caught.exception.status, 503)
-        self.assertNotIn('answer', self.events)
+        result = await self.answer()
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(self.events, ['rag', 'answer', 'web', 'assess_web'])
+        self.assertNotIn('WEB-fixture', result['answer'])
 
 
 class EvidenceAssessmentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_research_assesses_primary_and_residual_together_before_web(self):
+        from apps.backend.services.web_research import research_heritage, _CACHE
+        contexts = []
+
+        def generate(**kwargs):
+            contexts.append(kwargs['context'])
+            complete = '1864' in kwargs['context'] and '1867' in kwargs['context']
+            return json.dumps({'coverage': 'sufficient' if complete else 'partial', 'queries': []})
+
+        with (patch.dict(os.environ, {'WEB_RESEARCH_ENABLED': 'true', 'TAVILY_API_KEY': 'test-key'}),
+              patch.dict(_CACHE, {}, clear=True),
+              patch('apps.backend.services.web_research._lookup',
+                    AsyncMock(return_value=ResearchResult(status='not_found'))) as lookup):
+            result = await research_heritage('Lăng xây từ năm nào đến năm nào?', '', (), area_id='',
+                context='[Passage start]\nLăng khởi công năm 1864.',
+                residual_context='[Passage end]\nLăng hoàn thành năm 1867.', focus='',
+                generate=generate, generation_details=lambda: SimpleNamespace(truncated=False))
+        self.assertEqual(result.status, 'not_needed')
+        lookup.assert_not_awaited()
+        self.assertEqual(len(contexts), 1)
+        self.assertIn('1864', contexts[0])
+        self.assertIn('1867', contexts[0])
+
     async def test_empty_context_requires_no_model_call(self):
         from apps.backend.services.web_research import assess_evidence
         generate = Mock()
@@ -153,3 +180,47 @@ class EvidenceAssessmentTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await assess_evidence('Ai?', context='Tư liệu.', generate=Mock(side_effect=asyncio.CancelledError()),
                                   generation_details=lambda: SimpleNamespace(truncated=False))
+
+
+class WebBatchAssessmentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from apps.backend.services.web_research import _CACHE
+        self.enterContext(patch.dict(_CACHE, {}, clear=True))
+        self.enterContext(patch.dict(os.environ, {'WEB_RESEARCH_ENABLED': 'true', 'TAVILY_API_KEY': 'test-key'}))
+        self.web = tuple(WebEvidence(f'WEB-{i}', text, 'Tư liệu', f'https://vi.wikipedia.org/wiki/{i}', '')
+                         for i, text in enumerate(('Tự Đức mất năm 1883.', 'Minh Mạng mất năm 1841.',
+                                                  'Tự Đức là vua triều Nguyễn.')))
+        self.lookup = self.enterContext(patch('apps.backend.services.web_research._lookup',
+            AsyncMock(return_value=ResearchResult(self.web, 'available'))))
+
+    async def research(self, raw, *, truncated=False):
+        from apps.backend.services.web_research import EvidenceAssessment, research_heritage
+        return await research_heritage('Tự Đức mất năm nào và thuộc triều đại nào?', '', (),
+            area_id='', context='', focus='', assessment=EvidenceAssessment('none'),
+            generate=lambda **kwargs: raw,
+            generation_details=lambda: SimpleNamespace(truncated=truncated))
+
+    async def test_batch_keeps_only_supported_sources_by_id_not_result_order(self):
+        result = await self.research(json.dumps({'grades': [
+            {'source_id': 'WEB-2', 'coverage': 'partial'},
+            {'source_id': 'WEB-0', 'coverage': 'sufficient'},
+            {'source_id': 'WEB-1', 'coverage': 'none'},
+        ]}))
+        self.assertEqual(result.evidence, (self.web[0], self.web[2]))
+        self.assertEqual(result.status, 'available')
+
+    async def test_invalid_incomplete_or_truncated_batch_cannot_release_sources(self):
+        valid = [{'source_id': item.id, 'coverage': 'sufficient'} for item in self.web]
+        cases = [
+            ('not JSON', False),
+            (json.dumps({'grades': valid}), True),
+            (json.dumps({'grades': valid[:-1]}), False),
+            (json.dumps({'grades': [valid[0], valid[0], valid[2]]}), False),
+            (json.dumps({'grades': [*valid[:2], {'source_id': 'invented', 'coverage': 'sufficient'}]}), False),
+            (json.dumps({'grades': [*valid[:2], {'source_id': 'WEB-2', 'coverage': 'guess'}]}), False),
+        ]
+        for raw, truncated in cases:
+            with self.subTest(raw=raw, truncated=truncated):
+                result = await self.research(raw, truncated=truncated)
+                self.assertEqual(result.evidence, ())
+                self.assertEqual(result.status, 'not_found')

@@ -106,9 +106,8 @@ class PassageFilterTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(row=row):
                 store = SimpleNamespace(search=AsyncMock(return_value=[row]))
                 repo = passages.PassageRepository(store, embedder=lambda _: [[1.0]])
-                with patch.object(passages, "graphrag_enabled", return_value=False):
-                    result = await repo.search_evidence("Bia Khiêm Cung Ký", active_area_id=AREA,
-                                                        passage_links={"linked": LINK})
+                result = await repo.search_evidence("Bia Khiêm Cung Ký", active_area_id=AREA,
+                                                    passage_links={"linked": LINK})
                 self.assertEqual(result.evidence, [])
                 self.assertEqual(store.search.call_args.kwargs["passage_ids"], ["linked"])
 
@@ -137,28 +136,22 @@ class PassageFilterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(ids_filter, branches[0]["bool"]["filter"])
                 self.assertIn(ids_filter, branches[1]["function_score"]["query"]["knn"]["embedding"]["filter"]["bool"]["filter"])
 
-    async def test_repository_rejects_stale_hash_and_unlinked_graph_sources(self):
+    async def test_badge_retrieval_does_not_consult_global_search(self):
         from apps.backend.services.passages import PassageRepository
         row = {"id": "linked", "text": TEXT, "active_area_id": AREA, **LINK}
         wrong = {**row, "id": "other"}
         stale = {**row, "text": "Altered while retaining the indexed content_hash"}
-        store = SimpleNamespace(search=AsyncMock(return_value=[wrong, stale]),
-                                get_passages=AsyncMock(return_value=[row, wrong]))
-        graph = {"active_area_id": AREA, "sources": [
-            {"passage_id": identity, **LINK} for identity in ("linked", "other")],
-            "graph_context": [{"title": "valid", "source_passage_ids": ["linked"]},
-                              {"title": "invalid", "source_passage_ids": ["other"]}]}
+        store = SimpleNamespace(search=AsyncMock(return_value=[wrong, stale, row]),
+                                get_passages=AsyncMock())
         repo = PassageRepository(store, embedder=lambda _: [[1.0]])
-        with patch.dict(os.environ, {"GRAPHRAG_ENABLED": "true"}), \
-                patch("apps.backend.services.passages.run_global_query", new_callable=AsyncMock, return_value=graph):
-            result = await repo.search_evidence("Bia này ghi gì?", active_area_id=AREA,
-                                                passage_links={"linked": LINK})
+        result = await repo.search_evidence("Bia này ghi gì?", active_area_id=AREA,
+                                            passage_links={"linked": LINK})
+        store.get_passages.assert_not_awaited()
         self.assertEqual([item.id for item in result.evidence], ["linked"])
-        self.assertEqual([item["title"] for item in result.graph_context], ["valid"])
+        self.assertEqual(result.graph_context, [])
         store.search.assert_awaited_once()
         self.assertEqual(store.search.call_args.kwargs["passage_ids"], ["linked"])
-        store.get_passages.assert_awaited_once()
-        self.assertEqual(store.get_passages.call_args.args[0], ["linked"])
+
 
 
 class LinkResolutionTests(unittest.TestCase):
