@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from uuid import uuid4
+from datetime import datetime, timezone
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
@@ -33,6 +34,19 @@ class AudioService(SceneService):
     def close(self):
         if self.storage is not None and self.owns_storage:
             self.storage.client.close()
+
+    async def create_narrator(self, scene_id, data):
+        await require_tables(self.db, 'admin_audit_event')
+        scene = await self.locate(scene_id, lock=True)
+        voice = Voice(name=data.name, title=data.title, created_at=datetime.now(timezone.utc))
+        self.db.add(voice)
+        await self.db.flush()
+        self.db.add(HeritageVoice(heritage_id=scene.heritage_id, voice_id=voice.id,
+            sort_order=len(await self.choices(scene.heritage_id))))
+        await record_event(self.db, self.actor_id, 'narrator.create', 'voice', voice.id,
+            metadata={'heritage_id': scene.heritage_id})
+        await self.db.commit()
+        return VoiceChoice(id=voice.id, name=voice.name, title=voice.title)
 
     async def locate(self, scene_id, lock=False):
         heritage_id = await self.db.scalar(select(Scene.heritage_id).where(Scene.id == scene_id))

@@ -1,7 +1,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Response
 from apps.backend.core.security import get_auth_db, require_admin
-from apps.backend.schemas.admin_audio import AudioBatchWrite, SceneAudioOut, VoiceClipOut, VoiceClipUpdate, VoiceClipWrite
+from apps.backend.schemas.admin_audio import AudioBatchWrite, SceneAudioOut, VoiceClipOut, VoiceClipUpdate, VoiceClipWrite, NarratorCreate, VoiceChoice
 from apps.backend.services.admin_audio import AudioService
 
 router = APIRouter(prefix='/api/admin/scenes', tags=['Admin audio and captions'])
@@ -20,6 +20,11 @@ def service(response: Response, db=Depends(get_auth_db), actor=Depends(require_a
 @router.get('/{scene_id}/audio', response_model=SceneAudioOut)
 async def state(scene_id: Identifier, svc=Depends(service)):
     return await svc.state(scene_id)
+
+
+@router.post('/{scene_id}/narrators', response_model=VoiceChoice, status_code=201)
+async def narrator(scene_id: Identifier, data: NarratorCreate, svc=Depends(service)):
+    return await svc.create_narrator(scene_id, data)
 
 
 @router.put('/{scene_id}/audio', response_model=SceneAudioOut)

@@ -42,6 +42,11 @@ class VoiceChoice(BaseModel):
     title: str | None
 
 
+class NarratorCreate(AdminWrite):
+    name: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, max_length=200)
+
+
 class VoiceClipOut(BaseModel):
     id: int
     scene_id: int
