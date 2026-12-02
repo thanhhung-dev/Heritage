@@ -1,73 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminApiError } from './api';
 import { filterAuditEvents, mapApiAudit, type AuditEvent } from './audit-data';
 import { opsAdminClient } from './ops/client';
 import styles from './figma-ops.module.css';
 import { AdminIcon } from './AdminIcon';
 
-const DEMO_AUDIT_EVENTS: AuditEvent[] = [
-  {
-    id: 'EVT-904',
-    timestamp_label: '20 Oct 2026, 09:12',
-    actor: 'Hung',
-    action: 'Process',
-    target_primary: 'Red River oral histories.pdf',
-    target_secondary: 'JOB-104 · Revision 1',
-    result: 'Processing',
-    request_id: 'req-0192a4c1',
-    detail_note: 'Started BGE-M3 embedding stage for approved revision 1.',
-  },
-  {
-    id: 'EVT-903',
-    timestamp_label: '20 Oct 2026, 09:07',
-    actor: 'Hung',
-    action: 'Process',
-    target_primary: 'Mekong craft survey.pdf',
-    target_secondary: 'JOB-103 · Revision 1',
-    result: 'Failed',
-    request_id: 'req-0192a3f8',
-    detail_note: 'Vector index write timed out at 92% progress. Revision remains intact in R2.',
-  },
-  {
-    id: 'EVT-902',
-    timestamp_label: '20 Oct 2026, 08:55',
-    actor: 'Hung',
-    action: 'Approve',
-    target_primary: 'Hoi An conservation guide.pdf',
-    target_secondary: 'Revision 1 · Central Vietnam',
-    result: 'Approved',
-    request_id: 'req-0192a290',
-    detail_note: 'Verified official citation URL and marked revision 1 eligible for ingestion.',
-  },
-  {
-    id: 'EVT-901',
-    timestamp_label: '20 Oct 2026, 08:50',
-    actor: 'Linh Tran',
-    action: 'Upload',
-    target_primary: 'Hue monument inventory.pdf',
-    target_secondary: 'vietnam/central/hue-monument-inventory.pdf',
-    result: 'Stored',
-    request_id: 'req-0192a114',
-    detail_note: 'Uploaded 3.2 MB original file to Cloudflare R2 and submitted for review.',
-  },
-  {
-    id: 'EVT-900',
-    timestamp_label: '19 Oct 2026, 17:10',
-    actor: 'Alex Morgan',
-    action: 'Assign role',
-    target_primary: 'Mai Nguyen (mai.nguyen@example.com)',
-    target_secondary: 'Workspace role → Member',
-    result: 'Updated',
-    request_id: 'req-01929d02',
-    detail_note: 'Granted Member role scoped to Central, Northern, and Southern library folders.',
-  },
-];
-
 export default function AuditPage() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [isDemo, setIsDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -76,7 +16,7 @@ export default function AuditPage() {
   const [actorFilter, setActorFilter] = useState('All');
   const [actionFilter, setActionFilter] = useState('All');
   const [resultFilter, setResultFilter] = useState('All');
-  const [selectedId, setSelectedId] = useState<string>(DEMO_AUDIT_EVENTS[1].id);
+  const [selectedId, setSelectedId] = useState<string>('');
 
   const loadAudit = useCallback(async (beforeId?: string) => {
     const currentRequest = ++requestId.current;
@@ -90,17 +30,11 @@ export default function AuditPage() {
         ? [...previous, ...mapped.filter(event => !previous.some(existing => existing.id === event.id))]
         : mapped);
       setNextBeforeId(res.next_before_id ?? null);
-      setIsDemo(false);
       if (!beforeId && mapped[0]) setSelectedId(mapped[0].id);
     } catch (error) {
       if (currentRequest !== requestId.current) return;
-      if (error instanceof AdminApiError && [404, 405, 501].includes(error.status) && !beforeId) {
-        setEvents(DEMO_AUDIT_EVENTS);
-        setIsDemo(true);
-        setNextBeforeId(null);
-      } else {
-        setError(error instanceof Error ? error.message : 'Unable to load activity log.');
-      }
+      if (!beforeId) setEvents([]);
+      setError(error instanceof Error ? error.message : 'Unable to load activity log.');
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
@@ -149,14 +83,7 @@ export default function AuditPage() {
 
       {error && <div className={styles['info-note']} role="alert">{error}</div>}
 
-      {isDemo && (
-        <div className={styles['demo-bar']}>
-          <span className={styles['demo-tag']}>DEMO DATA</span>
-          <span className={styles['demo-desc']}>
-            Preview mode · Illustrative audit trail until Backend Audit API is connected · All times UTC
-          </span>
-        </div>
-      )}
+
 
       {/* Figma 999:19869 Audit Filters */}
       <div className={styles['filter-row']}>
