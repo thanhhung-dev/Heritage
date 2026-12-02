@@ -91,31 +91,14 @@ curl http://127.0.0.1:8000/api/graphrag/query \
 
 Endpoint chỉ nhận câu hỏi và community level (mặc định 0), **không nhận đường dẫn file hoặc lệnh index từ client**. Chưa bật, snapshot lỗi, model lỗi, busy hoặc timeout trả 503 an toàn; không âm thầm giả làm kết quả hybrid. Timeout hủy worker; server LLM có thể còn cần thời gian phát hiện kết nối đã đóng. Câu hỏi trống/quá dài hoặc level ngoài 0–10 trả 422; level phải tồn tại trong snapshot.
 
-## 5. Chat kết hợp hybrid + Microsoft GraphRAG
+## 5. Chat không gọi Global Search
 
-Với cùng cấu hình ở trên, gọi `/api/chat` như trước, không cần client tự gọi hai endpoint:
+`/api/chat` chỉ dùng OpenSearch hybrid. Không spawn worker GraphRAG, không gắn `microsoft_graphrag`, không đưa graph context vào prompt.
 
-```bash
-curl http://127.0.0.1:8000/api/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"Cổng Tam Quan có liên quan gì đến chùa Thiên Mụ?","use_rag":true}'
-```
+Câu tổng quan dùng `POST /api/graphrag/query`. Endpoint đó vẫn chạy `global_search`. Chat không gọi hộ.
 
-Sau các bước resolve/kiểm tra đối tượng hiện có, pipeline lấy candidate từ BM25, n-gram, vector, graph nội bộ và Microsoft Global Search. Chỉ các nguồn GraphRAG khớp **passage ID + bucket + object key + content hash** với inventory hiện tại mới được hợp nhất. Candidate trùng được gộp theo passage ID, rồi cùng qua coverage, lọc subject/intent, đọc R2 kiểm tra checksum, BGE rerank và chọn context. GraphRAG không vượt qua các ngưỡng hoặc giới hạn context hiện tại.
+Snapshot, checksum `relationships.parquet` và `GRAPHRAG_ROOT` vẫn là điều kiện của endpoint, không phải của chat.
 
-**Không đưa câu trả lời do Global Search sinh ra vào prompt làm bằng chứng.** Ngoài văn bản R2 gốc, chat nhận một phần **bối cảnh GraphRAG** riêng: tên thực thể và các cặp liên kết thuộc các community được truy vấn, lấy từ các bảng Parquet của SDK. Không chuyển `description` do model sinh sang prompt: snapshot thực tế có mô tả sai địa danh dù lineage vẫn hợp lệ. Model đọc đoạn gốc để giải thích ý nghĩa liên kết, không tự coi một cạnh là quan hệ nhân quả. Mỗi mục phải có lineage riêng qua toàn bộ text units của mục đó về passage R2, không lấy nguồn của cả community để giả làm bằng chứng cho từng quan hệ. Mục cần text unit ngoài các community đã chọn sẽ bị bỏ qua.
-
-Một mục chỉ vào context khi **tất cả** passage của nó khớp inventory hiện tại và vẫn được chọn sau BGE/lọc/budget. Nguồn thiếu, cũ, sai bucket hoặc bị loại sẽ không để lại liên kết graph mồ côi. Các Passage gốc được gắn ID để model đối chiếu; phần graph ghi rõ là máy trích xuất, **chưa xác minh nội dung**, dùng để liên kết ý chứ không phải bằng chứng độc lập. Lineage đúng không có nghĩa quan hệ do model trích xuất là đúng. Prompt vẫn cho phép kiến thức nền, không quay lại luật chỉ được trả lời từ nguồn.
-
-Ưu tiên giữ nguyên văn bản R2: phần graph dùng tối đa 1.200 ký tự và chỉ dùng chỗ còn trống trong tổng budget 4.800 ký tự. Không cắt ngang mục graph để nhét vào budget, không thêm lượt gọi model. Response chat giữ schema cũ; passage được chọn từ kênh Microsoft có thêm `microsoft_graphrag` trong `sources[].retrieval_methods`. Nhãn này không bảo đảm một liên kết graph đã vào prompt; xem `context.assembly` để biết chính xác.
-
-Snapshot mới phải bao gồm checksum của `output/relationships.parquet` trong `index-ready.json`, bên cạnh các bảng cũ. Snapshot cũ thiếu checksum này sẽ fallback hybrid; không sửa marker của snapshot đang phục vụ để vượt kiểm tra. Tạo snapshot mới, kiểm tra lineage và checksum rồi đổi `GRAPHRAG_ROOT`. Với dữ liệu index có sẵn, có thể tạo một bản sao local mới với ID/marker mới mà không chạy lại extraction; việc đó chỉ đóng băng dữ liệu hiện có, không xác nhận độ đúng của các quan hệ hay mở rộng tri thức.
-
-Nếu tắt GraphRAG, snapshot chưa sẵn sàng, worker busy/lỗi/timeout, chat tiếp tục bằng hybrid. Snapshot cũ hoặc thuộc bucket khác không được gắn vào passage mới. Các trường hợp query rỗng, ambiguity, thiếu anchor hay kho nguồn lỗi vẫn giữ các cổng an toàn hiện có; không dùng GraphRAG để tự đoán đối tượng. Endpoint Global Search riêng vẫn có thể dùng cho câu hỏi tổng hợp không có anchor mà chat hiện từ chối.
-
-Trong Langfuse, xem `rag.request` → `retrieval` → `retrieval.microsoft_graphrag` → `graphrag.global_search`, sau đó `retrieval.rerank`, `context.assembly`, `generation`. Bước hợp nhất ghi snapshot ID, candidate, số mục graph hợp lệ và trạng thái `used`, `no_matching_sources`, `disabled` hoặc `hybrid_fallback`. `context.assembly` ghi `graph_context_count` cùng các mục thực sự đưa vào prompt khi bật content capture; `generation` cho thấy đầu vào cuối cùng. Không có bảo đảm GraphRAG luôn thêm nguồn mới hoặc tăng chất lượng với mọi câu hỏi.
-
-Luồng này gọi Global Search trước khi sinh câu trả lời chat, nên có thêm lượt LLM map/reduce và độ trễ. `GRAPHRAG_QUERY_TIMEOUT` cũng là thời gian chờ tối đa bước GraphRAG trong chat; chỉ fallback sau khi bước đó lỗi/hết thời gian. Không bật thêm model, nhưng tổng lượng inference tăng. Snapshot mẫu chỉ chứa các passage đã export, không tự bao phủ toàn bộ kho R2 khi thêm dữ liệu mới.
 
 ## Dẫn nguồn và giới hạn tin cậy
 

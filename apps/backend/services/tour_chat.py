@@ -11,18 +11,23 @@ from collections.abc import Callable
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
-    dialogue_turns, is_dialogue_question, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
+    dialogue_turns, is_dialogue_question, is_social_turn, is_visitor_ops,
+    prior_user_questions, rewrite_followup, visible_answer,
 )
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
-from apps.backend.services.tour_follow_ups import propose_follow_ups
+from apps.backend.services.stage_time import stage_timer
+from apps.backend.services.evidence_context import (
+    ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
+    compact_evidence, is_overview_question,
+)
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
     question_outside_area, resolve_area, scoped_missing, scoped_refusal,
 )
-from apps.backend.services.web_research import WEB_LABEL, research_heritage, web_search_requested
+from apps.backend.services.web_research import WEB_LABEL, research_heritage, search_assessment, web_search_requested
 
 
 class TourChatError(RuntimeError):
@@ -59,20 +64,37 @@ async def _answer_in_area(
     if not chat_requires_sources():
         try:
             return await answer_as_companion(request, generate, generation_details,
-                reply_context=reply_context, on_status=on_status, repository=repository)
+                reply_context=reply_context, on_status=on_status, repository=repository,
+                answer_cache=answer_cache)
         except CompanionChatError as error:
             raise TourChatError(error.status, error.detail) from None
-    suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
+    started = asyncio.get_running_loop().time()
+    answer_deadline = started + chat_timeout_seconds() - 2
     area = resolve_area(request.active_area_id)
-    question = request.message.strip()
+    question = original_question = request.message.strip()
     if not question:
         raise TourChatError(400, "message trống")
 
     force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
-    if history and re.match(r"^(?:ong|ba|nguoi ay|ho|no|lang nay|tim tren mang|search)\b", normalized(question)):
-        # Resolve the same subject before both internal and web retrieval.
-        question = await asyncio.to_thread(rewrite_followup, question, history, generate)
+    resolution = None
+    recall = is_dialogue_question(question)
+    if dialogue_turns(history):
+        viewing = {"area_title": area.title}
+        if reply_context:
+            viewing.update(scene_title=reply_context.scene_title, highlight_title=reply_context.highlight_title)
+        try:
+            with stage_timer("rewrite"):
+                resolution = await asyncio.to_thread(
+                    rewrite_followup, question, history, generate, viewing=viewing, generation_details=generation_details,
+                )
+        except TimeoutError:
+            raise
+        except Exception as error:
+            log.warning("tour_resolution_failed error_type=%s", type(error).__name__)
+            raise TourChatError(503, "AI hiện chưa xác định được ngữ cảnh. Bạn thử gửi lại nhé.") from None
+        question = resolution.standalone_question
+        recall = resolution.decision == "recall"
     user_history = prior_user_questions(history)
     dialogue = dialogue_turns(history)
     selected_marker = bool(reply_context and reply_context.highlight_id is not None)
@@ -94,8 +116,17 @@ async def _answer_in_area(
             "active_area_id": area.id,
             "reply_context": snapshot,
             "follow_up_questions": list(questions)[:2] if kind == "answered" else [],
-            "resolution_status": "not_found" if kind == "insufficient_evidence" else "resolved",
+            "resolution_status": "not_found" if kind in {"insufficient_evidence", "clarification"} else "resolved",
         }
+
+    if resolution and resolution.decision == "clarify":
+        return response(resolution.clarification_question, "clarification")
+    if is_visitor_ops(question) and not force_web and destination is None and not unmapped_marker:
+        return response(
+            "Kho tư liệu di sản không có giá vé, giờ mở cửa hay chỗ gửi xe đang áp dụng. "
+            "Bạn xem thông báo chính thức của điểm tham quan nhé.",
+            "insufficient_evidence",
+        )
 
     scene_hint = request.scene_context
     if reply_context:
@@ -110,17 +141,8 @@ async def _answer_in_area(
 
     evidence = []
     graph_context = []
-    if not social and destination is None and not unmapped_marker:
+    if not social and destination is None and not unmapped_marker and not recall:
         search_question = question
-        reference = re.match(
-            r"^(?:(?:the|con) )?(ong ay|ba ay|nguoi ay|ho|no|lang kia)\b",
-            normalized(question),
-        )
-        if reference and user_history:
-            search_question = (
-                "Câu hỏi trước của người dùng: " + " | ".join(user_history[-3:])
-                + "\nCâu hỏi hiện tại: " + question
-            )
         scene_title = scene_hint.get("title") if isinstance(scene_hint, dict) else None
         scene_reference = re.search(
             r"\b(?:(?:bia|vat|co vat) (?:nay|day|do|gi)|o day|"
@@ -136,7 +158,7 @@ async def _answer_in_area(
             if reply_context and reply_context.highlight_title:
                 search_question += f"\nĐiểm được chọn: {reply_context.highlight_title}"
         try:
-            search_options = {"active_area_id": area.id}
+            search_options = {"active_area_id": area.id, "limit": 6 if is_overview_question(question) else 4}
             if links is not None:
                 search_options["passage_links"] = links
             if on_status is not None:
@@ -152,50 +174,77 @@ async def _answer_in_area(
         ]
         graph_context = result.graph_context
 
+    story = next((story for story in guide_stories(area.id, reply_context.scene_title, reply_context.highlight_title)
+                  if story.id == reply_context.story_id), None) if reply_context else None
+    required_ids = frozenset(str(sid) for sid in story.source_ids) if story else frozenset()
+    focus_title = focus.title if focus else ""
+
     web_evidence = ()
     research_status = "disabled"
-    if not social and destination is None and not is_dialogue_question(question):
-        research_options = {"on_status": on_status} if on_status is not None else {}
-        research = await research_heritage(
-            question, area.title, area.names, area_id=area.id,
-            context="\n\n".join(item.text for item in evidence)[:4800],
-            focus=focus.title if focus else "", generate=generate, generation_details=generation_details,
-            force=force_web, **research_options,
+    internal_assessment_context = ""
+    searched_web = False
+    if not social and destination is None and not recall:
+        assess_pack = compact_evidence(
+            evidence, question, focus=focus_title, area_title=area.title,
+            budget=ASSESS_CONTEXT_BUDGET, id_fn=lambda item: str(item.id), required_ids=required_ids,
         )
-        web_evidence = research.evidence
-        research_status = research.status
-    if unmapped_marker and not web_evidence:
+        internal_assessment_context = assess_pack.assessment_context
+        if force_web or not evidence:
+            research_options: dict = {"on_status": on_status} if on_status is not None else {}
+            research = await research_heritage(
+                question, area.title, area.names, area_id=area.id,
+                context=internal_assessment_context,
+                focus=focus_title, generate=generate, generation_details=generation_details,
+                force=True, assessment=search_assessment(question), **research_options,
+            )
+            web_evidence = research.evidence
+            research_status = research.status
+            searched_web = True
+        else:
+            research_status = "not_needed"
+    if unmapped_marker and not web_evidence and not recall:
         return response(scoped_missing(area), "insufficient_evidence")
 
-    # Bound whole evidence chunks; never accidentally send unbounded adapter output.
-    selected = []
-    context = ""
-    for item in evidence:
-        block = f"[Passage {item.id}]\n{item.text}"
-        if len(context) + len(block) + 2 <= (2000 if web_evidence else 4800):
-            selected.append(item)
-            context += ("\n\n" if context else "") + block
-    for item in web_evidence:
-        block = f"[Passage {item.id}]\n{item.text}"
-        if len(context) + len(block) + 2 <= 4800:
-            selected.append(item)
-            context += ("\n\n" if context else "") + block
+    # Compact verbatim spans per passage while preserving original evidence objects and IDs.
+    answer_pack = None
+    if web_evidence:
+        internal_pack = compact_evidence(
+            evidence, question, focus=focus_title, area_title=area.title,
+            budget=1400, id_fn=lambda item: str(item.id), required_ids=required_ids,
+        )
+        selected = list(internal_pack.evidence)
+        context = internal_pack.context
+        for item in web_evidence:
+            block = f"[Passage {item.id}]\n{item.text}"
+            if len(context) + len(block) + (2 if context else 0) <= COMBINED_ANSWER_BUDGET:
+                selected.append(item)
+                context += ("\n\n" if context else "") + block
+    else:
+        answer_pack = compact_evidence(
+            evidence, question, focus=focus_title, area_title=area.title,
+            budget=answer_budget(question), id_fn=lambda item: str(item.id), required_ids=required_ids,
+        )
+        selected = list(answer_pack.evidence)
+        context = internal_assessment_context if research_status == "not_needed" else answer_pack.context
+
     evidence = selected
     if selected_marker and not evidence and not social and destination is None and not dialogue:
         return response(scoped_missing(area), "insufficient_evidence")
     ids = {str(item.id) for item in evidence}
-    story = next((story for story in guide_stories(area.id, reply_context.scene_title, reply_context.highlight_title)
-                  if story.id == reply_context.story_id), None) if reply_context else None
     story_evidence_missing = bool(story and not set(story.source_ids) <= ids)
 
-    accepted_graph = []
-    for item in graph_context:
-        lineage = {str(value) for value in item.get("source_passage_ids", [])}
-        block = json.dumps(item, ensure_ascii=False)
-        if lineage and lineage <= ids and allowed_output(block) and len(context) + len(block) + 2 <= 4800:
-            context += "\n\n" + block
-            accepted_graph.append(item)
-    context = append_graph_follow_up_hint(context, accepted_graph)
+    def attach_graph(base_context: str) -> tuple[str, list]:
+        accepted = []
+        out = base_context
+        for item in graph_context:
+            lineage = {str(value) for value in item.get("source_passage_ids", [])}
+            block = json.dumps(item, ensure_ascii=False)
+            if lineage and lineage <= ids and allowed_output(block) and len(out) + len(block) + 2 <= 3400:
+                out += "\n\n" + block
+                accepted.append(item)
+        return append_graph_follow_up_hint(out, accepted), accepted
+
+    context, accepted_graph = attach_graph(context)
     viewing_context = None
     if reply_context:
         viewing_context = json.dumps({
@@ -225,7 +274,7 @@ async def _answer_in_area(
             bypass = "history"
         elif not reply_context or not request.tour_context or not request.heritage_id:
             bypass = "unverified_context"
-        elif social or destination is not None or is_dialogue_question(question) or not public_story:
+        elif social or destination is not None or recall or not public_story:
             bypass = "not_public_question"
         elif web_evidence or research_status not in {"disabled", "not_needed"}:
             bypass = "web_research"
@@ -260,11 +309,14 @@ async def _answer_in_area(
             log.info("answer_cache_bypass reason=%s", bypass)
 
     def infer(suffix: str = ""):
-        asked = question if not suffix else f"{question}\n\n{suffix}"
+        asked = original_question if not suffix else f"{original_question}\n\n{suffix}"
+        grounded_question = bool(context) and not recall
         raw = generate(
-            question=asked, context=context, conversation=True,
+            question=asked, resolved_question=question, dialogue_recall=recall, context=context, conversation=True,
+            max_tokens=answer_max_tokens(question),
             retrieval_status="available" if evidence else "not_found",
-            active_area_id=area.id, user_history=user_history, dialogue=dialogue,
+            active_area_id=area.id, user_history=[] if grounded_question else user_history,
+            dialogue=[] if grounded_question else dialogue,
             artifact_title=focus.title if focus else None, viewing_context=viewing_context,
         )
         return raw, generation_details()
@@ -315,7 +367,7 @@ async def _answer_in_area(
     if story_evidence_missing and answer.answer_type != "conversation":
         return abstain("story_evidence_missing")
 
-    if not is_dialogue_question(question) and answer.answer_type == "conversation":
+    if not recall and answer.answer_type == "conversation":
         try:
             if on_status:
                 on_status("synthesizing")
@@ -328,6 +380,49 @@ async def _answer_in_area(
         if answer.answer_type == "conversation":
             return abstain("nonresponsive_answer")
 
+
+    if (answer.answer_type == "insufficient_evidence"
+            and answer_pack is not None and answer_pack.compacted
+            and answer_deadline - asyncio.get_running_loop().time() > 15.0):
+        context, accepted_graph = attach_graph(answer_pack.expanded_context)
+        fingerprint = None
+        try:
+            if on_status:
+                on_status("synthesizing")
+            answer = parse(*await asyncio.to_thread(infer))
+        except Exception:
+            return abstain("generation_or_contract_failed")
+
+    if (answer.answer_type == "insufficient_evidence" and not searched_web
+            and not social and destination is None and not recall
+            and answer_deadline - asyncio.get_running_loop().time() > 15.0):
+        research_options = {"on_status": on_status} if on_status is not None else {}
+        research = await research_heritage(
+            question, area.title, area.names, area_id=area.id, context=context,
+            focus=focus_title, generate=generate, generation_details=generation_details,
+            force=True, assessment=search_assessment(question), **research_options,
+        )
+        searched_web = True
+        research_status = research.status
+        if research.evidence:
+            merged = list(evidence)
+            merged_context = context
+            for item in research.evidence:
+                block = f"[Passage {item.id}]\n{item.text}"
+                if len(merged_context) + len(block) + (2 if merged_context else 0) <= COMBINED_ANSWER_BUDGET:
+                    merged.append(item)
+                    merged_context += ("\n\n" if merged_context else "") + block
+            if len(merged) > len(evidence):
+                evidence = merged
+                context, accepted_graph = attach_graph(merged_context)
+                ids = {str(item.id) for item in evidence}
+                fingerprint = None
+                try:
+                    if on_status:
+                        on_status("synthesizing")
+                    answer = parse(*await asyncio.to_thread(infer))
+                except Exception:
+                    return abstain("generation_or_contract_failed")
 
     if answer.answer_type == "insufficient_evidence":
         return abstain("insufficient_evidence")
@@ -345,19 +440,13 @@ async def _answer_in_area(
                 stored = await answer_cache.save(fingerprint, CachedAnswer(version=1, answer=spoken, source_ids=cited))
                 log.info("answer_cache_write outcome=%s seconds=%.4f",
                          "stored" if stored else "skipped", time.perf_counter() - started)
-            questions = await propose_follow_ups(
-                question=question, answer=spoken, area=area, focus=focus.title if focus else "",
-                dialogue=dialogue, recent_suggestions=request.recent_suggestions,
-                evidence=evidence, generate=generate, generation_details=generation_details,
-                timeout=min(12.0, suggestion_deadline - asyncio.get_running_loop().time()),
-            )
             return response(
-                spoken, "answered", sources, questions=questions,
+                spoken, "answered", sources,
                 graph_context=accepted_graph, evidence=evidence,
             )
         return abstain("citation_or_scope_failed")
     if answer.answer_type == "conversation":
-        if not is_dialogue_question(question):
+        if not recall:
             return abstain("unexpected_conversation_outcome")
         if allowed_tour_output(answer.answer, "conversation", area):
             return response(answer.answer, "conversation", questions=answer.follow_up_questions)

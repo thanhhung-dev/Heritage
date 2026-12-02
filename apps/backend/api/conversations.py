@@ -27,6 +27,15 @@ from apps.backend.services.tour_guide import resolve_tour_context
 
 log = logging.getLogger(__name__)
 optional_bearer = HTTPBearer(auto_error=False)
+STREAM_STATUS_STAGES = frozenset({
+    "analyzing", "searching", "graph_search", "web_search", "synthesizing",
+})
+
+
+def publish_stream_status(queue, stage: str) -> None:
+    if stage in STREAM_STATUS_STAGES:
+        queue.put_nowait(stage)
+
 
 
 async def get_chat_db():
@@ -227,7 +236,7 @@ def mount_conversation_routes(router, get_repository, pipeline):
                 async with abort_llama_on_disconnect(http_request):
                     yield encode({"type": "status", "stage": "analyzing"})
                     task = asyncio.create_task(service.send(request, account_id, make_answerer(
-                        repository, queue.put_nowait, answer_cache=getattr(http_request.app.state, "answer_cache", None),
+                        repository, lambda stage: publish_stream_status(queue, stage), answer_cache=getattr(http_request.app.state, "answer_cache", None),
                     )))
                     while not task.done() or not queue.empty():
                         try:

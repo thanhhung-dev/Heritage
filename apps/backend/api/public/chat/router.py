@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, related_follow_ups, evidence_cite_id, grounded_source_ids,
-    dialogue_turns, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
+    dialogue_turns, is_social_turn, rewrite_followup, visible_answer,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
@@ -27,7 +27,10 @@ from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_li
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
-from apps.backend.services.web_research import WEB_LABEL, research_heritage, web_search_requested
+from apps.backend.services.evidence_context import (
+    ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens, compact_evidence,
+)
+from apps.backend.services.web_research import WEB_LABEL, ResearchResult, research_heritage, search_assessment, web_search_requested
 
 log = logging.getLogger(__name__)
 router = APIRouter(lifespan=answer_cache_lifespan)
@@ -120,6 +123,7 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         try:
             return ChatResponse(**await answer_as_companion(
                 req, generate_response, get_generation_details, on_status=on_status, repository=repository,
+                answer_cache=answer_cache,
             ))
         except CompanionChatError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from None
@@ -127,17 +131,38 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
     question = req.message.strip()
     if not question:
         raise HTTPException(status_code=400, detail="message trống")
-    if is_social_turn(question):
-        return ChatResponse(
-            answer="Mình là trợ lý AI HeritageGraph.",
-            answer_type="conversation", sources=[], resolution_status="resolved",
-        )
 
     history = [item.model_dump() for item in req.conversation_context]
     dialogue = dialogue_turns(history)
     asked = question
-    if prior_user_questions(history):
-        asked = await asyncio.to_thread(rewrite_followup, question, history, generate_response)
+    if dialogue:
+        try:
+            resolution = await asyncio.to_thread(
+                rewrite_followup, question, history, generate_response, generation_details=get_generation_details,
+            )
+            if resolution.decision == "clarify":
+                return ChatResponse(answer=resolution.clarification_question, answer_type="clarification",
+                                    sources=[], resolution_status="not_found")
+            if resolution.decision == "recall":
+                def recall_answer():
+                    raw = generate_response(question=question, conversation=True, dialogue=dialogue,
+                                            dialogue_recall=True, retrieval_status="not_required")
+                    if get_generation_details().truncated is True:
+                        raise ValueError("Truncated recall")
+                    return ConversationAnswer.model_validate_json(raw)
+                recalled = await asyncio.to_thread(recall_answer)
+                if recalled.answer_type != "conversation":
+                    raise ValueError("Invalid recall outcome")
+                return ChatResponse(answer=recalled.answer, answer_type="conversation", sources=[],
+                                    resolution_status="resolved")
+            asked = resolution.standalone_question
+        except TimeoutError:
+            raise
+        except Exception:
+            raise HTTPException(503, "Model trả lời hiện không khả dụng.") from None
+    if is_social_turn(asked):
+        return ChatResponse(answer="Mình là trợ lý AI HeritageGraph.", answer_type="conversation",
+                            sources=[], resolution_status="resolved")
     search_text = asked if asked != question else question_with_context(req)
 
     # Retrieval remains unchanged; only factual answers require its evidence.
@@ -168,33 +193,55 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
             answer_type="suggestion",
         )
     missing = "Tôi không tìm thấy bằng chứng phù hợp trong dữ liệu hiện có."
-    research = await research_heritage(
-        asked, "", (), area_id="", context="\n\n".join(item.text for item in result.evidence)[:4800],
-        focus="", generate=generate_response, generation_details=get_generation_details,
-        on_status=on_status, force=web_search_requested(question),
-    )
-    if research.evidence:
-        result = PassageSearch(result.query, [*research.evidence, *result.evidence], result.graph_context)
-    if not result.evidence:
-        return ChatResponse(
-            answer=missing, sources=[], resolution_status="not_found", answer_type="insufficient_evidence",
+    force_web = web_search_requested(question)
+    searched_web = False
+    research = ResearchResult(status="not_needed")
+
+    async def lookup_web():
+        nonlocal result, research, searched_web
+        searched_web = True
+        assess_pack = compact_evidence(result.evidence, asked, budget=ASSESS_CONTEXT_BUDGET)
+        research_kwargs: dict = {}
+        if assess_pack.compacted and assess_pack.residual_relevant:
+            research_kwargs["residual_context"] = assess_pack.residual_context
+        research = await research_heritage(
+            asked, "", (), area_id="", context=assess_pack.context,
+            focus="", generate=generate_response, generation_details=get_generation_details,
+            on_status=on_status, force=True, assessment=search_assessment(asked), **research_kwargs,
         )
-    with rag_observation('context.assembly') as observation:
-        context = '\n\n'.join(f'[Passage {evidence_cite_id(item)}]\n{item.text}' for item in result.evidence)
-        graph_items = []
+        if research.evidence:
+            result = PassageSearch(result.query, [*research.evidence, *result.evidence], result.graph_context)
+
+    if force_web or not result.evidence:
+        await lookup_web()
+        if not result.evidence:
+            return ChatResponse(
+                answer=missing, sources=[], resolution_status="not_found", answer_type="insufficient_evidence",
+            )
+
+    def build_context(base_text: str) -> tuple[str, list]:
+        out = base_text
+        items = []
         if result.graph_context:
             header = ('\n\nBỐI CẢNH GRAPHRAG — máy trích xuất, chưa xác minh nội dung. '
                       'Dùng để liên kết ý; đối chiếu các Passage gốc ở trên:\n')
-            budget = min(1200, max(0, 4800 - len(context)))
+            budget = min(1000, max(0, 3400 - len(out)))
             lines = []
             for item in result.graph_context:
                 line = json.dumps(item, ensure_ascii=False)
                 if len(header) + len('\n'.join([*lines, line])) <= budget:
                     lines.append(line)
-                    graph_items.append(item)
+                    items.append(item)
             if lines:
-                context += header + '\n'.join(lines)
-        context = append_graph_follow_up_hint(context, result.graph_context)
+                out += header + '\n'.join(lines)
+        return append_graph_follow_up_hint(out, result.graph_context), items
+
+    with rag_observation('context.assembly') as observation:
+        answer_pack = compact_evidence(
+            result.evidence, asked,
+            budget=COMBINED_ANSWER_BUDGET if research.evidence else answer_budget(asked),
+        )
+        context, graph_items = build_context(answer_pack.context)
         observation.update(output={'context': context, 'graph_context': graph_items}, metadata={
             'context_chars': len(context),
             'selected_passage_ids': [item.id for item in result.evidence],
@@ -203,8 +250,9 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
 
     def generate():
         raw = generate_response(
-            question=asked, context=context, conversation=True, retrieval_status="available",
-            dialogue=dialogue,
+            question=question, resolved_question=asked, dialogue_recall=False,
+            context=context, conversation=True, retrieval_status="available", dialogue=[],
+            max_tokens=answer_max_tokens(asked),
         )
         return raw, get_generation_details()
 
@@ -213,6 +261,21 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         if details.truncated is True:
             raise ValueError("Incomplete model answer")
         parsed = ConversationAnswer.model_validate_json(raw)
+        if parsed.answer_type == "insufficient_evidence" and answer_pack.compacted and not research.evidence:
+            context, _ = build_context(answer_pack.expanded_context)
+            raw, details = await asyncio.to_thread(generate)
+            if details.truncated is True:
+                raise ValueError("Incomplete model answer")
+            parsed = ConversationAnswer.model_validate_json(raw)
+        if parsed.answer_type == "insufficient_evidence" and not searched_web:
+            await lookup_web()
+            if research.evidence:
+                answer_pack = compact_evidence(result.evidence, asked, budget=COMBINED_ANSWER_BUDGET)
+                context, _ = build_context(answer_pack.context)
+                raw, details = await asyncio.to_thread(generate)
+                if details.truncated is True:
+                    raise ValueError("Incomplete model answer")
+                parsed = ConversationAnswer.model_validate_json(raw)
     except ValueError:
         # Validation errors can contain generated content; do not log that text.
         log.warning("LLM output không hợp lệ hoặc bị cắt")

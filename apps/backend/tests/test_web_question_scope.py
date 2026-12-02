@@ -129,10 +129,10 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
             'https://vi.wikipedia.org/wiki/Nguyen', 'lang-tu-duc')
         for coverage in ('none', 'unknown', 'out_of_scope'):
             with self.subTest(coverage=coverage), patch.object(web, '_lookup', AsyncMock(
-                    return_value=web.ResearchResult((wrong,), 'available'))), patch.object(
-                    web, 'assess_evidence', AsyncMock(return_value=web.EvidenceAssessment(coverage))):
+                    return_value=web.ResearchResult((wrong,), 'available'))):
                 result = await web.research_heritage('Tự Đức có mấy người con?', 'Lăng Tự Đức', (),
-                    area_id='lang-tu-duc', context='', focus='', generate=Mock(),
+                    area_id='lang-tu-duc', context='', focus='', generate=lambda **kw: json.dumps(
+                        {'grades': [{'source_id': wrong.id, 'coverage': coverage}]}),
                     generation_details=self.details,
                     assessment=web.EvidenceAssessment('none', ('Tự Đức con cái',),
                         'Tự Đức có mấy người con?', ('Tự Đức',)))
@@ -142,10 +142,10 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
         source = web.WebEvidence('WEB-right', 'Tự Đức không có con ruột.', 'Tự Đức',
             'https://vi.wikipedia.org/wiki/Tu_Duc', 'lang-tu-duc')
         with patch.object(web, '_lookup', AsyncMock(
-                return_value=web.ResearchResult((source,), 'available'))), patch.object(
-                web, 'assess_evidence', AsyncMock(return_value=web.EvidenceAssessment('sufficient'))):
+                return_value=web.ResearchResult((source,), 'available'))):
             result = await web.research_heritage('Tự Đức có con không?', 'Lăng Tự Đức', (),
-                area_id='lang-tu-duc', context='', focus='', generate=Mock(),
+                area_id='lang-tu-duc', context='', focus='', generate=lambda **kw: json.dumps(
+                    {'grades': [{'source_id': source.id, 'coverage': 'sufficient'}]}),
                 generation_details=self.details, assessment=web.EvidenceAssessment('none'))
         self.assertEqual(result.evidence, (source,))
 

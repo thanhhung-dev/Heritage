@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from apps.backend.core.llm import llama_abort_scope
+from apps.backend.services.evidence_context import compact_follow_up_sources
 from apps.backend.services.tour_scope import (
     TourArea, allowed_tour_output, normalized, referenced_areas,
 )
@@ -87,7 +88,7 @@ async def propose_follow_ups(
     """Rank new, supported directions; planner failure never replaces the answer."""
     if not evidence or timeout <= 0:
         return []
-    sources = [{"id": str(item.id), "text": item.text} for item in evidence]
+    sources = compact_follow_up_sources(evidence, question, answer)
     valid_ids = {item["id"] for item in sources}
     schema = FollowUpPlan.model_json_schema()
     schema["$defs"]["Candidate"]["properties"]["source_ids"]["items"]["enum"] = sorted(valid_ids)
