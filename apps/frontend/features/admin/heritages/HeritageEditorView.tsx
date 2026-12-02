@@ -40,6 +40,7 @@ export default function HeritageEditorView({
     if (Number.isNaN(dt.getTime())) return 'Chưa lưu';
     return `Đã lưu ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
   });
+  const [saveError, setSaveError] = useState('');
   const [slotErrors, setSlotErrors] = useState<Record<string, string>>({});
   const [uploadingSlot, setUploadingSlot] = useState<{ key: string; progress: number; filename: string } | null>(null);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -108,9 +109,17 @@ export default function HeritageEditorView({
   }
 
   async function handleSaveDraft() {
-    await onSaveDraft(draft);
-    const now = new Date();
-    setSavedLabel(`Đã lưu ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`);
+    setSaveError('');
+    try {
+      await onSaveDraft(draft);
+      const now = new Date();
+      setSavedLabel(`Saved ${now.toLocaleTimeString()}`);
+    } catch (error) { setSaveError(error instanceof Error ? error.message : 'Unable to save heritage.'); }
+  }
+  async function handlePublish() {
+    setSaveError('');
+    try { await onPublish({ ...draft, publish_state: 'published' }); }
+    catch (error) { setSaveError(error instanceof Error ? error.message : 'Unable to publish heritage.'); }
   }
 
   const leftSlots = mediaSlots.slice(0, 4);
@@ -334,8 +343,8 @@ export default function HeritageEditorView({
         </div>
 
         <div className={styles['bar-actions']}>
-          <span className={styles['saved-meta']}>{savedLabel}</span>
-          <button type="button" className={styles['btn']} disabled={busy} onClick={onCancel}>
+          <span className={styles['saved-meta']}>{saveError ? <span role="alert">{saveError}</span> : savedLabel}</span>
+          <button type="button" className={styles['btn']} disabled={busy || Boolean(uploadingSlot)} onClick={onCancel}>
             Hủy
           </button>
           <button
@@ -351,7 +360,7 @@ export default function HeritageEditorView({
             className={`${styles['btn']} ${styles['btn-primary']}`}
             disabled={busy || !validation.canPublish}
             title={validation.canPublish ? 'Xuất bản di sản' : validation.missingItems.join(' · ')}
-            onClick={() => void onPublish({ ...draft, publish_state: 'published' })}
+            onClick={() => void handlePublish()}
           >
             Xuất bản
           </button>

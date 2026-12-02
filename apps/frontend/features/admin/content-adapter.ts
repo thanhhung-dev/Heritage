@@ -1093,7 +1093,6 @@ export async function saveHeritageItem(
   payload: Omit<HeritageAdminItem, 'id' | 'updated_at' | 'scene_count'> & { id?: number; updated_at?: string }
 ): Promise<{ item: HeritageAdminItem; source: DataSourceMode }> {
   const isNew = !payload.id;
-  try {
     const catalog = await heritageAdminClient.listLanguages();
     const selectedLanguages = payload.languages.map(code => {
       const match = catalog.find(language => language.code.toLowerCase().split(/[-_]/)[0] === code);
@@ -1129,9 +1128,6 @@ export async function saveHeritageItem(
       ? await heritageAdminClient.createHeritage(writeBody)
       : await heritageAdminClient.updateHeritage(payload.id!, writeBody);
     return { item: mapPublicHeritage(saved), source: 'api' };
-  } catch (error) {
-    throw error;
-  }
 }
 
 export async function deleteHeritageItem(item: HeritageAdminItem): Promise<{ source: DataSourceMode }> {
