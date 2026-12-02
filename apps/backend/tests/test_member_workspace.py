@@ -5,6 +5,7 @@ import asyncio
 import os
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from apps.backend.api import member_library
@@ -13,6 +14,7 @@ from apps.backend.core import email as email_core
 from apps.backend.core.r2 import R2Storage
 from apps.backend.models.knowledge import KnowledgeDocument
 from apps.backend.models.member_workspace import MemberLibraryGrant, MemberSetupToken, MemberWorkspace
+from apps.backend.services.member_setup import hash_setup_token
 from apps.backend.tests import test_admin_auth as fixtures
 
 
@@ -181,3 +183,105 @@ class MemberWorkspaceTests(unittest.TestCase):
         admin_docs = self.client.get('/api/member-library/documents', headers=self.admin)
         self.assertEqual(admin_docs.status_code, 200)
         self.assertEqual({item['id'] for item in admin_docs.json()['items']}, {hue_doc, danang_doc})
+
+    def test_setup_email_token_lifecycle_resend_and_last_active_tracking(self):
+        unconfigured = self.client.post(
+            '/api/admin/members',
+            json={
+                'full_name': 'Pending Invite',
+                'email': 'invite@example.com',
+                'role_id': 1,
+                'send_setup_email': True,
+            },
+            headers=self.admin,
+        )
+        self.assertEqual(unconfigured.status_code, 503)
+
+        sent_links = []
+
+        def fake_send(to_email, setup_link, full_name=None):
+            sent_links.append((to_email, setup_link, full_name))
+            return True
+
+        email_core.init_email_service(
+            email_core.EmailConfig('smtp.example.test', 587, 'user', 'pass', 'noreply@example.com')
+        )
+        with patch.dict(os.environ, {'FRONTEND_URL': 'https://heritage.example.com'}):
+            caps = self.client.get('/api/admin/members/capabilities', headers=self.admin)
+            self.assertTrue(caps.json()['setup_email'])
+            with patch('apps.backend.services.member_setup.send_account_setup_email', side_effect=fake_send):
+                created = self.client.post(
+                    '/api/admin/members',
+                    json={
+                        'full_name': 'Tran Thi Hoa',
+                        'email': 'hoa.tran@example.com',
+                        'role_id': 1,
+                        'send_setup_email': True,
+                    },
+                    headers=self.admin,
+                )
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        self.assertTrue(body['setup_required'])
+        self.assertEqual(body['setup_email_status'], 'sent')
+        self.assertEqual(len(sent_links), 1)
+        first_token = parse_qs(urlparse(sent_links[0][1]).query)['token'][0]
+        self.assertNotIn(first_token, created.text)
+        stored_hashes = [row[0] for row in self.sql('SELECT token_hash FROM member_setup_token WHERE account_id=:id', {'id': body['id']})]
+        self.assertEqual(stored_hashes, [hash_setup_token(first_token)])
+
+        blocked_login = self.client.post(
+            '/api/auth/login',
+            json={'email': 'hoa.tran@example.com', 'password': self.password},
+        )
+        self.assertEqual(blocked_login.status_code, 401)
+
+        # Even if a password exists, setup_required=True blocks login with 403.
+        self.sql("INSERT INTO member_workspace (account_id, full_name, setup_required) VALUES (2, 'Existing User', 1)")
+        pending_user_login = self.client.post(
+            '/api/auth/login',
+            json={'email': 'user@example.com', 'password': self.password},
+        )
+        self.assertEqual(pending_user_login.status_code, 403)
+
+        with patch.dict(os.environ, {'FRONTEND_URL': 'https://heritage.example.com'}):
+            with patch('apps.backend.services.member_setup.send_account_setup_email', side_effect=fake_send):
+                resent = self.client.post(
+                    f"/api/admin/members/{body['id']}/setup-email",
+                    json={'expected_updated_at': body['updated_at']},
+                    headers=self.admin,
+                )
+        self.assertEqual(resent.status_code, 200, resent.text)
+        self.assertEqual(resent.json(), {'status': 'sent'})
+        second_token = parse_qs(urlparse(sent_links[1][1]).query)['token'][0]
+        self.assertNotEqual(first_token, second_token)
+
+        old_token_resp = self.client.post(
+            '/api/auth/setup-password',
+            json={'token': first_token, 'new_password': self.password},
+        )
+        self.assertEqual(old_token_resp.status_code, 400)
+
+        completed = self.client.post(
+            '/api/auth/setup-password',
+            json={'token': second_token, 'new_password': self.password},
+        )
+        self.assertEqual(completed.status_code, 200, completed.text)
+
+        replay = self.client.post(
+            '/api/auth/setup-password',
+            json={'token': second_token, 'new_password': self.password},
+        )
+        self.assertEqual(replay.status_code, 400)
+
+        signed_in = self.client.post(
+            '/api/auth/login',
+            json={'email': 'hoa.tran@example.com', 'password': self.password},
+        )
+        self.assertEqual(signed_in.status_code, 200, signed_in.text)
+
+        refreshed = self.client.get('/api/admin/members', params={'q': 'hoa.tran@example.com'}, headers=self.admin)
+        self.assertEqual(refreshed.status_code, 200)
+        member_row = refreshed.json()['items'][0]
+        self.assertFalse(member_row['setup_required'])
+        self.assertIsNotNone(member_row['last_active_at'])
