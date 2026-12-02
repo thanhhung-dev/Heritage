@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAdminAccess } from './AdminShell';
 import { DashboardView, type Dashboard } from './DashboardView';
 import { opsAdminClient } from './ops/client';
+import type { RagJobList } from './rag/contracts';
 import type { JobRecord, Page, ReviewRecord } from './types';
 import { useAdminQuery } from './use-admin-query';
 
@@ -22,19 +23,10 @@ export default function DashboardPage() {
       if (signal?.aborted) return;
       setData(direct);
       setIsPreview(false);
-    } catch {
+    } catch (error) {
       if (signal?.aborted) return;
-      try {
-        const aggregated = await opsAdminClient.aggregateLiveDashboard(signal);
-        if (signal?.aborted) return;
-        setData(aggregated.summary);
-        setIsPreview(aggregated.liveSources.length === 0);
-      } catch (aggErr) {
-        if (signal?.aborted) return;
-        setData(null);
-        setIsPreview(false);
-        setError(aggErr instanceof Error ? aggErr : new Error('Unable to load dashboard data.'));
-      }
+      setData(null); setIsPreview(false);
+      setError(error instanceof Error ? error : new Error('Unable to load dashboard data.'));
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -49,9 +41,9 @@ export default function DashboardPage() {
   const reviews = useAdminQuery<Page<ReviewRecord>>(
     can('review.read') && data?.pending_review ? '/reviews?status=pending&limit=5' : null,
   );
-  const jobs = useAdminQuery<Page<JobRecord>>(
+  const jobs = useAdminQuery<RagJobList>(
     can('ingestion.read') && data?.ingestion_available !== false && data?.ingestion_states.failed
-      ? '/ingestion/jobs?state=failed&limit=5'
+      ? '/rag/jobs?status=FAILED&limit=5'
       : null,
   );
 
@@ -64,7 +56,11 @@ export default function DashboardPage() {
       onRetry={() => void loadDashboard()}
       can={can}
       reviews={{ ...reviews, data: reviews.data?.items ?? null }}
-      jobs={{ ...jobs, data: jobs.data?.items ?? null }}
+      jobs={{ ...jobs, data: jobs.data?.items.map((job): JobRecord => ({
+        id: job.id, document_id: `${job.document_ids.length} documents`, document_revision: job.pipeline_revision,
+        state: job.status.toLowerCase(), stage: job.pipeline_id, progress: 0, attempts: 1,
+        error: job.error, cancel_requested: false, created_at: job.created_at, updated_at: job.finished_at ?? job.created_at,
+      })) ?? null }}
     />
   );
 }

@@ -20,6 +20,6 @@ async def dashboard(db):
     audit=await list_events(db,limit=5)
     return dict(total_documents=sum(states.values()),storage_bytes=await db.scalar(select(func.coalesce(func.sum(KnowledgeDocument.size_bytes),0))),
         document_states=states,documents_by_region=[{'region':region or 'Unassigned','count':count} for region,count in regions],
-        pending_review=int(pending or 0),ingestion_states=[None],recent_activity=audit.items,
+        pending_review=int(pending or 0),ingestion_states={ {'PENDING':'queued','RUNNING':'running','COMPLETED':'succeeded','FAILED':'failed'}[status]:value for status,value in jobs},recent_activity=audit.items,
         total_heritages=await count(Heritage),published_heritages=await count(Heritage,Heritage.publish_state=='published'),
-        rag_pipelines_count=await count(RagPipeline)) | {'ingestion_states':{ {'PENDING':'queued','RUNNING':'running','COMPLETED':'succeeded','FAILED':'failed'}[status]:value for status,value in jobs}}
+        rag_pipelines_count=await count(RagPipeline))
