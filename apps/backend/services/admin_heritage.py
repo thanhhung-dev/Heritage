@@ -9,6 +9,7 @@ from apps.backend.models.scene import Scene
 from apps.backend.schemas.admin_heritage import AdminHeritageOut, ASSET_FIELDS, HeritageFields
 from apps.backend.services.admin_audit import record_event
 from apps.backend.services.admin_common import require_tables, require_version
+from apps.backend.services.heritage_readiness import publication_readiness
 
 
 class HeritageAdminService:
@@ -57,7 +58,8 @@ class HeritageAdminService:
                 raise HTTPException(422, 'An asset host is outside the configured allowlist.')
 
     async def finish(self, row, action):
-        await self.validate(row)
+        with self.db.no_autoflush:
+            await self.validate(row)
         try:
             await self.db.flush()
             # Validate the response before commit so a bad legacy field cannot
@@ -91,8 +93,26 @@ class HeritageAdminService:
         require_version(row.updated_at, data.expected_updated_at)
         for field, value in data.model_dump(exclude_unset=True, exclude={'expected_updated_at'}).items():
             setattr(row, field, value)
+        if data.publish_state == 'published':
+            await self.require_publishable(row)
         row.updated_at = datetime.now(timezone.utc)
         return await self.finish(row, 'heritage.update')
+
+    async def require_publishable(self, row):
+        with self.db.no_autoflush:
+            report = await publication_readiness(self.db, row)
+        if not report['ready']:
+            raise HTTPException(409, 'Cannot publish: ' + ' '.join(report['issues']))
+
+    async def publish(self, identifier, data):
+        await require_tables(self.db, 'admin_audit_event')
+        row = await self.get(identifier, lock=True)
+        require_version(row.updated_at, data.expected_updated_at)
+        if data.publish_state == 'published':
+            await self.require_publishable(row)
+        row.publish_state = data.publish_state
+        row.updated_at = datetime.now(timezone.utc)
+        return await self.finish(row, 'heritage.publish')
 
     async def delete(self, identifier, expected):
         await require_tables(self.db, 'admin_audit_event')
