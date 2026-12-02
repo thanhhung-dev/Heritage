@@ -54,6 +54,7 @@ export default function ToursPage() {
     Number.isSafeInteger(queryHeritageId) && queryHeritageId > 0 ? queryHeritageId : 1
   );
   const [scenes, setScenes] = useState<TourSceneItem[]>([]);
+  const [serverSceneIds, setServerSceneIds] = useState<number[]>([]);
   const [selectedSceneId, setSelectedSceneId] = useState<number | null>(null);
   const [orderDirty, setOrderDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,11 +74,12 @@ export default function ToursPage() {
   const loadWorkspace = useCallback(async (heritageId: number) => {
     const hRes = await listHeritages();
     setHeritages(hRes.items);
-    const activeId =
-      hRes.items.some(h => h.id === heritageId) ? heritageId : hRes.items[0]?.id ?? 1;
+    const activeItem = hRes.items.find(h => h.id === heritageId) ?? hRes.items[0];
+    const activeId = activeItem?.id ?? 1;
     setSelectedHeritageId(activeId);
-    const sRes = await listTourScenes(activeId);
+    const sRes = await listTourScenes(activeId, activeItem?.slug);
     setScenes(sRes.items);
+    setServerSceneIds(sRes.items.map(s => s.id));
     setOrderDirty(false);
     if (sRes.items.length > 0) {
       setSelectedSceneId(prev => (sRes.items.some(s => s.id === prev) ? prev : sRes.items[0].id));
@@ -123,10 +125,15 @@ export default function ToursPage() {
     if (!activeHeritage || busy) return;
     setBusy(true);
     try {
-      const res = await reorderTourScenes(activeHeritage.id, scenes);
+      const res = await reorderTourScenes(activeHeritage.id, scenes, serverSceneIds);
       setScenes(res.items);
+      setServerSceneIds(res.items.map(s => s.id));
       setOrderDirty(false);
-      setSavedToast('Đã lưu thứ tự phân cảnh.');
+      setSavedToast(
+        res.source === 'api'
+          ? 'Đã đồng bộ thứ tự phân cảnh lên Backend API.'
+          : 'Đã lưu thứ tự phân cảnh (local draft).',
+      );
     } finally {
       setBusy(false);
     }

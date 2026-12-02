@@ -44,6 +44,7 @@ export default function StudioPage() {
   const [showGrid, setShowGrid] = useState(true);
   const [playhead, setPlayhead] = useState(8);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
   const [scene, setScene] = useState<TourSceneItem | null>(null);
@@ -80,11 +81,23 @@ export default function StudioPage() {
     setSavedMsg('');
   }
 
-  function handleSaveStudio() {
-    if (!bundle) return;
-    saveStudioSceneBundle(sceneId, bundle);
-    setDirty(false);
-    setSavedMsg('Đã lưu phân cảnh (local draft)');
+  async function handleSaveStudio() {
+    if (!bundle || saving) return;
+    setSaving(true);
+    try {
+      const res = await saveStudioSceneBundle(sceneId, bundle, {
+        instantMove: scene?.instant_move ?? false,
+        cameraPathUrl: scene?.camera_path_url ?? null,
+      });
+      setDirty(false);
+      setSavedMsg(
+        res.source === 'api'
+          ? 'Đã đồng bộ cấu hình 3D lên Backend API'
+          : 'Đã lưu phân cảnh (local draft)',
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   if (!valid) {
@@ -156,7 +169,8 @@ export default function StudioPage() {
           <button
             type="button"
             className={`${styles['btn']} ${styles['btn-primary']}`}
-            onClick={handleSaveStudio}
+            disabled={saving}
+            onClick={() => void handleSaveStudio()}
           >
             Lưu phân cảnh
           </button>

@@ -1,7 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { slugifyVietnamese, type StudioHotspotItem } from './content-adapter';
+import { heritageAdminClient } from './heritages/client';
+import type { AdminPassageLinkOut } from './heritages/contracts';
 import styles from './studio/studio.module.css';
 
 interface HotspotPanelProps {
@@ -14,11 +16,81 @@ const ARTIFACT_KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPanelProps) {
   const [selectedId, setSelectedId] = useState<number>(hotspots[0]?.id ?? 0);
+  const [passages, setPassages] = useState<AdminPassageLinkOut[]>([]);
+  const [passageInput, setPassageInput] = useState('');
+  const [apiBusy, setApiBusy] = useState(false);
+  const [apiStatus, setApiStatus] = useState('');
 
   const active = useMemo(
     () => hotspots.find(h => h.id === selectedId) ?? hotspots[0] ?? null,
     [hotspots, selectedId]
   );
+
+  useEffect(() => {
+    if (!active) {
+      setPassages([]);
+      return;
+    }
+    let mounted = true;
+    setApiStatus('');
+    void heritageAdminClient
+      .listHighlightPassages(active.id)
+      .then(rows => {
+        if (mounted) setPassages(rows);
+      })
+      .catch(() => {
+        if (mounted) setPassages([]);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [active]);
+
+  async function saveArtifactKeyToApi() {
+    if (!active || keyInvalid || apiBusy) return;
+    setApiBusy(true);
+    setApiStatus('');
+    try {
+      await heritageAdminClient.patchHighlightKey(active.id, active.artifact_key.trim() || null);
+      setApiStatus('Đã lưu ArtifactKey lên Backend API.');
+    } catch (error) {
+      setApiStatus(error instanceof Error ? error.message : 'Lưu ArtifactKey chưa thành công (bản nháp vẫn được giữ).');
+    } finally {
+      setApiBusy(false);
+    }
+  }
+
+  async function handleLinkPassage() {
+    const pid = passageInput.trim();
+    if (!active || !pid || apiBusy) return;
+    setApiBusy(true);
+    setApiStatus('');
+    try {
+      const linked = await heritageAdminClient.linkHighlightPassage(active.id, pid);
+      setPassages(prev => [...prev.filter(p => p.passage_id !== linked.passage_id), linked]);
+      setPassageInput('');
+      setApiStatus(`Đã gắn passage ${linked.passage_id}.`);
+    } catch (error) {
+      setApiStatus(error instanceof Error ? error.message : 'Không thể gắn passage.');
+    } finally {
+      setApiBusy(false);
+    }
+  }
+
+  async function handleUnlinkPassage(passageId: string) {
+    if (!active || apiBusy) return;
+    setApiBusy(true);
+    setApiStatus('');
+    try {
+      await heritageAdminClient.unlinkHighlightPassage(active.id, passageId);
+      setPassages(prev => prev.filter(p => p.passage_id !== passageId));
+      setApiStatus(`Đã gỡ passage ${passageId}.`);
+    } catch (error) {
+      setApiStatus(error instanceof Error ? error.message : 'Không thể gỡ passage.');
+    } finally {
+      setApiBusy(false);
+    }
+  }
 
   function updateActive(patch: Partial<StudioHotspotItem>) {
     if (!active) return;
@@ -282,6 +354,69 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
                   onChange={e => updateActive({ audio_url: e.target.value })}
                 />
               </div>
+            </div>
+
+            <div className={styles['section-box']}>
+              <div className={styles['inspector-head']}>
+                <div>
+                  <span className={styles['section-label']}>
+                    Knowledge Passages ({passages.length})
+                  </span>
+                  <div style={{ fontSize: 12, color: '#928f86' }}>
+                    {passages.length === 0
+                      ? 'Unlinked knowledge passage · Gắn passage đã duyệt để AI Guide trích dẫn chính xác.'
+                      : 'Các passage GraphRAG đang gắn với hotspot này.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles['btn']} ${styles['btn-xs']}`}
+                  disabled={apiBusy || keyInvalid}
+                  onClick={() => void saveArtifactKeyToApi()}
+                >
+                  Đồng bộ ArtifactKey
+                </button>
+              </div>
+
+              {passages.map(item => (
+                <div key={item.passage_id} className={styles['keyframe-item']}>
+                  <div className={styles['keyframe-top']}>
+                    <span>{item.passage_id}</span>
+                    <button
+                      type="button"
+                      className={`${styles['btn']} ${styles['btn-xs']}`}
+                      disabled={apiBusy}
+                      onClick={() => void handleUnlinkPassage(item.passage_id)}
+                    >
+                      Gỡ liên kết
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#928f86' }}>
+                    {item.bucket} · {item.object_key}
+                  </div>
+                </div>
+              ))}
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <input
+                  className={styles['input']}
+                  placeholder="Nhập passage_id đã duyệt (ví dụ: KP-HUE-014)..."
+                  value={passageInput}
+                  onChange={e => setPassageInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
+                  disabled={apiBusy || !passageInput.trim()}
+                  onClick={() => void handleLinkPassage()}
+                >
+                  + Gắn Passage
+                </button>
+              </div>
+
+              {apiStatus && (
+                <div style={{ fontSize: 12, color: '#615f57', marginTop: 6 }}>{apiStatus}</div>
+              )}
             </div>
           </section>
         ) : (
