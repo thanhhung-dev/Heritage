@@ -1,5 +1,13 @@
 import { adminApi, jsonBody, queryString } from './api';
-import type { HeritageRecord, Page, SceneRecord } from './types';
+import { heritageAdminClient } from './heritages/client';
+import type {
+  ApiVector3,
+  PublicHeritageContentOut,
+  PublicHeritageOut,
+  PublicInteractiveOut,
+  PublicSceneDetailOut,
+} from './heritages/contracts';
+import type { HeritageRecord, Page } from './types';
 
 export type PublishState = 'draft' | 'pending_review' | 'published';
 export type Model3DStatus = 'ready' | 'review' | 'missing';
@@ -914,6 +922,65 @@ function writeLocal<T>(key: string, value: T): void {
   }
 }
 
+function toVec3(val: ApiVector3 | null | undefined, fallback: Vector3Tuple): Vector3Tuple {
+  if (!val) return fallback;
+  if (Array.isArray(val) && val.length >= 3) {
+    return {
+      x: Number(val[0]) || 0,
+      y: Number(val[1]) || 0,
+      z: Number(val[2]) || 0,
+    };
+  }
+  if (typeof val === 'object' && 'x' in val) {
+    return {
+      x: Number(val.x) || 0,
+      y: Number(val.y) || 0,
+      z: Number(val.z) || 0,
+    };
+  }
+  return fallback;
+}
+
+export function parseVttToCues(vttText: string): TranscriptCueItem[] {
+  const blocks = vttText
+    .replace(/\r\n/g, '\n')
+    .split(/\n\s*\n/)
+    .map(b => b.trim())
+    .filter(b => b && !b.startsWith('WEBVTT') && !b.startsWith('NOTE'));
+
+  const parseTimestamp = (raw: string): number => {
+    const clean = raw.trim().split(/\s+/)[0] ?? '00:00.000';
+    const parts = clean.split(':');
+    if (parts.length === 3) {
+      return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+    }
+    if (parts.length === 2) {
+      return Number(parts[0]) * 60 + Number(parts[1]);
+    }
+    return Number(clean) || 0;
+  };
+
+  const cues: TranscriptCueItem[] = [];
+  blocks.forEach((block, index) => {
+    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    const arrowIdx = lines.findIndex(l => l.includes('-->'));
+    if (arrowIdx === -1) return;
+    const [startStr, endStr] = lines[arrowIdx].split('-->');
+    const textLines = lines.slice(arrowIdx + 1);
+    const startSec = Number(parseTimestamp(startStr ?? '0').toFixed(1));
+    const endSec = Number(parseTimestamp(endStr ?? '0').toFixed(1));
+    cues.push({
+      id: `cue-${index + 1}`,
+      start_sec: startSec,
+      end_sec: Math.max(startSec + 0.5, endSec),
+      speaker: 'Thuyết minh',
+      text_vi: textLines.join(' ') || `Cue ${index + 1}`,
+      text_en: '',
+    });
+  });
+  return cues;
+}
+
 function mapApiHeritage(row: HeritageRecord): HeritageAdminItem {
   const publishState: PublishState =
     row.publish_state === 'published'
@@ -951,36 +1018,113 @@ function mapApiHeritage(row: HeritageRecord): HeritageAdminItem {
   };
 }
 
-function mapApiScene(row: SceneRecord): TourSceneItem {
+function mapPublicHeritage(row: PublicHeritageOut): HeritageAdminItem {
+  const publishState: PublishState =
+    row.publish_state === 'published'
+      ? 'published'
+      : row.publish_state === 'pending_review'
+        ? 'pending_review'
+        : 'draft';
+  const exteriorUrl = row.exterior_model_url ?? row.metaverse_model_url;
+  const langs: ('vi' | 'en')[] = [];
+  if (row.language1?.code?.toLowerCase().startsWith('en') || row.language2?.code?.toLowerCase().startsWith('en')) {
+    langs.push('vi', 'en');
+  } else {
+    langs.push('vi');
+  }
   return {
     id: row.id,
-    heritage_id: row.heritage_id,
-    sequence: row.sequence,
-    code: `S${row.sequence + 1}`,
+    slug: row.slug,
     title: row.title,
+    tagline: row.tagline ?? '',
+    headline: row.headline ?? row.title,
     description: row.description ?? '',
-    duration_seconds: 30,
-    camera_mode: row.camera_path_url ? 'path' : 'ab',
-    camera_path_url: row.camera_path_url,
-    instant_move: row.instant_move,
-    has_model: true,
-    hotspot_count: 0,
-    audio_ready: false,
-    transcript_cue_count: 0,
-    status: row.camera_path_url ? 'ready' : 'needs_camera',
-    signature: row.signature,
+    region: row.region ?? 'Miền Trung',
+    lat: row.lat,
+    lng: row.lng,
+    map_zoom: row.map_zoom ?? 16,
+    languages: langs,
+    publish_state: publishState,
+    launch_date: row.launch_date ?? row.publish_date ?? '',
+    updated_at: row.updated_at ?? row.publish_date ?? '2026-12-01T00:00:00Z',
+    scene_count: 0,
+    exterior_status: exteriorUrl ? 'ready' : 'missing',
+    interior_status: row.interior_model_url ? 'ready' : 'missing',
+    card_image_url: row.card_image_url,
+    splash_image_url: row.splash_image_url,
+    hover_video_url: row.hover_video_url,
+    presented_by_logo_url: row.presented_by_logo_url,
+    ambient_audio_url: row.ambient_audio_url,
+    alt_ambient_audio_url: row.ambient_audio_alt_url,
+    transition_sfx_url: row.transition_sfx_url,
+    exterior_model_url: exteriorUrl,
+    interior_model_url: row.interior_model_url,
   };
 }
 
-// ---------------- Unified Adapter API (swap/connect BE here) ----------------
+function extractInteractives(detail?: PublicSceneDetailOut | null): PublicInteractiveOut[] {
+  if (!detail?.interactive) return [];
+  return Array.isArray(detail.interactive) ? detail.interactive : [detail.interactive];
+}
+
+function mapDetailToTourScene(
+  heritageId: number,
+  row: { id: number; sequence: number; title: string; description: string | null },
+  detail?: PublicSceneDetailOut,
+  heritageHasModel = false,
+): TourSceneItem {
+  const interactives = extractInteractives(detail);
+  const hotspotCount = interactives.reduce((sum, item) => sum + (item.highlights?.length ?? 0), 0);
+  const clips = detail?.voice_clips ?? [];
+  const audioReady = clips.some(c => Boolean(c.audio_url));
+  const camera = detail?.camera;
+  const hasCameraPose = Boolean(camera?.path_url || camera?.start_position);
+  const hasModel = heritageHasModel || (detail?.models?.length ?? 0) > 0;
+  return {
+    id: row.id,
+    heritage_id: heritageId,
+    sequence: row.sequence,
+    code: row.sequence < 0 ? 'Overview' : `S${row.sequence + 1}`,
+    title: row.title,
+    description: row.description ?? detail?.description ?? '',
+    duration_seconds: 30,
+    camera_mode: camera?.path_url ? 'path' : 'ab',
+    camera_path_url: camera?.path_url ?? null,
+    instant_move: camera?.instant_move ?? false,
+    has_model: hasModel || hasCameraPose,
+    hotspot_count: hotspotCount,
+    audio_ready: audioReady,
+    transcript_cue_count: clips.filter(c => Boolean(c.captions_url)).length,
+    status: hasCameraPose ? 'ready' : 'needs_camera',
+    signature: `scene-${row.id}-seq-${row.sequence}`,
+  };
+}
+
+// ---------------- Unified Adapter API (connected to live dev-api + BE write slots) ----------------
 
 export async function listHeritages(q = ''): Promise<{ items: HeritageAdminItem[]; source: DataSourceMode }> {
   try {
     const page = await adminApi<Page<HeritageRecord>>('/heritages' + queryString({ q }));
     return { items: page.items.map(mapApiHeritage), source: 'api' };
   } catch {
-    const local = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
-    return { items: local, source: 'mock' };
+    try {
+      const publicRows = await heritageAdminClient.listPublicHeritages();
+      const localDrafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
+      const mapped = publicRows.map(row => {
+        const override = localDrafts.find(d => d.id === row.id);
+        return override ?? mapPublicHeritage(row);
+      });
+      const localCreated = localDrafts.filter(d => !publicRows.some(r => r.id === d.id));
+      const combined = [...localCreated, ...mapped];
+      const normalizedQuery = q.trim().toLowerCase();
+      const filtered = normalizedQuery
+        ? combined.filter(item => `${item.title} ${item.slug} ${item.region}`.toLowerCase().includes(normalizedQuery))
+        : combined;
+      return { items: filtered, source: 'api' };
+    } catch {
+      const local = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
+      return { items: local, source: 'mock' };
+    }
   }
 }
 
@@ -989,72 +1133,69 @@ export async function saveHeritageItem(
 ): Promise<{ item: HeritageAdminItem; source: DataSourceMode }> {
   const isNew = !payload.id;
   try {
-    const apiBody = {
+    const writeBody = {
       title: payload.title,
       slug: payload.slug,
       tagline: payload.tagline || null,
+      headline: payload.headline || null,
       description: payload.description || null,
       region: payload.region || null,
       lat: payload.lat,
       lng: payload.lng,
+      map_zoom: payload.map_zoom,
+      launch_date: payload.launch_date || null,
+      publish_state: payload.publish_state,
       card_image_url: payload.card_image_url,
       splash_image_url: payload.splash_image_url,
+      hover_video_url: payload.hover_video_url,
+      presented_by_logo_url: payload.presented_by_logo_url,
+      ambient_audio_url: payload.ambient_audio_url,
+      ambient_audio_alt_url: payload.alt_ambient_audio_url,
+      transition_sfx_url: payload.transition_sfx_url,
       exterior_model_url: payload.exterior_model_url,
       interior_model_url: payload.interior_model_url,
-      ambient_audio_url: payload.ambient_audio_url,
       ...(isNew ? {} : { expected_updated_at: payload.updated_at }),
     };
-    const saved = await adminApi<HeritageRecord>(isNew ? '/heritages' : `/heritages/${payload.id}`, {
-      method: isNew ? 'POST' : 'PATCH',
-      ...jsonBody(apiBody),
-    });
-    return { item: mapApiHeritage(saved), source: 'api' };
+    const saved = isNew
+      ? await heritageAdminClient.createHeritage(writeBody)
+      : await heritageAdminClient.updateHeritage(payload.id!, writeBody);
+    return { item: mapPublicHeritage(saved), source: 'api' };
   } catch {
-    const list = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
+    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
     const now = new Date().toISOString();
-    if (isNew) {
-      const nextId = list.reduce((max, h) => Math.max(max, h.id), 0) + 1;
-      const created: HeritageAdminItem = {
-        ...payload,
-        id: nextId,
-        scene_count: 0,
-        updated_at: now,
-        exterior_status: payload.exterior_model_url ? 'ready' : 'missing',
-        interior_status: payload.interior_model_url ? 'ready' : 'missing',
-      };
-      writeLocal(STORAGE_KEY_HERITAGES, [created, ...list]);
-      return { item: created, source: 'mock' };
-    }
-    const updatedList = list.map(item =>
-      item.id === payload.id
-        ? {
-            ...item,
-            ...payload,
-            id: item.id,
-            updated_at: now,
-            exterior_status: payload.exterior_model_url ? ('ready' as const) : ('missing' as const),
-            interior_status: payload.interior_model_url ? ('ready' as const) : ('missing' as const),
-          }
-        : item
-    );
-    writeLocal(STORAGE_KEY_HERITAGES, updatedList);
-    const found = updatedList.find(h => h.id === payload.id) ?? list[0];
-    return { item: found, source: 'mock' };
+    const nextId = isNew
+      ? Math.max(1000, ...drafts.map(d => d.id)) + 1
+      : payload.id!;
+    const savedLocal: HeritageAdminItem = {
+      ...payload,
+      id: nextId,
+      scene_count: 0,
+      updated_at: now,
+      exterior_status: payload.exterior_model_url ? 'ready' : 'missing',
+      interior_status: payload.interior_model_url ? 'ready' : 'missing',
+    };
+    const updatedDrafts = isNew
+      ? [savedLocal, ...drafts]
+      : [savedLocal, ...drafts.filter(d => d.id !== nextId)];
+    writeLocal(`${STORAGE_KEY_HERITAGES}_drafts`, updatedDrafts);
+    return { item: savedLocal, source: 'mock' };
   }
 }
 
 export async function deleteHeritageItem(item: HeritageAdminItem): Promise<{ source: DataSourceMode }> {
   try {
-    await adminApi(`/heritages/${item.id}`, {
-      method: 'DELETE',
-      ...jsonBody({ expected_updated_at: item.updated_at }),
-    });
+    await heritageAdminClient.deleteHeritage(item.id, item.updated_at);
     return { source: 'api' };
   } catch {
+    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
+    writeLocal(
+      `${STORAGE_KEY_HERITAGES}_drafts`,
+      drafts.filter(h => h.id !== item.id),
+    );
     const list = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
     writeLocal(
       STORAGE_KEY_HERITAGES,
-      list.filter(h => h.id !== item.id)
+      list.filter(h => h.id !== item.id),
     );
     return { source: 'mock' };
   }
@@ -1065,48 +1206,69 @@ export async function publishHeritageItem(
   nextState: PublishState
 ): Promise<{ item: HeritageAdminItem; source: DataSourceMode }> {
   try {
-    await adminApi(`/heritages/${item.id}/publish`, {
-      method: 'POST',
-      ...jsonBody({ expected_updated_at: item.updated_at, publish_state: nextState }),
-    });
-    return { item: { ...item, publish_state: nextState, updated_at: new Date().toISOString() }, source: 'api' };
+    const saved = await heritageAdminClient.publishHeritage(item.id, nextState, item.updated_at);
+    return { item: mapPublicHeritage(saved), source: 'api' };
   } catch {
-    const list = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
+    const drafts = readLocal<HeritageAdminItem[]>(`${STORAGE_KEY_HERITAGES}_drafts`, []);
     const now = new Date().toISOString();
-    const updatedList = list.map(h => (h.id === item.id ? { ...h, publish_state: nextState, updated_at: now } : h));
-    writeLocal(STORAGE_KEY_HERITAGES, updatedList);
-    return { item: { ...item, publish_state: nextState, updated_at: now }, source: 'mock' };
+    const nextItem: HeritageAdminItem = { ...item, publish_state: nextState, updated_at: now };
+    writeLocal(`${STORAGE_KEY_HERITAGES}_drafts`, [nextItem, ...drafts.filter(d => d.id !== item.id)]);
+    return { item: nextItem, source: 'mock' };
   }
 }
 
-export async function listTourScenes(heritageId: number): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
+export async function listTourScenes(
+  heritageId: number,
+  heritageSlug?: string,
+): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
+  let content: PublicHeritageContentOut | null = null;
   try {
-    const rows = await adminApi<SceneRecord[]>(`/heritages/${heritageId}/scenes`);
-    return { items: rows.map(mapApiScene), source: 'api' };
+    let slug = heritageSlug;
+    if (!slug) {
+      const publicList = await heritageAdminClient.listPublicHeritages();
+      slug = publicList.find(h => h.id === heritageId)?.slug;
+    }
+    if (slug) {
+      content = await heritageAdminClient.getHeritageContent(slug);
+    }
   } catch {
+    content = null;
+  }
+
+  const detailById = new Map<number, PublicSceneDetailOut>();
+  if (content) {
+    if (content.overview) detailById.set(content.overview.id, content.overview);
+    for (const s of content.scenes) detailById.set(s.id, s);
+  }
+  const heritageHasModel = Boolean(
+    content?.heritage.exterior_model_url ||
+    content?.heritage.interior_model_url ||
+    content?.heritage.metaverse_model_url,
+  );
+
+  try {
+    const sceneList = await heritageAdminClient.listScenes(heritageId);
+    const items = sceneList.items
+      .filter(row => row.sequence >= 0)
+      .map(row => mapDetailToTourScene(heritageId, row, detailById.get(row.id), heritageHasModel));
+    return { items, source: 'api' };
+  } catch {
+    if (content) {
+      const items = content.scenes
+        .filter(s => s.sequence >= 0)
+        .map(s =>
+          mapDetailToTourScene(
+            heritageId,
+            { id: s.id, sequence: s.sequence, title: s.title, description: s.description },
+            s,
+            heritageHasModel,
+          ),
+        );
+      return { items, source: 'api' };
+    }
     const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
     if (map[heritageId]) return { items: map[heritageId], source: 'mock' };
-    const defaultScenes: TourSceneItem[] = [
-      {
-        id: heritageId * 100 + 1,
-        heritage_id: heritageId,
-        sequence: 0,
-        code: 'S1',
-        title: 'Phân cảnh mở đầu — Toàn cảnh di sản',
-        description: 'Góc nhìn tổng quan giới thiệu kiến trúc và bối cảnh lịch sử.',
-        duration_seconds: 30,
-        camera_mode: 'ab',
-        camera_path_url: null,
-        instant_move: false,
-        has_model: true,
-        hotspot_count: 1,
-        audio_ready: false,
-        transcript_cue_count: 0,
-        status: 'needs_camera',
-        signature: `sig-${heritageId}-1`,
-      },
-    ];
-    return { items: defaultScenes, source: 'mock' };
+    return { items: INITIAL_MOCK_SCENES[1], source: 'mock' };
   }
 }
 
@@ -1116,19 +1278,17 @@ export async function saveTourScene(
 ): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
   const isNew = !scene.id;
   try {
-    await adminApi(isNew ? `/heritages/${heritageId}/scenes` : `/scenes/${scene.id}`, {
-      method: isNew ? 'POST' : 'PATCH',
-      ...jsonBody(
-        isNew
-          ? { title: scene.title, description: scene.description ?? '', instant_move: Boolean(scene.instant_move) }
-          : {
-              title: scene.title,
-              description: scene.description ?? '',
-              instant_move: Boolean(scene.instant_move),
-              expected_signature: scene.signature ?? '',
-            }
-      ),
-    });
+    if (isNew) {
+      await heritageAdminClient.createScene(heritageId, {
+        title: scene.title.trim(),
+        description: scene.description ?? null,
+      });
+    } else {
+      await heritageAdminClient.updateScene(heritageId, scene.id!, {
+        title: scene.title.trim(),
+        description: scene.description ?? null,
+      });
+    }
     return listTourScenes(heritageId);
   } catch {
     const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
@@ -1167,15 +1327,21 @@ export async function saveTourScene(
 
 export async function reorderTourScenes(
   heritageId: number,
-  orderedScenes: TourSceneItem[]
+  orderedScenes: TourSceneItem[],
+  expectedSceneIds?: number[],
 ): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
   const normalized = orderedScenes.map((s, idx) => ({ ...s, sequence: idx, code: `S${idx + 1}` }));
   try {
-    await adminApi(`/heritages/${heritageId}/scenes/order`, {
-      method: 'PUT',
-      ...jsonBody({ scene_ids: normalized.map(s => s.id), expected_order: orderedScenes.map(s => s.id) }),
+    const currentServerIds =
+      expectedSceneIds ??
+      (await heritageAdminClient.listScenes(heritageId)).items
+        .filter(s => s.sequence >= 0)
+        .map(s => s.id);
+    await heritageAdminClient.reorderScenes(heritageId, {
+      scene_ids: normalized.map(s => s.id),
+      expected_scene_ids: currentServerIds,
     });
-    return { items: normalized, source: 'api' };
+    return listTourScenes(heritageId);
   } catch {
     const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
     writeLocal(STORAGE_KEY_SCENES, { ...map, [heritageId]: normalized });
@@ -1188,10 +1354,7 @@ export async function deleteTourScene(
   scene: TourSceneItem
 ): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
   try {
-    await adminApi(`/scenes/${scene.id}`, {
-      method: 'DELETE',
-      ...jsonBody({ expected_signature: scene.signature }),
-    });
+    await heritageAdminClient.deleteScene(heritageId, scene.id);
     return listTourScenes(heritageId);
   } catch {
     const map = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
@@ -1213,37 +1376,208 @@ export async function loadStudioSceneBundle(
   source: DataSourceMode;
 }> {
   const savedBundles = readLocal<Record<number, StudioSceneBundle>>(STORAGE_KEY_STUDIO, {});
-  const bundle = savedBundles[sceneId] ?? createDefaultStudioBundle(sceneId);
+  const baseBundle = savedBundles[sceneId] ?? createDefaultStudioBundle(sceneId);
+
   try {
-    const sceneRow = await adminApi<SceneRecord>(`/scenes/${sceneId}`);
-    const heritageRow = await adminApi<HeritageRecord>(`/heritages/${sceneRow.heritage_id}`);
-    return {
-      scene: mapApiScene(sceneRow),
-      heritage: mapApiHeritage(heritageRow),
-      bundle,
-      source: 'api',
-    };
-  } catch {
-    const heritages = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
-    const scenesMap = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-    for (const [hid, list] of Object.entries(scenesMap)) {
-      const found = list.find(s => s.id === sceneId);
-      if (found) {
-        const heritage = heritages.find(h => h.id === Number(hid)) ?? heritages[0];
-        return { scene: found, heritage, bundle, source: 'mock' };
+    const [config3d, publicHeritages, adminHighlights] = await Promise.all([
+      heritageAdminClient.getScene3dConfig(sceneId).catch(() => null),
+      heritageAdminClient.listPublicHeritages(),
+      heritageAdminClient.listHighlights(sceneId).catch(() => []),
+    ]);
+
+    let matchedHeritage: PublicHeritageOut | undefined;
+    let matchedContent: PublicHeritageContentOut | null = null;
+    let matchedSceneDetail: PublicSceneDetailOut | undefined;
+
+    if (config3d) {
+      matchedHeritage = publicHeritages.find(h => h.id === config3d.heritage_id);
+      if (matchedHeritage) {
+        matchedContent = await heritageAdminClient.getHeritageContent(matchedHeritage.slug).catch(() => null);
+        matchedSceneDetail = matchedContent?.scenes.find(s => s.id === sceneId) ??
+          (matchedContent?.overview?.id === sceneId ? matchedContent.overview : undefined);
+      }
+    } else {
+      for (const h of publicHeritages) {
+        const content = await heritageAdminClient.getHeritageContent(h.slug).catch(() => null);
+        const found = content?.scenes.find(s => s.id === sceneId) ??
+          (content?.overview?.id === sceneId ? content.overview : undefined);
+        if (found) {
+          matchedHeritage = h;
+          matchedContent = content;
+          matchedSceneDetail = found;
+          break;
+        }
       }
     }
-    const fallbackHeritage = heritages[0] ?? INITIAL_MOCK_HERITAGES[0];
-    const fallbackScene: TourSceneItem = {
-      ...(INITIAL_MOCK_SCENES[1][0]),
-      id: sceneId,
-      heritage_id: fallbackHeritage.id,
-    };
-    return { scene: fallbackScene, heritage: fallbackHeritage, bundle, source: 'mock' };
+
+    if (matchedHeritage) {
+      const heritageItem = mapPublicHeritage(matchedHeritage);
+      const camSource = config3d?.camera ?? matchedSceneDetail?.camera ?? null;
+      const cameraConfig: StudioCameraConfig = {
+        ...baseBundle.camera,
+        mode: camSource?.path_url ? 'path' : 'ab',
+        start_pos: toVec3(camSource?.start_position, baseBundle.camera.start_pos),
+        start_target: toVec3(camSource?.start_target, baseBundle.camera.start_target),
+        end_pos: toVec3(camSource?.zoom_position, baseBundle.camera.end_pos),
+        end_target: toVec3(camSource?.zoom_target, baseBundle.camera.end_target),
+      };
+
+      const skySource = config3d?.sky ?? matchedSceneDetail?.sky ?? null;
+      const environmentConfig: StudioEnvironmentConfig = skySource
+        ? {
+            ...baseBundle.environment,
+            sun_elevation: skySource.elevation ?? baseBundle.environment.sun_elevation,
+            sun_azimuth: skySource.azimuth ?? baseBundle.environment.sun_azimuth,
+            exposure: skySource.exposure ?? baseBundle.environment.exposure,
+          }
+        : baseBundle.environment;
+
+      const interactives = extractInteractives(matchedSceneDetail);
+      const highlightKeyById = new Map(adminHighlights.map(item => [item.id, item.artifact_key]));
+      const mappedHotspots: StudioHotspotItem[] = [];
+      for (const inter of interactives) {
+        for (const hs of inter.highlights ?? []) {
+          mappedHotspots.push({
+            id: hs.id,
+            scene_id: sceneId,
+            interactive_id: inter.id,
+            title: hs.popup_title || `Hotspot ${hs.id}`,
+            category: 'architecture',
+            popup_text: hs.popup_text || '',
+            artifact_key: highlightKeyById.get(hs.id) ?? `hotspot-${hs.id}`,
+            pin_pos: toVec3(hs.lens_pos, { x: 0, y: 1.5, z: 0 }),
+            cam_pos: toVec3(hs.cam_pos, { x: 1.5, y: 2.5, z: -3.5 }),
+            cam_target: toVec3(hs.cam_target, { x: 0, y: 1.5, z: 0 }),
+            media_url: hs.media_url ?? '',
+            audio_url: hs.audio_url ?? '',
+            sort_order: hs.sort_order ?? mappedHotspots.length + 1,
+            visible: true,
+            signature: `hs-${hs.id}`,
+          });
+        }
+      }
+
+      const mappedAudioTracks: AudioTrackItem[] = [];
+      for (const clip of matchedSceneDetail?.voice_clips ?? []) {
+        const vttText = clip.captions_url ? await heritageAdminClient.fetchVttText(clip.captions_url) : null;
+        const parsedCues = vttText ? parseVttToCues(vttText) : [];
+        const maxEnd = parsedCues.reduce((m, c) => Math.max(m, c.end_sec), 30);
+        mappedAudioTracks.push({
+          id: clip.id,
+          scene_id: sceneId,
+          voice_id: clip.voice?.id ?? 1,
+          narrator_name: clip.voice?.name ? `${clip.voice.name} · ${clip.voice.title ?? 'VI'}` : `Track ${clip.id}`,
+          language: 'vi',
+          audio_url: clip.audio_url ?? '',
+          captions_url: clip.captions_url ?? '',
+          duration_sec: Math.ceil(maxEnd),
+          volume: 85,
+          bubble_text: clip.bubble_text ?? '',
+          sort_order: clip.sort_order,
+          cues: parsedCues.length ? parsedCues : baseBundle.audio_tracks[0]?.cues ?? [],
+          signature: `vc-${clip.id}`,
+        });
+      }
+
+      const sceneRow = matchedSceneDetail
+        ? mapDetailToTourScene(
+            matchedHeritage.id,
+            {
+              id: matchedSceneDetail.id,
+              sequence: matchedSceneDetail.sequence,
+              title: matchedSceneDetail.title,
+              description: matchedSceneDetail.description,
+            },
+            matchedSceneDetail,
+            Boolean(matchedHeritage.exterior_model_url || matchedHeritage.metaverse_model_url || (config3d?.models.length ?? 0) > 0),
+          )
+        : {
+            ...INITIAL_MOCK_SCENES[1][0],
+            id: sceneId,
+            heritage_id: matchedHeritage.id,
+          };
+
+      return {
+        scene: sceneRow,
+        heritage: heritageItem,
+        bundle: {
+          ...baseBundle,
+          camera: cameraConfig,
+          environment: environmentConfig,
+          hotspots: mappedHotspots.length ? mappedHotspots : baseBundle.hotspots,
+          audio_tracks: mappedAudioTracks.length ? mappedAudioTracks : baseBundle.audio_tracks,
+        },
+        source: 'api',
+      };
+    }
+  } catch {
+    // Fall back to local draft workspace below when API is unreachable
   }
+
+  const heritages = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
+  const scenesMap = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
+  for (const [hid, list] of Object.entries(scenesMap)) {
+    const found = list.find(s => s.id === sceneId);
+    if (found) {
+      const heritage = heritages.find(h => h.id === Number(hid)) ?? heritages[0];
+      return { scene: found, heritage, bundle: baseBundle, source: 'mock' };
+    }
+  }
+  const fallbackHeritage = heritages[0] ?? INITIAL_MOCK_HERITAGES[0];
+  const fallbackScene: TourSceneItem = {
+    ...INITIAL_MOCK_SCENES[1][0],
+    id: sceneId,
+    heritage_id: fallbackHeritage.id,
+  };
+  return { scene: fallbackScene, heritage: fallbackHeritage, bundle: baseBundle, source: 'mock' };
 }
 
-export function saveStudioSceneBundle(sceneId: number, bundle: StudioSceneBundle): void {
+export async function saveStudioSceneBundle(
+  sceneId: number,
+  bundle: StudioSceneBundle,
+  options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null },
+): Promise<{ source: DataSourceMode; warning?: string }> {
   const savedBundles = readLocal<Record<number, StudioSceneBundle>>(STORAGE_KEY_STUDIO, {});
   writeLocal(STORAGE_KEY_STUDIO, { ...savedBundles, [sceneId]: bundle });
+
+  try {
+    const startPos: [number, number, number] = [
+      bundle.camera.start_pos.x,
+      bundle.camera.start_pos.y,
+      bundle.camera.start_pos.z,
+    ];
+    const startTarget: [number, number, number] = [
+      bundle.camera.start_target.x,
+      bundle.camera.start_target.y,
+      bundle.camera.start_target.z,
+    ];
+    const endPos: [number, number, number] = [
+      bundle.camera.end_pos.x,
+      bundle.camera.end_pos.y,
+      bundle.camera.end_pos.z,
+    ];
+    const endTarget: [number, number, number] = [
+      bundle.camera.end_target.x,
+      bundle.camera.end_target.y,
+      bundle.camera.end_target.z,
+    ];
+
+    await heritageAdminClient.saveScene3dConfig(sceneId, {
+      camera: {
+        start_position: startPos,
+        start_target: startTarget,
+        zoom_position: endPos,
+        zoom_target: endTarget,
+        path_url: options?.cameraPathUrl ?? null,
+        instant_move: options?.instantMove ?? false,
+      },
+      sky_preset_id: options?.skyPresetId ?? null,
+    });
+    return { source: 'api' };
+  } catch (error) {
+    return {
+      source: 'mock',
+      warning: error instanceof Error ? error.message : 'Saved locally; 3d-config API update did not complete.',
+    };
+  }
 }
