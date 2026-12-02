@@ -66,3 +66,5 @@ export interface AdminDocumentsPage {
   items: DocumentRecord[];
   next_cursor: string | null;
 }
+
+export interface RagJobList { items: RagJobOut[]; next_cursor: string | null }

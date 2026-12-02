@@ -2,6 +2,7 @@ import { adminApi, jsonBody, queryString } from '../api';
 import type {
   AdminDocumentsPage,
   RagJobOut,
+  RagJobList,
   RagPipelineCreate,
   RagPipelineList,
   RagPipelineOut,
@@ -35,6 +36,11 @@ export const ragAdminClient = {
 
   getJob: (jobId: string, signal?: AbortSignal) =>
     adminApi<RagJobOut>(`/rag/jobs/${encodeURIComponent(jobId)}`, { signal }),
+
+  listJobs: (cursor?: string, signal?: AbortSignal) =>
+    adminApi<RagJobList>(`/rag/jobs${queryString({ cursor, limit: 100 })}`, { signal }),
+
+  retryJob: (jobId: string) => adminApi<RagJobOut>(`/rag/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }),
 
   listRegisteredDocuments: (
     status?: 'uploaded' | 'indexed' | 'failed' | 'processing',
