@@ -276,25 +276,6 @@ function Workspace({ children }: { children: ReactNode }) {
               ))}
 
             {!visibleItems.length && <p className={styles['no-results']}>No pages found.</p>}
-
-            <div className={styles['group']}>
-              {!collapsed && <div className={styles['nav-label']}>Support</div>}
-              <Link className={styles['nav-item']} href="/chat" title="Back to Chat" aria-label="Back to Chat">
-                <DashboardIcon name="library-ArrowLeft" />
-                {!collapsed && <span>Back to Chat</span>}
-              </Link>
-              <Dropdown menu={accountMenu} trigger={['click']} placement="bottomLeft">
-                <button
-                  type="button"
-                  className={styles['nav-item']}
-                  title="Account / Sign out"
-                  aria-label="Account / Sign out"
-                >
-                  <DashboardIcon name="library-CircleUserRound" />
-                  {!collapsed && <span>Account / Sign out</span>}
-                </button>
-              </Dropdown>
-            </div>
           </nav>
 
           <div className={styles['account']}>
