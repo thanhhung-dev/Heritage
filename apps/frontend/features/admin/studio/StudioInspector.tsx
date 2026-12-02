@@ -1,0 +1,491 @@
+'use client';
+
+import type {
+  StudioCameraConfig,
+  StudioEnvironmentConfig,
+  StudioExploreAreaConfig,
+  Vector3Tuple,
+} from '../content-adapter';
+import styles from './studio.module.css';
+
+export type StudioInspectorTab = 'camera_ab' | 'camera_path' | 'environment' | 'explore';
+
+interface StudioInspectorProps {
+  activeTab: StudioInspectorTab;
+  onCaptureStart?: () => void;
+  camera: StudioCameraConfig;
+  environment: StudioEnvironmentConfig;
+  exploreArea: StudioExploreAreaConfig;
+  onChangeCamera: (next: StudioCameraConfig) => void;
+  onChangeEnvironment: (next: StudioEnvironmentConfig) => void;
+  onChangeExploreArea: (next: StudioExploreAreaConfig) => void;
+}
+
+function Vec3Editor({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: Vector3Tuple;
+  onChange: (next: Vector3Tuple) => void;
+}) {
+  return (
+    <div className={styles['field']}>
+      <label>{label}</label>
+      <div className={styles['vec3-grid']}>
+        {(['x', 'y', 'z'] as const).map(axis => (
+          <div key={axis} className={styles['field']}>
+            <label>{axis.toUpperCase()}</label>
+            <input
+              type="number"
+              step="0.1"
+              className={styles['input']}
+              value={value[axis]}
+              onChange={event =>
+                onChange({ ...value, [axis]: Number(event.target.value) || 0 })
+              }
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const SKY_PRESETS: { id: StudioEnvironmentConfig['sky_preset']; label: string; desc: string }[] = [
+  { id: 'morning_hue', label: 'Sáng sớm Huế', desc: 'Ánh nắng nhẹ · 38°' },
+  { id: 'golden_hour', label: 'Golden Hour', desc: 'Hoàng hôn ấm · 18°' },
+  { id: 'overcast_mist', label: 'Sương mù dịu', desc: 'Ánh sáng tán xạ' },
+  { id: 'night_lantern', label: 'Đêm đèn lồng', desc: 'Đèn lồng cung đình' },
+];
+
+export default function StudioInspector({
+  activeTab,
+  onCaptureStart,
+  camera,
+  environment,
+  exploreArea,
+  onChangeCamera,
+  onChangeEnvironment,
+  onChangeExploreArea,
+}: StudioInspectorProps) {
+  if (activeTab === 'camera_ab') {
+    return (
+      <aside className={styles['inspector']}>
+        <div className={styles['inspector-head']}>
+          <h2 className={styles['inspector-title']}>Camera A → B</h2>
+          <span className={styles['live-pill']}>Save to apply</span>
+        </div>
+
+        <div className={styles['section-box']}>
+          <div className={styles['section-label']}>A · Góc đầu (Start pose)</div>
+          <Vec3Editor
+            label="Position (m)"
+            value={camera.start_pos}
+            onChange={start_pos => onChangeCamera({ ...camera, start_pos })}
+          />
+          <Vec3Editor
+            label="Target (m)"
+            value={camera.start_target}
+            onChange={start_target => onChangeCamera({ ...camera, start_target })}
+          />
+          <button
+            type="button"
+            className={`${styles['btn']} ${styles['btn-xs']}`}
+            onClick={onCaptureStart}
+            disabled={!onCaptureStart}
+          >
+            ◎ Lấy góc đầu A từ camera hiện tại
+          </button>
+        </div>
+
+        <div className={styles['section-box']}>
+          <div className={styles['section-label']}>B · Góc cuối (End pose)</div>
+          <Vec3Editor
+            label="Position (m)"
+            value={camera.end_pos}
+            onChange={end_pos => onChangeCamera({ ...camera, end_pos })}
+          />
+          <Vec3Editor
+            label="Target (m)"
+            value={camera.end_target}
+            onChange={end_target => onChangeCamera({ ...camera, end_target })}
+          />
+        </div>
+
+        <div className={styles['section-box']}>
+          <div className={styles['section-label']}>Chuyển động &amp; Ống kính</div>
+          <div className={styles['vec3-grid']}>
+            <div className={styles['field']}>
+              <label>Thời lượng (s)</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                className={styles['input']}
+                value={camera.duration_sec}
+                onChange={event =>
+                  onChangeCamera({ ...camera, duration_sec: Number(event.target.value) || 12 })
+                }
+              />
+            </div>
+            <div className={styles['field']}>
+              <label>FOV (°)</label>
+              <input
+                type="number"
+                min={20}
+                max={100}
+                className={styles['input']}
+                value={camera.fov}
+                onChange={event =>
+                  onChangeCamera({ ...camera, fov: Number(event.target.value) || 45 })
+                }
+              />
+            </div>
+            <div className={styles['field']}>
+              <label>Easing</label>
+              <select
+                className={styles['select']}
+                value={camera.easing}
+                onChange={event =>
+                  onChangeCamera({
+                    ...camera,
+                    easing: event.target.value as StudioCameraConfig['easing'],
+                  })
+                }
+              >
+                <option value="easeInOut">Ease in-out</option>
+                <option value="smoothstep">Smoothstep</option>
+                <option value="linear">Linear</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  if (activeTab === 'camera_path') {
+    const hasOverlapError = camera.keyframes.some(
+      (kf, idx) => idx > 0 && kf.time_sec <= camera.keyframes[idx - 1].time_sec
+    );
+    return (
+      <aside className={styles['inspector']}>
+        <div className={styles['inspector-head']}>
+          <h2 className={styles['inspector-title']}>Camera Path · Keyframes</h2>
+          <button
+            type="button"
+            className={`${styles['btn']} ${styles['btn-xs']}`}
+            onClick={() => {
+              const lastTime = camera.keyframes[camera.keyframes.length - 1]?.time_sec ?? 0;
+              onChangeCamera({
+                ...camera,
+                mode: 'path',
+                keyframes: [
+                  ...camera.keyframes,
+                  {
+                    id: `kf-${Date.now()}`,
+                    label: `Keyframe ${camera.keyframes.length + 1}`,
+                    time_sec: lastTime + 4,
+                    position: { x: 2.0, y: 3.2, z: -4.0 },
+                    target: { x: 0, y: 1.5, z: 0 },
+                    fov: camera.fov,
+                    easing: 'easeInOut',
+                  },
+                ],
+              });
+            }}
+          >
+            + Keyframe
+          </button>
+        </div>
+
+        {hasOverlapError && (
+          <div className={styles['warn-banner']}>
+            ! Cần sửa 1 lỗi: Thời điểm keyframe phải tăng dần theo thời gian.
+          </div>
+        )}
+
+        {camera.keyframes.map((kf, idx) => (
+          <div key={kf.id} className={styles['keyframe-item']}>
+            <div className={styles['keyframe-top']}>
+              <span>
+                #{String(idx + 1).padStart(2, '0')} · {kf.label}
+              </span>
+              {camera.keyframes.length > 2 && (
+                <button
+                  type="button"
+                  className={`${styles['btn']} ${styles['btn-xs']}`}
+                  onClick={() =>
+                    onChangeCamera({
+                      ...camera,
+                      keyframes: camera.keyframes.filter(item => item.id !== kf.id),
+                    })
+                  }
+                >
+                  Xóa
+                </button>
+              )}
+            </div>
+            <div className={styles['vec3-grid']}>
+              <div className={styles['field']}>
+                <label>Time (s)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  className={styles['input']}
+                  value={kf.time_sec}
+                  onChange={event => {
+                    const next = camera.keyframes.map(item =>
+                      item.id === kf.id
+                        ? { ...item, time_sec: Number(event.target.value) || 0 }
+                        : item
+                    );
+                    onChangeCamera({ ...camera, keyframes: next });
+                  }}
+                />
+              </div>
+              <div className={styles['field']}>
+                <label>FOV (°)</label>
+                <input
+                  type="number"
+                  className={styles['input']}
+                  value={kf.fov}
+                  onChange={event => {
+                    const next = camera.keyframes.map(item =>
+                      item.id === kf.id ? { ...item, fov: Number(event.target.value) || 45 } : item
+                    );
+                    onChangeCamera({ ...camera, keyframes: next });
+                  }}
+                />
+              </div>
+              <div className={styles['field']}>
+                <label>Easing</label>
+                <select
+                  className={styles['select']}
+                  value={kf.easing}
+                  onChange={event => {
+                    const next = camera.keyframes.map(item =>
+                      item.id === kf.id
+                        ? { ...item, easing: event.target.value as StudioCameraConfig['easing'] }
+                        : item
+                    );
+                    onChangeCamera({ ...camera, keyframes: next });
+                  }}
+                >
+                  <option value="easeInOut">Ease in-out</option>
+                  <option value="smoothstep">Smoothstep</option>
+                  <option value="linear">Linear</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        ))}
+      </aside>
+    );
+  }
+
+  if (activeTab === 'environment') {
+    return (
+      <aside className={styles['inspector']}>
+        <div className={styles['inspector-head']}>
+          <h2 className={styles['inspector-title']}>Môi trường &amp; Bầu trời</h2>
+          <span className={styles['live-pill']}>Save to apply</span>
+        </div>
+
+        <div className={styles['section-box']}>
+          <div className={styles['section-label']}>Sky Preset</div>
+          <div className={styles['preset-grid']}>
+            {SKY_PRESETS.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`${styles['preset-btn']} ${
+                  environment.sky_preset === preset.id ? styles['preset-btn-active'] : ''
+                }`}
+                onClick={() =>
+                  onChangeEnvironment({
+                    ...environment,
+                    sky_preset: preset.id,
+                    sun_elevation: preset.id === 'golden_hour' ? 18 : preset.id === 'night_lantern' ? 4 : 38,
+                    exposure: preset.id === 'golden_hour' ? 1.2 : preset.id === 'night_lantern' ? 0.72 : 1.05,
+                  })
+                }
+              >
+                <div>{preset.label}</div>
+                <small style={{ opacity: 0.7 }}>{preset.desc}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className={styles['section-box']}>
+          <div className={styles['section-label']}>Ánh sáng &amp; Mặt trời</div>
+          <div className={styles['field']}>
+            <label>Độ cao mặt trời (Elevation): {environment.sun_elevation}°</label>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              value={environment.sun_elevation}
+              onChange={event =>
+                onChangeEnvironment({ ...environment, sun_elevation: Number(event.target.value) })
+              }
+            />
+          </div>
+          <div className={styles['field']}>
+            <label>Góc phương vị (Azimuth): {environment.sun_azimuth}°</label>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              value={environment.sun_azimuth}
+              onChange={event =>
+                onChangeEnvironment({ ...environment, sun_azimuth: Number(event.target.value) })
+              }
+            />
+          </div>
+          <div className={styles['vec3-grid']}>
+            <div className={styles['field']}>
+              <label>Exposure</label>
+              <input
+                type="number"
+                step="0.05"
+                className={styles['input']}
+                value={environment.exposure}
+                onChange={event =>
+                  onChangeEnvironment({ ...environment, exposure: Number(event.target.value) || 1 })
+                }
+              />
+            </div>
+            <div className={styles['field']}>
+              <label>Ambient</label>
+              <input
+                type="number"
+                step="0.05"
+                className={styles['input']}
+                value={environment.ambient_intensity}
+                onChange={event =>
+                  onChangeEnvironment({
+                    ...environment,
+                    ambient_intensity: Number(event.target.value) || 0.5,
+                  })
+                }
+              />
+            </div>
+            <div className={styles['field']}>
+              <label>Sương mù</label>
+              <select
+                className={styles['select']}
+                value={environment.fog_enabled ? 'on' : 'off'}
+                onChange={event =>
+                  onChangeEnvironment({ ...environment, fog_enabled: event.target.value === 'on' })
+                }
+              >
+                <option value="on">Bật</option>
+                <option value="off">Tắt</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className={styles['inspector']}>
+      <div className={styles['inspector-head']}>
+        <h2 className={styles['inspector-title']}>Explore Area</h2>
+        <span className={styles['live-pill']}>{exploreArea.enabled ? 'Đang bật' : 'Đã tắt'}</span>
+      </div>
+
+      <div className={styles['section-box']}>
+        <div className={styles['section-label']}>Chế độ tự do khám phá</div>
+        <div className={styles['field']}>
+          <label>Trạng thái</label>
+          <select
+            className={styles['select']}
+            value={exploreArea.enabled ? 'on' : 'off'}
+            onChange={event =>
+              onChangeExploreArea({ ...exploreArea, enabled: event.target.value === 'on' })
+            }
+          >
+            <option value="on">Cho phép người xem tự di chuyển</option>
+            <option value="off">Khóa theo góc quay kịch bản</option>
+          </select>
+        </div>
+        <div className={styles['field']}>
+          <label>Chế độ điều hướng</label>
+          <select
+            className={styles['select']}
+            value={exploreArea.mode}
+            onChange={event =>
+              onChangeExploreArea({
+                ...exploreArea,
+                mode: event.target.value as StudioExploreAreaConfig['mode'],
+              })
+            }
+          >
+            <option value="orbit">Orbit quanh công trình</option>
+            <option value="walk">Đi bộ góc nhìn thứ nhất (Walk)</option>
+            <option value="guided_bounds">Giới hạn vùng tham quan</option>
+          </select>
+        </div>
+      </div>
+
+      <div className={styles['section-box']}>
+        <div className={styles['section-label']}>Vùng giới hạn (Bounding Box · m)</div>
+        <Vec3Editor
+          label="Min Bounds (X / Y / Z)"
+          value={exploreArea.min_bounds}
+          onChange={min_bounds => onChangeExploreArea({ ...exploreArea, min_bounds })}
+        />
+        <Vec3Editor
+          label="Max Bounds (X / Y / Z)"
+          value={exploreArea.max_bounds}
+          onChange={max_bounds => onChangeExploreArea({ ...exploreArea, max_bounds })}
+        />
+      </div>
+
+      <div className={styles['section-box']}>
+        <div className={styles['section-label']}>Khoảng cách &amp; Va chạm</div>
+        <div className={styles['vec3-grid']}>
+          <div className={styles['field']}>
+            <label>Min dist (m)</label>
+            <input
+              type="number"
+              className={styles['input']}
+              value={exploreArea.min_distance}
+              onChange={event =>
+                onChangeExploreArea({ ...exploreArea, min_distance: Number(event.target.value) || 2 })
+              }
+            />
+          </div>
+          <div className={styles['field']}>
+            <label>Max dist (m)</label>
+            <input
+              type="number"
+              className={styles['input']}
+              value={exploreArea.max_distance}
+              onChange={event =>
+                onChangeExploreArea({ ...exploreArea, max_distance: Number(event.target.value) || 30 })
+              }
+            />
+          </div>
+          <div className={styles['field']}>
+            <label>Polar max (°)</label>
+            <input
+              type="number"
+              className={styles['input']}
+              value={exploreArea.max_polar_deg}
+              onChange={event =>
+                onChangeExploreArea({ ...exploreArea, max_polar_deg: Number(event.target.value) || 80 })
+              }
+            />
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}

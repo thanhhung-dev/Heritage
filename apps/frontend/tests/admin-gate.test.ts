@@ -25,7 +25,7 @@ test("login stays reachable and does not loop when verification is down", () => 
   assert.deepEqual(adminGateAction("/admin/login", true, "unavailable"), { type: "next", clearCookie: false });
   assert.deepEqual(adminGateAction("/admin/login", true, "unauthorized"), { type: "next", clearCookie: true });
   assert.deepEqual(adminGateAction("/admin/login", true, "allowed"), {
-    type: "redirect", pathname: "/admin", search: "", clearCookie: false,
+    type: "next", clearCookie: false,
   });
 });
 

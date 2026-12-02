@@ -210,14 +210,14 @@ class AdminKnowledgeTests(unittest.TestCase):
         self.assertEqual(self.client.patch(f'/api/admin/documents/{doc["id"]}', json={
             'source_url': 'https://example.org/?token=secret'}).status_code, 422)
 
-    def test_local_only_and_browser_origin_guard(self):
+    def test_deployed_admin_access_preserves_browser_origin_guard(self):
         with patch.dict(os.environ, {'APP_ENVIRONMENT': 'production'}):
-            self.assertEqual(self.client.get('/api/admin/storage/entries').status_code, 403)
+            self.assertEqual(self.client.get('/api/admin/storage/entries').status_code, 200)
         self.assertEqual(self.client.post('/api/admin/storage/folders',
             headers={'Origin': 'https://evil.example'}, json={
                 'parent_prefix': 'knowledge/', 'name': 'bad'}).status_code, 403)
         self.assertEqual(self.client.get('/api/admin/storage/entries',
-            headers={'Host': 'evil.example'}).status_code, 403)
+            headers={'Host': 'dev-api.worldheritagea.tech'}).status_code, 200)
         self.assertEqual(self.client.get('/api/admin/storage/entries',
             headers={'Origin': 'http://127.0.0.1:8000'}).status_code, 200)
 
