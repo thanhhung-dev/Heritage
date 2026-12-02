@@ -1474,7 +1474,7 @@ export async function loadStudioSceneBundle(
           volume: 85,
           bubble_text: clip.bubble_text ?? '',
           sort_order: clip.sort_order,
-          cues: parsedCues.length ? parsedCues : baseBundle.audio_tracks[0]?.cues ?? [],
+          cues: parsedCues.length ? parsedCues : baseBundle.audioTracks[0]?.cues ?? [],
           signature: `vc-${clip.id}`,
         });
       }
@@ -1505,7 +1505,7 @@ export async function loadStudioSceneBundle(
           camera: cameraConfig,
           environment: environmentConfig,
           hotspots: mappedHotspots.length ? mappedHotspots : baseBundle.hotspots,
-          audio_tracks: mappedAudioTracks.length ? mappedAudioTracks : baseBundle.audio_tracks,
+          audioTracks: mappedAudioTracks.length ? mappedAudioTracks : baseBundle.audioTracks,
         },
         source: 'api',
       };

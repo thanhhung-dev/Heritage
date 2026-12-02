@@ -75,13 +75,13 @@ export default function AudioTranscriptPage() {
   }, [selectedSceneId]);
 
   function handleTracksChange(nextTracks: AudioTrackItem[]) {
-    setBundle(prev => (prev ? { ...prev, audio_tracks: nextTracks } : prev));
+    setBundle(prev => (prev ? { ...prev, audioTracks: nextTracks } : prev));
     setNotice('');
   }
 
   async function handleSave() {
     if (!selectedSceneId || !bundle || saving) return;
-    const activeTrack = bundle.audio_tracks[0];
+    const activeTrack = bundle.audioTracks[0];
     if (activeTrack && detectCueConflicts(activeTrack.cues).length > 0) {
       setNotice('Cần xử lý các xung đột thời gian giữa các Cue trước khi lưu.');
       return;
@@ -192,7 +192,7 @@ export default function AudioTranscriptPage() {
         <AudioPanel
           sceneId={selectedSceneId}
           heritageId={selectedHeritageId}
-          tracks={bundle.audio_tracks}
+          tracks={bundle.audioTracks}
           onChange={handleTracksChange}
         />
       )}

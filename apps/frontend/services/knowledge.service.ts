@@ -199,7 +199,7 @@ export const knowledgeApi: KnowledgeApi = {
               {
                 key,
                 content: text,
-                contentType: registered.content_type || 'text/plain; charset=utf-8',
+                contentType: 'text/plain; charset=utf-8',
                 size: registered.size_bytes,
                 etag: registered.etag,
               },
