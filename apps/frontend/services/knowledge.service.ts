@@ -95,8 +95,23 @@ function storedObject(doc: DocumentRecord): KnowledgeObject {
 
 const multipartSessions = new Set<string>();
 
+async function findRegisteredDocument(key: string, signal?: AbortSignal): Promise<DocumentRecord | null> {
+  try {
+    return await adminApi<DocumentRecord>('/library/by-key' + queryString({ key }), { signal });
+  } catch (error) {
+    if (isAborted(error)) throw error;
+    const page = await adminApi<{ items: DocumentRecord[]; next_cursor: string | null }>(
+      '/documents' + queryString({ limit: 200 }),
+      { signal },
+    );
+    return page.items.find(doc => doc.object_key === key) ?? null;
+  }
+}
+
 async function documentId(key: string, signal?: AbortSignal) {
-  return (await adminApi<DocumentRecord>('/library/by-key' + queryString({ key }), { signal })).id;
+  const doc = await findRegisteredDocument(key, signal);
+  if (!doc) throw new Error('Document is not registered yet. Save metadata first.');
+  return doc.id;
 }
 
 export const knowledgeApi: KnowledgeApi = {
@@ -141,6 +156,12 @@ export const knowledgeApi: KnowledgeApi = {
       );
     } catch (error) {
       if (isAborted(error)) throw error;
+      try {
+        const registered = await findRegisteredDocument(key, signal);
+        if (registered) return checkedObject(storedObject(registered), key);
+      } catch (innerError) {
+        if (isAborted(innerError)) throw innerError;
+      }
       const found = DEMO_FILES.find(f => f.key === key) ?? {
         name: key.split('/').pop() || key,
         key,
@@ -164,6 +185,31 @@ export const knowledgeApi: KnowledgeApi = {
       );
     } catch (error) {
       if (isAborted(error)) throw error;
+      try {
+        const registered = await findRegisteredDocument(key, signal);
+        if (registered && /\.(md|txt|json|vtt)$/i.test(registered.filename)) {
+          const dl = await adminApi<{ url: string; expires_in: number }>(
+            `/documents/${encodeURIComponent(registered.id)}/download-url`,
+            { signal },
+          );
+          const rawResp = await fetch(dl.url, { cache: 'no-store', signal });
+          if (rawResp.ok) {
+            const text = await rawResp.text();
+            return checkedPreview(
+              {
+                key,
+                content: text,
+                contentType: registered.content_type || 'text/plain; charset=utf-8',
+                size: registered.size_bytes,
+                etag: registered.etag,
+              },
+              key,
+            );
+          }
+        }
+      } catch (innerError) {
+        if (isAborted(innerError)) throw innerError;
+      }
       const content = `# ${key.split('/').pop() ?? key}\n\n2. Monument records and conservation notes\n\nThe inventory groups monument records by location, structure type, and observed condition. Each record includes a brief description of materials, a survey date, and a reference to the source document.\n\nRestoration dates should be verified against the cited pages before publication.`;
       return {
         key,
