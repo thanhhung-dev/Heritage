@@ -4,6 +4,9 @@ from sqlalchemy import MetaData, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from apps.backend.api.admin import studio
 from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.models.media_item import MediaItem
+from apps.backend.models.scene_highlight import SceneHighlight
+from apps.backend.models.admin_asset import AdminAssetUpload
 from apps.backend.models.interactive import Interactive
 from apps.backend.models.interactive_highlight import InteractiveHighlight
 from apps.backend.tests import test_admin_audio as fixtures
@@ -23,7 +26,7 @@ class StudioTests(unittest.TestCase):
             for name in ('scene','heritage','sky_preset'):
                 Base.metadata.tables[name].to_metadata(metadata)
             selected=[]
-            for model in (AdminSceneWorkspace,Interactive,InteractiveHighlight):
+            for model in (AdminSceneWorkspace,Interactive,InteractiveHighlight,MediaItem,SceneHighlight,AdminAssetUpload):
                 table=model.__table__.to_metadata(metadata)
                 for column in table.c:
                     if isinstance(column.type,JSONB): column.type=JSON()
@@ -77,3 +80,28 @@ class StudioTests(unittest.TestCase):
         removed=self.client.put(self.url+'/studio',headers=self.admin,json=data)
         self.assertEqual(removed.status_code,200,removed.text)
         self.assertEqual(self.sql('SELECT id FROM interactive_highlight'),[])
+
+    def test_admin_preview_loads_real_unpublished_content(self):
+        response=self.client.get(self.url+'/preview',headers=self.admin)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['payload']['heritage']['publish_state'],'draft')
+        self.assertEqual(response.json()['payload']['scenes'][0]['id'],1)
+        self.assertIn(self.client.get(self.url+'/preview').status_code,(401,403))
+
+    def test_registered_media_requires_completed_owned_upload(self):
+        from datetime import datetime,timezone,timedelta
+        async def seed():
+            async with self.factory() as db:
+                db.add(AdminAssetUpload(id='00000000-0000-0000-0000-000000000001',actor_account_id=1,purpose='image',bucket='heritage',
+                    staging_key='stage/a.png',object_key='storage/a.png',filename='a.png',content_type='image/png',size_bytes=10,
+                    public_url='heritage/a.png',expires_at=datetime.now(timezone.utc)+timedelta(minutes=5),completed_at=datetime.now(timezone.utc)))
+                await db.commit()
+        asyncio.run(seed())
+        payload={'upload_id':'00000000-0000-0000-0000-000000000001'}
+        media=self.client.post(self.url+'/media',headers=self.admin,json=payload)
+        self.assertEqual(media.status_code,201,media.text)
+        again=self.client.post(self.url+'/media',headers=self.admin,json=payload)
+        self.assertEqual(again.json()['id'],media.json()['id'])
+        self.assertEqual(self.client.post(self.url+'/model-assets',headers=self.admin,json=payload).status_code,409)
+        self.assertEqual(self.client.delete(self.url+'/media/'+str(media.json()['id']),headers=self.admin).status_code,204)
+        self.assertEqual(self.sql('SELECT id FROM media_item'),[])
