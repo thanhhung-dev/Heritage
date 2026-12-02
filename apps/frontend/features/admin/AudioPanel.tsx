@@ -8,11 +8,14 @@ import {
   type TranscriptCueItem,
 } from './content-adapter';
 import styles from './studio/studio.module.css';
+import { uploadHeritageAsset } from './heritages/asset-client';
+import type { VoiceChoice } from './heritages/audio-client';
 
 interface AudioPanelProps {
   sceneId: number;
   heritageId: number;
   tracks: AudioTrackItem[];
+  voices?: VoiceChoice[];
   onChange: (next: AudioTrackItem[]) => void;
 }
 
@@ -35,14 +38,21 @@ export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
   const lines = ['WEBVTT', ''];
   cues.forEach((cue, idx) => {
     lines.push(String(idx + 1));
-    lines.push(`00:${formatVttTime(cue.start_sec)}00 --> 00:${formatVttTime(cue.end_sec)}00`);
+    const stamp = (seconds: number) => {
+      const ms = Math.round(seconds * 1000);
+      return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+    };
+    lines.push(`${stamp(cue.start_sec)} --> ${stamp(cue.end_sec)}`);
     lines.push(cue.text_vi);
     lines.push('');
   });
   return lines.join('\n');
 }
 
-export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProps) {
+export default function AudioPanel({ sceneId, tracks, voices = [], onChange }: AudioPanelProps) {
+  const [uploadError, setUploadError] = useState('');
+  const uploadAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadAbort.current?.abort(), []);
   const [selectedId, setSelectedId] = useState<number>(tracks[0]?.id ?? 0);
   const [playhead, setPlayhead] = useState(6);
   const [playing, setPlaying] = useState(false);
@@ -124,17 +134,17 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
   }
 
   function addNarratorTrack() {
-    const name = window.prompt('Nhập tên giọng đọc mới (ví dụ: Minh · Nam miền Bắc · vi-VN):');
-    if (!name?.trim()) return;
-    const nextId = tracks.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+    const choice = voices.find(voice => !tracks.some(track => track.voice_id === voice.id));
+    if (!choice) { setUploadError('No unused narrator is assigned to this heritage. Assign a narrator first.'); return; }
+    const nextId = Math.min(0, ...tracks.map(track => track.id)) - 1;
     const created: AudioTrackItem = {
       id: nextId,
       scene_id: sceneId,
-      voice_id: nextId,
-      narrator_name: name.trim(),
+      voice_id: choice.id,
+      narrator_name: choice.name,
       language: 'vi',
-      audio_url: `audio/scene-${sceneId}-voice-${nextId}.mp3`,
-      captions_url: `captions/scene-${sceneId}-voice-${nextId}.vtt`,
+      audio_url: '',
+      captions_url: '',
       duration_sec: 30,
       volume: 80,
       bubble_text: '',
@@ -149,6 +159,7 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
   if (!active) {
     return (
       <div className={styles['panel-workspace']}>
+      {uploadError && <p role="alert">{uploadError}</p>}
         <section className={styles['card']}>
           <p>Chưa có bản thuyết minh nào cho phân cảnh này.</p>
           <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} onClick={addNarratorTrack}>
@@ -161,6 +172,7 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
 
   return (
     <div className={styles['panel-workspace']}>
+      {uploadError && <p role="alert">{uploadError}</p>}
       <div className={styles['split-2']}>
         {/* Left: Narration audio + BubbleText */}
         <section className={styles['card']}>
@@ -202,12 +214,20 @@ export default function AudioPanel({ sceneId, tracks, onChange }: AudioPanelProp
                 type="file"
                 accept="audio/*"
                 style={{ display: 'none' }}
-                onChange={e => {
+                onChange={async e => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    const blobUrl = URL.createObjectURL(file);
-                    updateTrack({ audio_url: blobUrl });
-                    setPlaying(false);
+                  e.target.value = '';
+                  if (!file || !active) return;
+                  const trackId = active.id;
+                  uploadAbort.current?.abort();
+                  const controller = new AbortController();
+                  uploadAbort.current = controller;
+                  setUploadError('');
+                  try {
+                    const stored = await uploadHeritageAsset(file, 'audio', controller.signal, () => {});
+                    if (!controller.signal.aborted) onChange(tracks.map(track => track.id === trackId ? { ...track, audio_url: stored.public_url } : track));
+                  } catch (error) {
+                    if (!controller.signal.aborted) setUploadError(error instanceof Error ? error.message : 'Audio upload failed.');
                   }
                 }}
               />
