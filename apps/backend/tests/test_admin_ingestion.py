@@ -1,8 +1,11 @@
 import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 from apps.backend.models.admin_review import DocumentReview
 from apps.backend.tests import test_rag_pipeline_api as base
+from apps.backend.services.reindex_worker import run_next
 
 
 class IngestionTests(unittest.TestCase):
@@ -61,3 +64,13 @@ class IngestionTests(unittest.TestCase):
         self.sql('UPDATE rag_pipeline SET revision=1')
         self.sql("UPDATE knowledge_document SET etag='changed'")
         self.assertEqual(self.client.post(url).status_code, 409)
+
+    def test_worker_rechecks_approval_before_touching_external_sources(self):
+        pipeline = self.pipeline(); self.approve()
+        job = self.trigger(pipeline).json()
+        self.sql("UPDATE admin_document_review SET status='changes_requested'")
+        storage = SimpleNamespace(bucket='test-bucket', call=Mock(side_effect=AssertionError('R2 must not be read')))
+        asyncio.run(run_next(self.factory, storage=storage, store=SimpleNamespace(), embedder=Mock()))
+        result = self.client.get(f"/api/admin/rag/jobs/{job['id']}").json()
+        self.assertEqual(result['status'], 'FAILED')
+        storage.call.assert_not_called()
