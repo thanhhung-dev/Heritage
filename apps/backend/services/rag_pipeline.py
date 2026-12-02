@@ -13,6 +13,7 @@ from apps.backend.core.r2 import knowledge_prefix, safe_name
 from apps.backend.models.knowledge import KnowledgeDocument
 from apps.backend.models.rag_pipeline import RagPipeline, ReindexJob
 from apps.backend.schemas.rag_pipeline import JobOut, PipelineCreate, PipelineOut, PipelineUpdate
+from apps.backend.services.review_gate import require_approved_revisions
 
 
 class PipelineService:
@@ -98,6 +99,7 @@ class PipelineService:
                 raise HTTPException(422, "Unsupported document format.")
             snapshots[doc.id] = {"revision": doc.revision, "etag": doc.etag,
                                  "bucket": doc.bucket, "object_key": doc.object_key}
+        await require_approved_revisions(self.db, documents)
         row = ReindexJob(
             pipeline_id=pipeline_id, pipeline_revision=pipeline.revision,
             config_snapshot=PipelineOut.model_validate(pipeline).model_dump(mode="json"),
