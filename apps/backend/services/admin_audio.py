@@ -123,7 +123,7 @@ class AudioService(SceneService):
         await self.db.commit()
         return result
 
-    async def replace(self, scene_id, data):
+    async def replace(self, scene_id, data, *, commit=True):
         await require_tables(self.db, 'admin_audit_event')
         scene = await self.locate(scene_id, lock=True)
         current = await self.state(scene_id)
@@ -146,5 +146,6 @@ class AudioService(SceneService):
         await self.db.flush()
         result = await self.state(scene_id)
         await record_event(self.db, self.actor_id, 'audio.replace', 'scene', scene_id, metadata={'track_count': len(data.tracks)})
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
         return result

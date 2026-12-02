@@ -129,16 +129,60 @@ class StudioService(SceneConfigService):
 
     async def save_explore(self, scene, data, settings):
         interactives, _ = await self.components(scene.id)
-        row = next((item for item in interactives if item.mode == 'free_explore'),None)
+        row = next((item for item in interactives if item.mode in {'free_explore','admin_disabled_explore'}),None)
         if data.enabled:
             if row is None:
                 row = Interactive(scene_id=scene.id,mode='free_explore')
                 self.db.add(row)
+            row.mode = 'free_explore'
             row.cam_pos,row.cam_target = data.spawn_pos.model_dump(),data.spawn_target.model_dump()
             minimum, maximum = data.min_bounds, data.max_bounds
-            row.explore_area = {'center':{axis:(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')},
-                'extents':{axis:(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')}}
+            row.explore_area = {'center':[(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')],
+                'extents':[(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')], 'rotation':[0,0,0,1]}
         elif row is not None:
             # Disable editor-created walking without deleting legacy interactions or highlights.
             row.mode = 'admin_disabled_explore'
         settings['exploreArea'] = data.model_dump()
+
+    async def save(self, scene_id, data):
+        from fastapi import HTTPException
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_scene_workspace','admin_audit_event')
+        scene = await self.locate(scene_id,lock=True)
+        workspace = await self.db.get(AdminSceneWorkspace,scene_id)
+        interactives,highlights = await self.components(scene_id)
+        if data.expected_signature != await self.signature(scene,workspace,interactives,highlights):
+            raise HTTPException(409,'Studio configuration changed. Reload before saving.')
+        if data.camera.mode == 'path':
+            assets = await self.assets(scene_id)
+            from apps.backend.core.assets import asset_policy
+            if not data.camera_path_url or not any(asset.format == 'glb' and data.camera_path_url in {
+                asset.file_url,asset_policy().resolve(asset.file_url)} for asset in assets):
+                raise HTTPException(422,'Select a registered GLB camera path belonging to this scene.')
+        for position,target in ((data.camera.start_pos,data.camera.start_target),(data.camera.end_pos,data.camera.end_target)):
+            if position == target: raise HTTPException(422,'Camera position must differ from target.')
+        scene.cam_start_pos,scene.cam_start_target = data.camera.start_pos.model_dump(),data.camera.start_target.model_dump()
+        scene.cam_zoom_pos,scene.cam_zoom_target = data.camera.end_pos.model_dump(),data.camera.end_target.model_dump()
+        scene.camera_path_url = data.camera_path_url if data.camera.mode == 'path' else None
+        scene.instant_move = data.instant_move
+        settings = dict(workspace.settings) if workspace else {}
+        settings['camera'] = data.camera.model_dump()
+        await self.save_environment(scene,data.environment,settings)
+        await self.save_explore(scene,data.exploreArea,settings)
+        await self.save_hotspots(scene,data.hotspots,settings)
+        if workspace is None:
+            workspace = AdminSceneWorkspace(scene_id=scene_id,version=1,settings=settings)
+            self.db.add(workspace)
+        else:
+            workspace.version += 1
+            workspace.settings = settings
+        if data.audio is not None:
+            audio = AudioService(self.db,self.actor_id)
+            try: await audio.replace(scene_id,data.audio,commit=False)
+            finally: audio.close()
+        await self.db.flush()
+        result = await self.state(scene_id)
+        await record_event(self.db,self.actor_id,'studio.update','scene',scene_id,
+            metadata={'version':workspace.version,'hotspot_count':len(data.hotspots)})
+        await self.commit()
+        return result
