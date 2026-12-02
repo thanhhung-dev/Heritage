@@ -5,8 +5,10 @@ import type {
   HeritageCamera,
   HeritageInteractiveHighlight,
   HeritageSkyPreset,
+  HeritageWater,
 } from "@/types/heritage";
 import { createEnvironment } from "./environment";
+import { createWater } from "./water";
 import { createModelLoader, type ModelProgress } from "./model-loader";
 import { tickTextureSharpen, textureSharpenActive } from "./progressive-ktx2";
 import { createCameraController } from "./camera-controller";
@@ -160,6 +162,10 @@ export function createTourEngine(
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   const environment = createEnvironment(scene, renderer);
+  const water = createWater(scene, {
+    linearFloat: renderer.extensions.has("OES_texture_float_linear"),
+    onChange: () => invalidate(), onError,
+  });
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -411,12 +417,13 @@ export function createTourEngine(
     // hình sau frame đầu vì vòng lặp này chỉ vẽ khi có gì đó thay đổi.
     const badgesAnimating = highlights.update(camera, delta);
     const cloudsMoved = environment.update(delta);
+    const waterMoved = water.update(delta);
 
     // `walkMoved` phải có mặt ở đây: khi đi bộ ta đã BỎ `controls.update()` nên
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || sharpening) {
+    if (cameraDriven || cameraChanged || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || sharpening) {
       renderer.render(scene, camera);
       tickTextureSharpen(renderer);
       needsRender = textureSharpenActive();
@@ -689,6 +696,10 @@ export function createTourEngine(
     /** Bầu trời + đèn + sương mù của cảnh hiện tại (preset `threeJS_skySet`). */
     setSky(preset: HeritageSkyPreset | null) {
       environment.apply(preset);
+      invalidate();
+    },
+    setWater(config: HeritageWater | null) {
+      water.apply(config);
       invalidate();
     },
     /**
@@ -1000,6 +1011,7 @@ export function createTourEngine(
       timedHighlights.dispose();
       boundary.dispose();
       environment.dispose();
+      water.dispose();
       controls.dispose();
       loader.dispose();
       renderer.dispose();

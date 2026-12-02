@@ -144,6 +144,7 @@ async def answer_as_companion(
                 and not is_social_turn(question) and not recall)
     if retrieve:
         if area and (destination := question_outside_area(question, area)):
+            log.info("companion_follow_up_skipped reason=out_of_scope")
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
                     "sources": [], "active_area_id": area_id, "reply_context": snapshot,
                     "follow_up_questions": [], "resolution_status": "resolved"}
@@ -308,13 +309,22 @@ async def answer_as_companion(
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
     spoken = visible_answer(answer.answer) if sources else answer.answer
-    if (fingerprint is not None and public_story and answer_cache is not None
-            and research_status == "not_needed" and cited_sources(answer)
-            and set(public_story.source_ids) <= set(answer.source_ids)
-            and len(answer.source_ids) <= 8 and all(len(sid) <= 200 for sid in answer.source_ids)):
-        await answer_cache.save(fingerprint, CachedAnswer(
-            version=1, answer=spoken, source_ids=answer.source_ids, sources=sources,
-        ))
+    questions = []
+    if area and sources and answer.answer_type == "answered":
+        timeout = min(12.0, suggestion_deadline - asyncio.get_running_loop().time())
+        log.info("companion_follow_up_started area_id=%s source_count=%d timeout_seconds=%.3f",
+                 area.id, len(sources), timeout)
+        questions = await propose_follow_ups(
+            question=question, answer=spoken, area=area,
+            focus=(reply_context.highlight_title or reply_context.scene_title) if reply_context else "",
+            dialogue=dialogue_turns(history), recent_suggestions=request.recent_suggestions,
+            evidence=evidence, generate=generate, generation_details=generation_details,
+            timeout=timeout,
+        )
+        log.info("companion_follow_up_completed selected_count=%d", len(questions))
+    else:
+        log.info("companion_follow_up_skipped reason=%s",
+                 "no_area" if not area else "no_sources" if not sources else "answer_not_answered")
     if any(source.get("source_type") == "web" for source in sources):
         spoken = f"{WEB_LABEL}\n\n{spoken}"
     return {

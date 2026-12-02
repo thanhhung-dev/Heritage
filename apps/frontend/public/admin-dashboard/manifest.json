@@ -1,0 +1,104 @@
+{
+  "fileKey": "hyZGcP7zvicYLg3O7X2E2F",
+  "nodeId": "991:439",
+  "sectionNodeId": "223:5324",
+  "readDate": "2026-12-01",
+  "assets": [
+    {
+      "file": "/knowledge-icons/library-ClipboardCheck.svg",
+      "source": "imgClipboardCheck",
+      "slot": "Pending review navigation, 13px centered in 16px slot",
+      "width": 13.0,
+      "height": 13.0,
+      "sha256_lf": "4bf520525e67cdfc871698037fa5bd5cd326fdc2c03c58e879f88861ca8466ee"
+    },
+    {
+      "file": "/knowledge-icons/library-Group.svg",
+      "source": "imgGroup",
+      "slot": "Logo alpha mask, 64px artwork scaled to 20px",
+      "width": 63.0277,
+      "height": 63.8539,
+      "sha256_lf": "61d96729af285ffb0390af5e38452cf51bf13a3c0261403be6bf38e8ad033594"
+    },
+    {
+      "file": "/knowledge-icons/library-Group1.svg",
+      "source": "imgGroup1",
+      "slot": "Heritage logo fill, native 64px scaled to 20px",
+      "width": 64.0,
+      "height": 64.0,
+      "sha256_lf": "20fdf13afb44adc6ab24404d55bfccc72dd7a0254b818c92543757ea0a96ae6e"
+    },
+    {
+      "file": "/knowledge-icons/library-CollapseSidebar.svg",
+      "source": "imgCollapseSidebar",
+      "slot": "App switcher collapse control",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "9282f8de08e650217b193821006ceeadddae64b1e9d2852ab45ea3362e56b7c1"
+    },
+    {
+      "file": "/admin-dashboard/search.svg",
+      "source": "imgSearchIcon",
+      "slot": "App switcher search control",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "ba28f9f42b8bb44d61fa64d2ff6076e65c5291d365940f28cb3a37506ab2ded2"
+    },
+    {
+      "file": "/admin-dashboard/dashboard.svg",
+      "source": "imgSvg",
+      "slot": "Dashboard navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "1c60a39b5fb127e7c0a99adfadcb4cd0a8a43e85686d49c94dee32d5921f9974"
+    },
+    {
+      "file": "/admin-dashboard/documents.svg",
+      "source": "imgSvg1",
+      "slot": "Document library navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "e9fba6b3a6b0e799d682e0e9ebb0544fca695edb03a3efe3995721e9687d1259"
+    },
+    {
+      "file": "/admin-dashboard/ingestion.svg",
+      "source": "imgSvg2",
+      "slot": "Ingestion navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "0cac99ab61500226a84fb4e9c1eca8e29bf7c8eba1994e4ec8e3e3ac6c7d0fc3"
+    },
+    {
+      "file": "/admin-dashboard/members.svg",
+      "source": "imgSvg3",
+      "slot": "Members navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "5ecf1316950a9c6c30b151e2a382ff0b343855a08031127145e1d5975b1998f5"
+    },
+    {
+      "file": "/admin-dashboard/activity.svg",
+      "source": "imgSvg4",
+      "slot": "Activity log and Account / Sign out navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "1176f14d3bb9759d9b76ad5e87eacd61e5cf75220519559e1452a73f34fd8b09"
+    },
+    {
+      "file": "/admin-dashboard/chat.svg",
+      "source": "imgSvg5",
+      "slot": "Back to Chat navigation",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "84f7aa57b1d0e7de7c9cb972199129079bb691a40d1b1c4f8e7c7ebb5bf92744"
+    },
+    {
+      "file": "/admin-dashboard/help.svg",
+      "source": "imgSvg6",
+      "slot": "Bottom right help control",
+      "width": 16.0,
+      "height": 16.0,
+      "sha256_lf": "2e827c5929c9137ab1f2ea7e1bd73fbeaf81778c2ec531877b499b6a235204c2"
+    }
+  ]
+}

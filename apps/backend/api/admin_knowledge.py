@@ -1,4 +1,4 @@
-"""Admin-only R2 knowledge administration with the existing local restriction."""
+"""Authenticated knowledge administration with an explicit browser origin boundary."""
 from __future__ import annotations
 
 import asyncio
@@ -19,14 +19,11 @@ from apps.backend.services.knowledge import KnowledgeService, document_out
 
 
 def local_only(request: Request):
-    if os.environ.get('APP_ENVIRONMENT', 'local') not in {'local', 'test'}:
-        raise HTTPException(403, 'API quản trị tài liệu chỉ hỗ trợ môi trường local/test.')
-    if (not request.client or request.client.host not in {'127.0.0.1', '::1'}
-            or request.url.hostname not in {'localhost', '127.0.0.1', '::1'}):
-        raise HTTPException(403, 'API quản trị tài liệu chỉ nhận kết nối loopback.')
+    # Kept as a compatibility dependency name. Identity is verified by
+    # require_admin; a deployed hostname must not reject its own Admin workspace.
     origin = request.headers.get('origin')
     if origin and origin not in [*cors_origins(), str(request.base_url).rstrip('/')]:
-        raise HTTPException(403, 'Origin không được phép gọi API quản trị local.')
+        raise HTTPException(403, 'Origin không được phép gọi API quản trị.')
 
 
 router = APIRouter(prefix='/admin', tags=['Admin knowledge'],
@@ -34,7 +31,7 @@ router = APIRouter(prefix='/admin', tags=['Admin knowledge'],
 
 
 def get_storage():
-    return R2Storage()
+    return R2Storage(bucket=os.environ.get('R2_KNOWLEDGE_BUCKET') or os.environ.get('R2_BUCKET'))
 
 
 async def get_db():

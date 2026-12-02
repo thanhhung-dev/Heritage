@@ -1,5 +1,5 @@
 """Admin RAG configuration and durable job APIs, separate from local file tools."""
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.rag_pipeline import (
-    JobOut, PipelineCreate, PipelineList, PipelineOut, PipelineUpdate, ReindexRequest,
+    JobList, JobOut, PipelineCreate, PipelineList, PipelineOut, PipelineUpdate, ReindexRequest,
 )
 from apps.backend.services.rag_pipeline import PipelineService
 
@@ -17,8 +17,8 @@ router = APIRouter(prefix="/api/admin/rag", tags=["Admin RAG"], dependencies=[De
                               503: {"description": "Database or configuration unavailable"}})
 
 
-def service(db: AsyncSession = Depends(get_auth_db)):
-    return PipelineService(db)
+def service(db: AsyncSession = Depends(get_auth_db), actor=Depends(require_admin)):
+    return PipelineService(db, int(actor['sub']))
 
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)
@@ -55,6 +55,18 @@ async def trigger_reindex(pipeline_id: UUID, data: ReindexRequest,
     return await svc.trigger(str(pipeline_id), [str(value) for value in data.document_ids], user["sub"])
 
 
+@router.get('/jobs', response_model=JobList)
+async def list_jobs(cursor: UUID | None = None, pipeline_id: UUID | None = None,
+                    status: Literal['PENDING', 'RUNNING', 'COMPLETED', 'FAILED'] | None = None,
+                    limit: int = Query(50, ge=1, le=100), svc: PipelineService = Depends(service)):
+    return await svc.jobs(str(cursor) if cursor else None, limit, str(pipeline_id) if pipeline_id else None, status)
+
+
 @router.get("/jobs/{job_id}", response_model=JobOut)
 async def get_job(job_id: UUID, svc: PipelineService = Depends(service)):
     return await svc.job(str(job_id))
+
+
+@router.post('/jobs/{job_id}/retry', response_model=JobOut, status_code=202)
+async def retry_job(job_id: UUID, actor=Depends(require_admin), svc: PipelineService = Depends(service)):
+    return await svc.retry(str(job_id), actor['sub'])

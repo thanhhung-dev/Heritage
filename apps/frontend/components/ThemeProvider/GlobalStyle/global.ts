@@ -94,6 +94,14 @@ const globalStyle = (token: Theme) => css`
     --auth-navigation-text: #ffb366;
 
     --admin-login-background: #ffffff;
+    --admin-workspace-background: #fbfbf8;
+    --admin-sidebar-background: #f8f7f3;
+    --admin-warning-background: #fff5eb;
+    --admin-warning-text: #663400;
+    --admin-success-background: #edf9f1;
+    --admin-success-text: #176337;
+    --admin-error-background: #fceef0;
+    --admin-preview-backdrop: rgba(0, 0, 0, 0.3);
     --admin-login-text: #121212;
     --admin-login-secondary: #414042;
     --admin-login-placeholder: #777777;

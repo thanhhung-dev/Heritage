@@ -1,0 +1,269 @@
+import hashlib
+import json
+from sqlalchemy import select
+from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.models.interactive import Interactive
+from apps.backend.models.interactive_highlight import InteractiveHighlight
+from apps.backend.models.heritage import Heritage
+from apps.backend.services.scene_config import SceneConfigService, CAMERA_COLUMNS
+from apps.backend.services.admin_audio import AudioService
+from apps.backend.services.admin_common import require_tables
+from apps.backend.services.admin_heritage import HeritageAdminService
+
+
+def vector(value, fallback=None):
+    fallback = fallback or {'x': 0, 'y': 0, 'z': 0}
+    if isinstance(value, dict): return {axis: value.get(axis, fallback[axis]) for axis in ('x','y','z')}
+    if isinstance(value, list) and len(value) == 3: return dict(zip(('x','y','z'),value))
+    return fallback
+
+
+class StudioService(SceneConfigService):
+    def __init__(self, db, actor_id):
+        super().__init__(db)
+        self.actor_id = actor_id
+
+    async def register_model(self,scene_id,data):
+        from fastapi import HTTPException
+        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.services.admin_audit import record_event
+        from apps.backend.schemas.heritage import ModelAssetOut
+        await require_tables(self.db,'admin_asset_upload','admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        ticket = await self.db.get(AdminAssetUpload,data.upload_id)
+        if ticket is None or ticket.actor_account_id != self.actor_id:
+            raise HTTPException(404,'Model upload not found.')
+        if ticket.purpose != 'model' or ticket.completed_at is None:
+            raise HTTPException(409,'Complete a verified model upload before registering it.')
+        existing = await self.db.scalar(select(ModelAsset).where(ModelAsset.scene_id==scene_id,ModelAsset.file_url==ticket.public_url))
+        if existing: return ModelAssetOut.model_validate(existing)
+        row = ModelAsset(scene_id=scene_id,file_url=ticket.public_url,format=ticket.filename.rsplit('.',1)[-1].lower(),
+            lod_level=data.lod_level,file_size_bytes=ticket.size_bytes)
+        self.db.add(row)
+        await self.db.flush()
+        await record_event(self.db,self.actor_id,'model.register','model_asset',row.id,metadata={'scene_id':scene_id})
+        result=ModelAssetOut.model_validate(row)
+        await self.commit()
+        return result
+
+    async def register_media(self,scene_id,data):
+        from fastapi import HTTPException
+        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.models.media_item import MediaItem
+        from apps.backend.schemas.heritage import MediaItemOut
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_asset_upload','admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        ticket=await self.db.get(AdminAssetUpload,data.upload_id)
+        if ticket is None or ticket.actor_account_id != self.actor_id: raise HTTPException(404,'Media upload not found.')
+        if ticket.completed_at is None or ticket.purpose not in {'image','video'}: raise HTTPException(409,'Complete a verified image or video upload first.')
+        row=await self.db.scalar(select(MediaItem).where(MediaItem.scene_id==scene_id,MediaItem.asset_url==ticket.public_url))
+        if row is None:
+            row=MediaItem(scene_id=scene_id,type=ticket.purpose,title=ticket.filename,asset_url=ticket.public_url,sort_order=0)
+            self.db.add(row)
+            await self.db.flush()
+            await record_event(self.db,self.actor_id,'scene.media_add','media_item',row.id,metadata={'scene_id':scene_id})
+        result=MediaItemOut.model_validate(row)
+        await self.commit()
+        return result
+
+    async def remove_media(self,scene_id,media_id):
+        from fastapi import HTTPException
+        from apps.backend.models.media_item import MediaItem
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_audit_event')
+        await self.locate(scene_id,lock=True)
+        row=await self.db.get(MediaItem,media_id)
+        if row is None or row.scene_id != scene_id: raise HTTPException(404,'Media not found in this scene.')
+        await self.db.delete(row)
+        await record_event(self.db,self.actor_id,'scene.media_remove','media_item',media_id,metadata={'scene_id':scene_id})
+        await self.commit()
+
+    async def components(self, scene_id):
+        interactives = list((await self.db.scalars(select(Interactive).where(Interactive.scene_id == scene_id).order_by(Interactive.id))).all())
+        highlights = list((await self.db.scalars(select(InteractiveHighlight).join(Interactive).where(
+            Interactive.scene_id == scene_id).order_by(InteractiveHighlight.sort_order, InteractiveHighlight.id))).all())
+        return interactives, highlights
+
+    async def signature(self, scene, workspace, interactives, highlights):
+        value = {'scene': {key: getattr(scene,key) for key in ('title','description','sequence','sky_preset_id','use_interior_model','use_ambient_audio_alt', *CAMERA_COLUMNS.values())},
+            'version': workspace.version if workspace else 0,
+            'interactive': [{col.name:getattr(row,col.name) for col in Interactive.__table__.columns if col.name != 'created_at'} for row in interactives],
+            'highlights': [{col.name:getattr(row,col.name) for col in InteractiveHighlight.__table__.columns if col.name != 'created_at'} for row in highlights]}
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    async def state(self, scene_id):
+        await require_tables(self.db, 'admin_scene_workspace')
+        scene = await self.locate(scene_id)
+        workspace = await self.db.get(AdminSceneWorkspace, scene_id)
+        settings = workspace.settings if workspace else {}
+        interactives, highlights = await self.components(scene_id)
+        config = await self.output(scene)
+        camera = dict(settings.get('camera') or {'duration_sec':12,'easing':'easeInOut','fov':45,'loop':False,'keyframes':[]})
+        camera.update(mode='path' if scene.camera_path_url else 'ab', start_pos=vector(scene.cam_start_pos),
+            start_target=vector(scene.cam_start_target),end_pos=vector(scene.cam_zoom_pos),end_target=vector(scene.cam_zoom_target))
+        environment = settings.get('environment') or {'sky_preset':'morning_hue','hdri_url':'',
+            'sun_elevation':config.sky.elevation if config.sky and config.sky.elevation is not None else 45,
+            'sun_azimuth':config.sky.azimuth if config.sky and config.sky.azimuth is not None else 0,
+            'exposure':config.sky.exposure if config.sky and config.sky.exposure is not None else 1,
+            'ambient_intensity':1,'fog_enabled':False,'fog_color':'#ffffff','fog_near':1,'fog_far':1000}
+        explore = settings.get('exploreArea') or {'enabled':False,'mode':'orbit','min_bounds':{'x':-10,'y':-10,'z':-10},
+            'max_bounds':{'x':10,'y':10,'z':10},'spawn_pos':vector(None),'spawn_target':vector(None),
+            'min_distance':0,'max_distance':100,'max_polar_deg':90,'collision_enabled':False}
+        if 'exploreArea' not in settings:
+            legacy = next((row for row in interactives if row.mode == 'free_explore'),None)
+            if legacy is not None:
+                explore.update(enabled=True,mode='walk',spawn_pos=vector(legacy.cam_pos),spawn_target=vector(legacy.cam_target))
+                area = legacy.explore_area if isinstance(legacy.explore_area,dict) else {}
+                center,extents = area.get('center'),area.get('extents')
+                if isinstance(center,list) and isinstance(extents,list) and len(center)==len(extents)==3:
+                    explore['min_bounds']=dict(zip(('x','y','z'),[c-e for c,e in zip(center,extents)]))
+                    explore['max_bounds']=dict(zip(('x','y','z'),[c+e for c,e in zip(center,extents)]))
+        extras = settings.get('hotspot_extras', {})
+        from apps.backend.core.assets import asset_policy
+        policy = asset_policy()
+        hotspots = []
+        for row in highlights:
+            extra = extras.get(str(row.id), {})
+            hotspots.append({'id':row.id,'scene_id':scene_id,'interactive_id':row.interactive_id,
+                'title':row.popup_title or f'Hotspot {row.id}','category':extra.get('category','artifact'),
+                'popup_text':row.popup_text or '', 'artifact_key':row.artifact_key or '',
+                'pin_pos':vector(row.lens_pos),'cam_pos':vector(row.cam_pos),'cam_target':vector(row.cam_target),
+                'media_url':policy.resolve(row.media_url) or '', 'audio_url':policy.resolve(row.audio_url) or '',
+                'sort_order':row.sort_order,'visible':extra.get('visible',True),'signature':f'hs-{row.id}'})
+        heritage = await self.db.get(Heritage, scene.heritage_id)
+        return {'scene': {'id':scene.id,'heritage_id':scene.heritage_id,'sequence':scene.sequence,'title':scene.title,
+                'description':scene.description,'instant_move':scene.instant_move,'camera_path_url':config.camera.path_url},
+            'heritage': (await HeritageAdminService(self.db, self.actor_id).output(heritage)).model_dump(mode='json'),
+            'signature': await self.signature(scene,workspace,interactives,highlights),
+            'camera':camera,'environment':environment,'exploreArea':explore,'hotspots':hotspots,
+            'audio':(await AudioService(self.db,self.actor_id).state(scene_id)).model_dump(mode='json'),
+            'models':[model.model_dump(mode='json') for model in config.models]}
+
+    async def save_hotspots(self, scene, data, settings):
+        from fastapi import HTTPException
+        from apps.backend.core.assets import asset_policy
+        interactives, current = await self.components(scene.id)
+        rows = {row.id: row for row in current}
+        existing = [item.id for item in data if item.id > 0]
+        if len(existing) != len(set(existing)) or not set(existing) <= set(rows):
+            raise HTTPException(422, 'Hotspot identifiers must belong to this scene and appear once.')
+        if any(item.scene_id != scene.id for item in data):
+            raise HTTPException(422, 'Every hotspot must belong to this scene.')
+        policy = asset_policy()
+        for item in data:
+            for url in (item.media_url,item.audio_url):
+                if url and policy.resolve(url) is None: raise HTTPException(422, 'Hotspot asset host is not allowed.')
+        parent = next((row for row in interactives if row.mode in {'standard','highlight'}),None)
+        if data and parent is None:
+            parent = Interactive(scene_id=scene.id, mode='standard')
+            self.db.add(parent)
+            await self.db.flush()
+        hidden_parent = next((row for row in interactives if row.mode == 'admin_hidden_highlight'),None)
+        extras = {}
+        for item in data:
+            row = rows.get(item.id) if item.id > 0 else InteractiveHighlight(interactive_id=parent.id)
+            if not item.visible:
+                if hidden_parent is None:
+                    hidden_parent = Interactive(scene_id=scene.id,mode='admin_hidden_highlight')
+                    self.db.add(hidden_parent)
+                    await self.db.flush()
+                row.interactive_id = hidden_parent.id
+            elif item.id <= 0 or row.interactive_id == (hidden_parent.id if hidden_parent else None):
+                row.interactive_id = parent.id
+            row.popup_title, row.popup_text, row.artifact_key = item.title,item.popup_text,item.artifact_key or None
+            row.media_url,row.audio_url = item.media_url or None,item.audio_url or None
+            row.lens_pos,row.cam_pos,row.cam_target = item.pin_pos.model_dump(),item.cam_pos.model_dump(),item.cam_target.model_dump()
+            row.sort_order = item.sort_order
+            if item.id <= 0: self.db.add(row)
+            await self.db.flush()
+            extras[str(row.id)] = {'category':item.category,'visible':item.visible}
+        for identifier,row in rows.items():
+            if identifier not in existing: await self.db.delete(row)
+        settings['hotspot_extras'] = extras
+
+    async def save_environment(self, scene, data, settings):
+        from uuid import uuid4
+        from apps.backend.models.sky_preset import SkyPreset
+        from apps.backend.core.assets import asset_policy
+        from fastapi import HTTPException
+        if data.hdri_url and asset_policy().resolve(data.hdri_url) is None:
+            raise HTTPException(422, 'Environment asset host is not allowed.')
+        # A preset can be shared by many scenes. Never change another scene's lighting.
+        previous = settings.get('environment')
+        if previous != data.model_dump():
+            original=await self.db.get(SkyPreset,scene.sky_preset_id) if scene.sky_preset_id else None
+            inherited={column.name:getattr(original,column.name) for column in SkyPreset.__table__.columns
+                if column.name not in {'id','name','created_at','elevation','azimuth','exposure','light_settings'}} if original else {}
+            lights=dict(original.light_settings or {}) if original else {}
+            lights['hemi']={**lights.get('hemi',{}),'intensity':data.ambient_intensity}
+            lights['fog']={**lights.get('fog',{}),'color':data.fog_color,'density':2/data.fog_far if data.fog_enabled else 0}
+            sky = SkyPreset(name=f'admin-scene-{scene.id}-{uuid4()}', elevation=data.sun_elevation,
+                azimuth=data.sun_azimuth,exposure=data.exposure,
+                light_settings=lights,**inherited)
+            self.db.add(sky)
+            await self.db.flush()
+            scene.sky_preset_id = sky.id
+        settings['environment'] = data.model_dump()
+
+    async def save_explore(self, scene, data, settings):
+        interactives, _ = await self.components(scene.id)
+        row = next((item for item in interactives if item.mode in {'free_explore','admin_disabled_explore'}),None)
+        if data.enabled:
+            if row is None:
+                row = Interactive(scene_id=scene.id,mode='free_explore')
+                self.db.add(row)
+            row.mode = 'free_explore'
+            row.cam_pos,row.cam_target = data.spawn_pos.model_dump(),data.spawn_target.model_dump()
+            minimum, maximum = data.min_bounds, data.max_bounds
+            previous_area=row.explore_area if isinstance(row.explore_area,dict) else {}
+            row.explore_area = {'center':[(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')],
+                'extents':[(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')], 'rotation':previous_area.get('rotation',[0,0,0,1])}
+        elif row is not None:
+            # Disable editor-created walking without deleting legacy interactions or highlights.
+            row.mode = 'admin_disabled_explore'
+        settings['exploreArea'] = data.model_dump()
+
+    async def save(self, scene_id, data):
+        from fastapi import HTTPException
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db,'admin_scene_workspace','admin_audit_event')
+        scene = await self.locate(scene_id,lock=True)
+        workspace = await self.db.get(AdminSceneWorkspace,scene_id)
+        interactives,highlights = await self.components(scene_id)
+        if data.expected_signature != await self.signature(scene,workspace,interactives,highlights):
+            raise HTTPException(409,'Studio configuration changed. Reload before saving.')
+        if data.camera.mode == 'path':
+            assets = await self.assets(scene_id)
+            from apps.backend.core.assets import asset_policy
+            if not data.camera_path_url or not any(asset.format == 'glb' and data.camera_path_url in {
+                asset.file_url,asset_policy().resolve(asset.file_url)} for asset in assets):
+                raise HTTPException(422,'Select a registered GLB camera path belonging to this scene.')
+        for position,target in ((data.camera.start_pos,data.camera.start_target),(data.camera.end_pos,data.camera.end_target)):
+            if position == target: raise HTTPException(422,'Camera position must differ from target.')
+        scene.cam_start_pos,scene.cam_start_target = data.camera.start_pos.model_dump(),data.camera.start_target.model_dump()
+        scene.cam_zoom_pos,scene.cam_zoom_target = data.camera.end_pos.model_dump(),data.camera.end_target.model_dump()
+        scene.camera_path_url = data.camera_path_url if data.camera.mode == 'path' else None
+        scene.instant_move = data.instant_move
+        settings = dict(workspace.settings) if workspace else {}
+        settings['camera'] = data.camera.model_dump()
+        await self.save_environment(scene,data.environment,settings)
+        await self.save_explore(scene,data.exploreArea,settings)
+        await self.save_hotspots(scene,data.hotspots,settings)
+        if workspace is None:
+            workspace = AdminSceneWorkspace(scene_id=scene_id,version=1,settings=settings)
+            self.db.add(workspace)
+        else:
+            workspace.version += 1
+            workspace.settings = settings
+        if data.audio is not None:
+            audio = AudioService(self.db,self.actor_id)
+            try: await audio.replace(scene_id,data.audio,commit=False)
+            finally: audio.close()
+        await self.db.flush()
+        result = await self.state(scene_id)
+        await record_event(self.db,self.actor_id,'studio.update','scene',scene_id,
+            metadata={'version':workspace.version,'hotspot_count':len(data.hotspots)})
+        await self.commit()
+        return result

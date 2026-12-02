@@ -32,7 +32,7 @@ class SceneApiTests(unittest.TestCase):
                     "sequence INTEGER NOT NULL CHECK(sequence>=-1), title TEXT NOT NULL, description TEXT, "
                     "sky_preset_id INTEGER REFERENCES sky_preset(id), camera_node_name TEXT, cam_start_pos JSON, "
                     "cam_start_target JSON, cam_zoom_pos JSON, cam_zoom_target JSON, camera_path_url TEXT, "
-                    "instant_move BOOLEAN NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                    "instant_move BOOLEAN NOT NULL DEFAULT 0, use_interior_model BOOLEAN NOT NULL DEFAULT 0, use_ambient_audio_alt BOOLEAN NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
                     "UNIQUE(heritage_id,sequence))",
                     "CREATE TABLE model_asset(id INTEGER PRIMARY KEY, scene_id INTEGER NOT NULL REFERENCES scene(id) "
                     "ON DELETE CASCADE, file_url TEXT, format TEXT DEFAULT 'glb', lod_level INTEGER DEFAULT 0, "

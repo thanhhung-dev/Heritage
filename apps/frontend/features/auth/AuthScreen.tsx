@@ -30,7 +30,7 @@ export function AuthScreen({ mode }: { mode: AuthMode }) {
             </h1>
             <div className={styles.cardBody}>
               {signIn ? <SignInForm /> : <SignUpForm />}
-              <SocialAuthButtons />
+              <SocialAuthButtons showAdminSwitch={signIn} />
               <div className={styles.footer}>
                 {!signIn ? (
                   <p className={styles.policies}>

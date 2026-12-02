@@ -1,0 +1,18 @@
+{
+  "LICENSE": "9dba5e6d28b28fafc4168165b23b3bd4666eaa317658a8b543114e0c575270cd",
+  "README.md": "60159f47e9dbd9b46185cc19bfa30ad35a9b7d60545a8af7d1bc56804f22e800",
+  "package.json": "fde43e277a16667efd0e1d89bb25b006bd719c62b8f3374a22d01c889dfb6fcf",
+  "src/presets.js": "128e2410ececfc5822a8fc65157ee85eaaeb6a31468220bdbcf6f40d664c5704",
+  "src/index.js": "99c319d0cf17578239185240cadc4ff6a40decc8a6df029e6ee9fa1b98d14fa4",
+  "src/quality.js": "9d1db51ffb6eafc5e658c1c1c77d4b88c8f4fc15d878c008594e060a80ee38cf",
+  "src/core/fft.js": "f4c2feafc1217137be611b9d23cbf9b3be608339e05cc73c98f62b2c87eace76",
+  "src/core/cascade.js": "a4de8b5f17ee20b2c8d5fe257ec29563e6918ff4e5133c83e96354a3c3456f7f",
+  "src/core/ocean.js": "d9e33832cb397e97dad1ad9bc3b0b9dfefc65300ffcefa7c9bbb1e6ffe52a425",
+  "src/core/spectrum.js": "388ea96768def7f81ee97a2be836c607a7853ca105e5a71b95245b9fd4a2d989",
+  "src/geometry/oceanPlane.js": "98ae3953bfebefa8deda5f449aa17198f2809dfe6d86d442b66c11a8609390f4",
+  "src/physics/buoyancy.js": "46b2938540b3e7209c8113acc5da21bb7cb0ec180ad4d6f3c4fc68461d863fc0",
+  "src/material/oceanFloor.js": "e0ad94145adcf2313a325eaf36c37553902169a985dacde2414ed2682eac9c9f",
+  "src/material/sky.js": "d77f9ecc96e74eb944dcebf2873d24f8485a268e941a7ddc2232928b4770ffa7",
+  "src/material/waterMaterial.js": "ec28a14a880b1e9383caaca39248e6da44ed9a3165885e5a48b280c011fc78e2",
+  "src/material/noise.js": "6025f695aa910272f497bb9cef041f70c84544847222b7e114c256d5af2a7fb5"
+}
