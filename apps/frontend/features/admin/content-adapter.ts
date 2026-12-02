@@ -1,3 +1,5 @@
+import { studioClient } from './heritages/studio-client';
+import type { VoiceChoice } from './heritages/audio-client';
 import { adminApi, jsonBody, queryString } from './api';
 import { heritageAdminClient } from './heritages/client';
 import type {
@@ -481,6 +483,10 @@ export const INITIAL_MOCK_SCENES: Record<number, TourSceneItem[]> = {
 };
 
 export interface StudioSceneBundle {
+  studio_signature?: string;
+  audio_signature?: string;
+  voices?: VoiceChoice[];
+  models?: { id: number; file_url: string; format: string; file_size_bytes: number | null }[];
   camera: StudioCameraConfig;
   environment: StudioEnvironmentConfig;
   exploreArea: StudioExploreAreaConfig;
@@ -1291,209 +1297,46 @@ export async function loadStudioSceneBundle(
   bundle: StudioSceneBundle;
   source: DataSourceMode;
 }> {
-  const savedBundles = readLocal<Record<number, StudioSceneBundle>>(STORAGE_KEY_STUDIO, {});
-  const baseBundle = savedBundles[sceneId] ?? createDefaultStudioBundle(sceneId);
-
-  try {
-    const [config3d, publicHeritages, adminHighlights] = await Promise.all([
-      heritageAdminClient.getScene3dConfig(sceneId).catch(() => null),
-      heritageAdminClient.listPublicHeritages(),
-      heritageAdminClient.listHighlights(sceneId).catch(() => []),
-    ]);
-
-    let matchedHeritage: PublicHeritageOut | undefined;
-    let matchedContent: PublicHeritageContentOut | null = null;
-    let matchedSceneDetail: PublicSceneDetailOut | undefined;
-
-    if (config3d) {
-      matchedHeritage = publicHeritages.find(h => h.id === config3d.heritage_id);
-      if (matchedHeritage) {
-        matchedContent = await heritageAdminClient.getHeritageContent(matchedHeritage.slug).catch(() => null);
-        matchedSceneDetail = matchedContent?.scenes.find(s => s.id === sceneId) ??
-          (matchedContent?.overview?.id === sceneId ? matchedContent.overview : undefined);
-      }
-    } else {
-      for (const h of publicHeritages) {
-        const content = await heritageAdminClient.getHeritageContent(h.slug).catch(() => null);
-        const found = content?.scenes.find(s => s.id === sceneId) ??
-          (content?.overview?.id === sceneId ? content.overview : undefined);
-        if (found) {
-          matchedHeritage = h;
-          matchedContent = content;
-          matchedSceneDetail = found;
-          break;
-        }
-      }
-    }
-
-    if (matchedHeritage) {
-      const heritageItem = mapPublicHeritage(matchedHeritage);
-      const camSource = config3d?.camera ?? matchedSceneDetail?.camera ?? null;
-      const cameraConfig: StudioCameraConfig = {
-        ...baseBundle.camera,
-        mode: camSource?.path_url ? 'path' : 'ab',
-        start_pos: toVec3(camSource?.start_position, baseBundle.camera.start_pos),
-        start_target: toVec3(camSource?.start_target, baseBundle.camera.start_target),
-        end_pos: toVec3(camSource?.zoom_position, baseBundle.camera.end_pos),
-        end_target: toVec3(camSource?.zoom_target, baseBundle.camera.end_target),
-      };
-
-      const skySource = config3d?.sky ?? matchedSceneDetail?.sky ?? null;
-      const environmentConfig: StudioEnvironmentConfig = skySource
-        ? {
-            ...baseBundle.environment,
-            sun_elevation: skySource.elevation ?? baseBundle.environment.sun_elevation,
-            sun_azimuth: skySource.azimuth ?? baseBundle.environment.sun_azimuth,
-            exposure: skySource.exposure ?? baseBundle.environment.exposure,
-          }
-        : baseBundle.environment;
-
-      const interactives = extractInteractives(matchedSceneDetail);
-      const highlightKeyById = new Map(adminHighlights.map(item => [item.id, item.artifact_key]));
-      const mappedHotspots: StudioHotspotItem[] = [];
-      for (const inter of interactives) {
-        for (const hs of inter.highlights ?? []) {
-          mappedHotspots.push({
-            id: hs.id,
-            scene_id: sceneId,
-            interactive_id: inter.id,
-            title: hs.popup_title || `Hotspot ${hs.id}`,
-            category: 'architecture',
-            popup_text: hs.popup_text || '',
-            artifact_key: highlightKeyById.get(hs.id) ?? `hotspot-${hs.id}`,
-            pin_pos: toVec3(hs.lens_pos, { x: 0, y: 1.5, z: 0 }),
-            cam_pos: toVec3(hs.cam_pos, { x: 1.5, y: 2.5, z: -3.5 }),
-            cam_target: toVec3(hs.cam_target, { x: 0, y: 1.5, z: 0 }),
-            media_url: hs.media_url ?? '',
-            audio_url: hs.audio_url ?? '',
-            sort_order: hs.sort_order ?? mappedHotspots.length + 1,
-            visible: true,
-            signature: `hs-${hs.id}`,
-          });
-        }
-      }
-
-      const mappedAudioTracks: AudioTrackItem[] = [];
-      for (const clip of matchedSceneDetail?.voice_clips ?? []) {
-        const vttText = clip.captions_url ? await heritageAdminClient.fetchVttText(clip.captions_url) : null;
-        const parsedCues = vttText ? parseVttToCues(vttText) : [];
-        const maxEnd = parsedCues.reduce((m, c) => Math.max(m, c.end_sec), 30);
-        mappedAudioTracks.push({
-          id: clip.id,
-          scene_id: sceneId,
-          voice_id: clip.voice?.id ?? 1,
-          narrator_name: clip.voice?.name ? `${clip.voice.name} · ${clip.voice.title ?? 'VI'}` : `Track ${clip.id}`,
-          language: 'vi',
-          audio_url: clip.audio_url ?? '',
-          captions_url: clip.captions_url ?? '',
-          duration_sec: Math.ceil(maxEnd),
-          volume: 85,
-          bubble_text: clip.bubble_text ?? '',
-          sort_order: clip.sort_order,
-          cues: parsedCues.length ? parsedCues : baseBundle.audioTracks[0]?.cues ?? [],
-          signature: `vc-${clip.id}`,
-        });
-      }
-
-      const sceneRow = matchedSceneDetail
-        ? mapDetailToTourScene(
-            matchedHeritage.id,
-            {
-              id: matchedSceneDetail.id,
-              sequence: matchedSceneDetail.sequence,
-              title: matchedSceneDetail.title,
-              description: matchedSceneDetail.description,
-            },
-            matchedSceneDetail,
-            Boolean(matchedHeritage.exterior_model_url || matchedHeritage.metaverse_model_url || (config3d?.models.length ?? 0) > 0),
-          )
-        : {
-            ...INITIAL_MOCK_SCENES[1][0],
-            id: sceneId,
-            heritage_id: matchedHeritage.id,
-          };
-
-      return {
-        scene: sceneRow,
-        heritage: heritageItem,
-        bundle: {
-          ...baseBundle,
-          camera: cameraConfig,
-          environment: environmentConfig,
-          hotspots: mappedHotspots.length ? mappedHotspots : baseBundle.hotspots,
-          audioTracks: mappedAudioTracks.length ? mappedAudioTracks : baseBundle.audioTracks,
-        },
-        source: 'api',
-      };
-    }
-  } catch {
-    // Fall back to local draft workspace below when API is unreachable
-  }
-
-  const heritages = readLocal<HeritageAdminItem[]>(STORAGE_KEY_HERITAGES, INITIAL_MOCK_HERITAGES);
-  const scenesMap = readLocal<Record<number, TourSceneItem[]>>(STORAGE_KEY_SCENES, INITIAL_MOCK_SCENES);
-  for (const [hid, list] of Object.entries(scenesMap)) {
-    const found = list.find(s => s.id === sceneId);
-    if (found) {
-      const heritage = heritages.find(h => h.id === Number(hid)) ?? heritages[0];
-      return { scene: found, heritage, bundle: baseBundle, source: 'mock' };
-    }
-  }
-  const fallbackHeritage = heritages[0] ?? INITIAL_MOCK_HERITAGES[0];
-  const fallbackScene: TourSceneItem = {
-    ...INITIAL_MOCK_SCENES[1][0],
-    id: sceneId,
-    heritage_id: fallbackHeritage.id,
-  };
-  return { scene: fallbackScene, heritage: fallbackHeritage, bundle: baseBundle, source: 'mock' };
+  const state = await studioClient.get(sceneId);
+  const audioTracks: AudioTrackItem[] = await Promise.all(state.audio.tracks.map(async clip => {
+    const text = clip.captions_url ? await heritageAdminClient.fetchVttText(clip.captions_url) : null;
+    if (clip.captions_url && text === null) throw new Error('Existing captions could not be loaded. Retry before editing.');
+    const cues = text ? parseVttToCues(text) : [];
+    return { id: clip.id, scene_id: sceneId, voice_id: clip.voice_id, narrator_name: clip.voice.name,
+      language: 'vi' as const, audio_url: clip.audio_url ?? '', captions_url: clip.captions_url ?? '',
+      duration_sec: Math.max(30, ...cues.map(cue => cue.end_sec)), volume: 85, bubble_text: clip.bubble_text ?? '',
+      sort_order: clip.sort_order, cues, signature: clip.signature };
+  }));
+  const hasModel = Boolean(state.models.length || state.heritage.exterior_model_url || state.heritage.interior_model_url);
+  return { source: 'api', heritage: mapPublicHeritage(state.heritage), scene: {
+    ...state.scene, description: state.scene.description ?? '', code: state.scene.sequence < 0 ? 'OV' : `S${state.scene.sequence + 1}`,
+    duration_seconds: state.camera.duration_sec, camera_mode: state.camera.mode, has_model: hasModel,
+    hotspot_count: state.hotspots.length, audio_ready: audioTracks.some(track => Boolean(track.audio_url)),
+    transcript_cue_count: audioTracks.reduce((sum,track) => sum + track.cues.length,0),
+    status: hasModel ? 'ready' : 'draft', signature: state.signature,
+  }, bundle: { camera: state.camera, environment: state.environment, exploreArea: state.exploreArea,
+    hotspots: state.hotspots, audioTracks, studio_signature: state.signature, audio_signature: state.audio.signature,
+    voices: state.audio.voices, models: state.models } };
 }
 
 export async function saveStudioSceneBundle(
   sceneId: number,
   bundle: StudioSceneBundle,
   options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null },
-): Promise<{ source: DataSourceMode; warning?: string }> {
-  const savedBundles = readLocal<Record<number, StudioSceneBundle>>(STORAGE_KEY_STUDIO, {});
-  writeLocal(STORAGE_KEY_STUDIO, { ...savedBundles, [sceneId]: bundle });
-
-  try {
-    const startPos: [number, number, number] = [
-      bundle.camera.start_pos.x,
-      bundle.camera.start_pos.y,
-      bundle.camera.start_pos.z,
-    ];
-    const startTarget: [number, number, number] = [
-      bundle.camera.start_target.x,
-      bundle.camera.start_target.y,
-      bundle.camera.start_target.z,
-    ];
-    const endPos: [number, number, number] = [
-      bundle.camera.end_pos.x,
-      bundle.camera.end_pos.y,
-      bundle.camera.end_pos.z,
-    ];
-    const endTarget: [number, number, number] = [
-      bundle.camera.end_target.x,
-      bundle.camera.end_target.y,
-      bundle.camera.end_target.z,
-    ];
-
-    await heritageAdminClient.saveScene3dConfig(sceneId, {
-      camera: {
-        start_position: startPos,
-        start_target: startTarget,
-        zoom_position: endPos,
-        zoom_target: endTarget,
-        path_url: options?.cameraPathUrl ?? null,
-        instant_move: options?.instantMove ?? false,
-      },
-      sky_preset_id: options?.skyPresetId ?? null,
-    });
-    return { source: 'api' };
-  } catch (error) {
-    return {
-      source: 'mock',
-      warning: error instanceof Error ? error.message : 'Saved locally; 3d-config API update did not complete.',
-    };
-  }
+): Promise<{ source: DataSourceMode; warning?: string; signature?: string }> {
+  if (!bundle.studio_signature || !bundle.audio_signature) throw new Error('Reload the scene before saving.');
+  const stamp = (seconds: number) => {
+    const ms = Math.round(seconds * 1000);
+    return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;
+  };
+  const state = await studioClient.save(sceneId, { expected_signature: bundle.studio_signature,
+    camera: bundle.camera, environment: bundle.environment, exploreArea: bundle.exploreArea, hotspots: bundle.hotspots,
+    camera_path_url: options?.cameraPathUrl ?? null, instant_move: options?.instantMove ?? false,
+    audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
+      id: track.id > 0 ? track.id : null, voice_id: track.voice_id, audio_url: track.audio_url || null,
+      captions_url: track.captions_url || null, bubble_text: track.bubble_text || null, sort_order: track.sort_order,
+      vtt_content: ['WEBVTT', '', ...track.cues.flatMap((cue,index) => [String(index+1), `${stamp(cue.start_sec)} --> ${stamp(cue.end_sec)}`, cue.text_vi, ''])].join('\n'),
+    })) },
+  });
+  return { source: 'api', signature: state.signature };
 }
