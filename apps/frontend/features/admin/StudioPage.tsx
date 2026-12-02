@@ -143,7 +143,7 @@ export default function StudioPage() {
     activeModule === 'environment' ||
     activeModule === 'explore';
 
-  const iframeUrl = `/content/${encodeURIComponent(heritage.slug)}/s${scene.sequence + 1}?edit=cinematic`;
+  const iframeUrl = `/content/${encodeURIComponent(heritage.slug)}/s${scene.sequence + 1}?adminPreviewScene=${scene.id}`;
 
   const moduleTitleMap: Record<TopStudioModule, string> = {
     camera_ab: 'Camera A → B',

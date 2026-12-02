@@ -12,6 +12,8 @@ import SceneSurface from "@/features/tour/SceneSurface";
 import HeritageCanvas from "@/features/tour/three/HeritageCanvas";
 import type { TourEngine } from "@/features/tour/three/tour-engine";
 import { TEST_TOUR } from "@/features/tour/tour-data";
+import { adminApi } from '@/features/admin/api';
+import type { TourContent } from '@/lib/heritage';
 import { ApiError } from "@/config/api";
 import { fetchTourContent, resolveSceneByKey, sceneKeys, type TourPlayback } from "@/lib/heritage";
 import { isInteractivePath } from "@/lib/tour-routes";
@@ -64,6 +66,7 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
   const search = useSearchParams();
   const editingScene = process.env.NODE_ENV === "development" && search.get("dev") === "scene" && !!params.sceneKey;
   const slug = params.slug;
+  const previewScene = search.get("adminPreviewScene");
   // `/content/{slug}/{sceneKey}/int` ⇒ đang ở chế độ điểm tương tác. Layout là nơi
   // biết URL, nên nó quyết định; `HeritageViewer` và `useTourPlayer` chỉ tiêu thụ
   // cờ này, không tự đoán lại từ pathname.
@@ -135,7 +138,10 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
     if (fixture) return;
     let cancelled = false;
 
-    fetchTourContent(slug)
+    const load = previewScene && /^[1-9]\d*$/.test(previewScene)
+      ? adminApi<TourContent>(`/scenes/${previewScene}/preview`)
+      : fetchTourContent(slug);
+    load
       .then((tour) => {
         if (cancelled) return;
         const next = tour?.payload;
@@ -174,7 +180,7 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [slug, fixture]);
+  }, [slug, fixture, previewScene]);
 
   if (!payload) {
     // Lỗi thật (404 / backend chết) mới được phép có màn riêng.
