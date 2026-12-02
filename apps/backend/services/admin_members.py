@@ -110,9 +110,11 @@ class Members:
         if self.db.get_bind().dialect.name == 'postgresql':
             await self.db.execute(text('SELECT pg_advisory_xact_lock(72749165)'))
 
-    async def save(self, account: AdminAccount) -> MemberOut:
+    async def save(self, account: AdminAccount, action='member.update', metadata=None) -> MemberOut:
         try:
             await self.db.flush()
+            from apps.backend.services.admin_audit import record_if_installed
+            await record_if_installed(self.db,self.actor_id,action,'account',account.id,metadata)
             await self.db.commit()
         except IntegrityError:
             await self.db.rollback()
@@ -145,7 +147,7 @@ class Members:
                 raise HTTPException(409, 'This email or username is already in use.') from None
             self.db.add(MemberWorkspace(account_id=account.id, full_name=data.full_name, setup_required=bool(data.send_setup_email)))
             await self.replace_grants(account.id, data.library_scopes)
-        member = await self.save(account)
+        member = await self.save(account,'member.create',{'role_id':data.role_id,'setup_required':bool(data.send_setup_email)})
         email_status = 'not_requested'
         if data.send_setup_email:
             email_status = await deliver_setup_email(self.db, account, data.full_name)
@@ -170,6 +172,9 @@ class Members:
         if workspace is None or not workspace.setup_required:
             raise HTTPException(409, 'This account has already completed password setup.')
         email_status = await deliver_setup_email(self.db, account, workspace.full_name)
+        from apps.backend.services.admin_audit import record_if_installed
+        await record_if_installed(self.db,self.actor_id,'member.setup_email','account',identifier,{'delivery_status':email_status})
+        await self.db.commit()
         return SetupEmailOut(status=email_status)
 
     async def patch(self, identifier: int, data: MemberPatch) -> MemberOut:
@@ -227,4 +232,4 @@ class Members:
             account.token_version += 1
         account.updated_at = datetime.now(timezone.utc)
         account.updated_by = str(self.actor_id)
-        return await self.save(account)
+        return await self.save(account,metadata={'changed_fields':sorted(data.model_fields_set - {'expected_updated_at'}), 'sessions_invalidated':invalidate})
