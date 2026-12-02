@@ -27,7 +27,7 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
   );
 
   useEffect(() => {
-    if (!active) {
+    if (!active || active.id <= 0) {
       setPassages([]);
       return;
     }
@@ -44,25 +44,11 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
     return () => {
       mounted = false;
     };
-  }, [active]);
-
-  async function saveArtifactKeyToApi() {
-    if (!active || keyInvalid || apiBusy) return;
-    setApiBusy(true);
-    setApiStatus('');
-    try {
-      await heritageAdminClient.patchHighlightKey(active.id, active.artifact_key.trim() || null);
-      setApiStatus('Đã lưu ArtifactKey lên Backend API.');
-    } catch (error) {
-      setApiStatus(error instanceof Error ? error.message : 'Lưu ArtifactKey chưa thành công (bản nháp vẫn được giữ).');
-    } finally {
-      setApiBusy(false);
-    }
-  }
+  }, [active?.id]);
 
   async function handleLinkPassage() {
     const pid = passageInput.trim();
-    if (!active || !pid || apiBusy) return;
+    if (!active || active.id <= 0 || !pid || apiBusy) return;
     setApiBusy(true);
     setApiStatus('');
     try {
@@ -78,7 +64,7 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
   }
 
   async function handleUnlinkPassage(passageId: string) {
-    if (!active || apiBusy) return;
+    if (!active || active.id <= 0 || apiBusy) return;
     setApiBusy(true);
     setApiStatus('');
     try {
@@ -98,15 +84,15 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
   }
 
   function addHotspot() {
-    const nextId = hotspots.reduce((m, h) => Math.max(m, h.id), 0) + 1;
+    const nextId = Math.min(0, ...hotspots.map(h => h.id)) - 1;
     const created: StudioHotspotItem = {
       id: nextId,
       scene_id: sceneId,
-      interactive_id: 1,
+      interactive_id: 0,
       title: `Điểm nhấn ${hotspots.length + 1}`,
       category: 'architecture',
       popup_text: 'Mô tả chi tiết kiến trúc hoặc câu chuyện lịch sử tại điểm này.',
-      artifact_key: `hotspot-${nextId}`,
+      artifact_key: `hotspot-${Math.abs(nextId)}`,
       pin_pos: { x: 0, y: 2.0, z: 0 },
       cam_pos: { x: 1.5, y: 2.8, z: -3.5 },
       cam_target: { x: 0, y: 2.0, z: 0 },
@@ -368,14 +354,7 @@ export default function HotspotPanel({ sceneId, hotspots, onChange }: HotspotPan
                       : 'Các passage GraphRAG đang gắn với hotspot này.'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className={`${styles['btn']} ${styles['btn-xs']}`}
-                  disabled={apiBusy || keyInvalid}
-                  onClick={() => void saveArtifactKeyToApi()}
-                >
-                  Đồng bộ ArtifactKey
-                </button>
+                <small>Save Studio to persist the artifact key before linking passages.</small>
               </div>
 
               {passages.map(item => (
