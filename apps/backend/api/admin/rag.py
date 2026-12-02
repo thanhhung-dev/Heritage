@@ -65,3 +65,8 @@ async def list_jobs(cursor: UUID | None = None, pipeline_id: UUID | None = None,
 @router.get("/jobs/{job_id}", response_model=JobOut)
 async def get_job(job_id: UUID, svc: PipelineService = Depends(service)):
     return await svc.job(str(job_id))
+
+
+@router.post('/jobs/{job_id}/retry', response_model=JobOut, status_code=202)
+async def retry_job(job_id: UUID, actor=Depends(require_admin), svc: PipelineService = Depends(service)):
+    return await svc.retry(str(job_id), actor['sub'])

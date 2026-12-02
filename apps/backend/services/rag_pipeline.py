@@ -125,3 +125,20 @@ class PipelineService:
         rows = (await self.db.scalars(query.order_by(ReindexJob.id).limit(limit+1))).all()
         return {'items': [JobOut.model_validate(row) for row in rows[:limit]],
             'next_cursor': rows[limit-1].id if len(rows) > limit else None}
+
+    async def retry(self, job_id, actor):
+        previous = await self.db.get(ReindexJob, job_id)
+        if previous is None:
+            raise HTTPException(404, 'Reindex job not found.')
+        if previous.status != 'FAILED':
+            raise HTTPException(409, 'Only failed jobs can be retried.')
+        pipeline = await self.pipeline(previous.pipeline_id, lock=True)
+        if pipeline.revision != previous.pipeline_revision:
+            raise HTTPException(409, 'Pipeline changed. Start a new ingestion with the current configuration.')
+        documents = (await self.db.scalars(select(KnowledgeDocument).where(
+            KnowledgeDocument.id.in_(previous.document_ids)).with_for_update())).all()
+        if len(documents) != len(previous.document_ids) or any(
+                any(getattr(doc, key) != value for key, value in previous.document_revisions[doc.id].items())
+                for doc in documents):
+            raise HTTPException(409, 'A source revision changed. Review it before starting a new job.')
+        return await self.trigger(previous.pipeline_id, previous.document_ids, actor)
