@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildMediaAssetSlots,
   REGIONS,
@@ -11,6 +11,7 @@ import {
   type PublishState,
 } from '../content-adapter';
 import styles from './heritages.module.css';
+import { uploadHeritageAsset } from './asset-client';
 
 interface HeritageEditorViewProps {
   mode: 'create' | 'edit';
@@ -29,6 +30,8 @@ export default function HeritageEditorView({
   onSaveDraft,
   onPublish,
 }: HeritageEditorViewProps) {
+  const uploadController = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadController.current?.abort(), []);
   const [tab, setTab] = useState<'general' | 'media'>('general');
   const [draft, setDraft] = useState<HeritageAdminItem>(initial);
   const [slugTouched, setSlugTouched] = useState(mode === 'edit');
@@ -75,36 +78,24 @@ export default function HeritageEditorView({
     });
   }
 
-  function handlePickFile(slot: MediaAssetSlot, file: File | undefined) {
-    if (!file) return;
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    const allowedMap: Record<MediaAssetSlot['kind'], string[]> = {
-      image: ['jpg', 'jpeg', 'png', 'webp'],
-      video: ['mp4', 'webm'],
-      logo: ['svg', 'png'],
-      audio: ['mp3', 'wav', 'ogg'],
-      model: ['glb', 'gltf'],
-    };
-    if (!allowedMap[slot.kind].includes(ext)) {
-      setSlotErrors(prev => ({
-        ...prev,
-        [slot.key]: `Không chấp nhận .${ext || 'unknown'}. Vui lòng chọn đúng định dạng (${slot.maxSizeLabel}).`,
-      }));
-      return;
+  async function handlePickFile(slot: MediaAssetSlot, file: File | undefined) {
+    if (!file || uploadController.current) return;
+    const controller = new AbortController(); uploadController.current = controller;
+    setSlotErrors(previous => ({ ...previous, [slot.key]: '' }));
+    setUploadingSlot({ key: slot.key, progress: 0, filename: file.name });
+    try {
+      const stored = await uploadHeritageAsset(file, slot.kind, controller.signal,
+        progress => setUploadingSlot({ key: slot.key, progress, filename: file.name }));
+      if (!controller.signal.aborted) updateField(slot.key, stored.public_url);
+    } catch (failure) {
+      if (!controller.signal.aborted) setSlotErrors(previous => ({ ...previous,
+        [slot.key]: failure instanceof Error ? failure.message : 'Upload failed.' }));
+    } finally {
+      if (uploadController.current === controller) {
+        uploadController.current = null;
+        if (!controller.signal.aborted) setUploadingSlot(null);
+      }
     }
-    setSlotErrors(prev => {
-      const copy = { ...prev };
-      delete copy[slot.key];
-      return copy;
-    });
-    setUploadingSlot({ key: slot.key, progress: 35, filename: file.name });
-    window.setTimeout(() => {
-      setUploadingSlot(curr => (curr?.key === slot.key ? { ...curr, progress: 82 } : curr));
-    }, 180);
-    window.setTimeout(() => {
-      setUploadingSlot(null);
-      updateField(slot.key, `r2://heritage/${draft.slug || 'draft'}/${file.name}`);
-    }, 420);
   }
 
   function clearSlot(slot: MediaAssetSlot) {
@@ -168,7 +159,7 @@ export default function HeritageEditorView({
           accept={slot.accept}
           className={styles['hidden-file-input']}
           onChange={event => {
-            handlePickFile(slot, event.target.files?.[0]);
+            void handlePickFile(slot, event.target.files?.[0]);
             event.target.value = '';
           }}
         />
@@ -722,7 +713,7 @@ export default function HeritageEditorView({
                         accept={slot.accept}
                         className={styles['hidden-file-input']}
                         onChange={event => {
-                          handlePickFile(slot, event.target.files?.[0]);
+                          void handlePickFile(slot, event.target.files?.[0]);
                           event.target.value = '';
                         }}
                       />
