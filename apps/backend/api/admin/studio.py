@@ -1,11 +1,13 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, Path, Response
+from fastapi import APIRouter, Depends, Path, Query, Response, HTTPException
 from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
 from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut, MediaItemOut
 from apps.backend.services.admin_studio import StudioService
 from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
+from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference
+from apps.backend.services.studio_assets import StudioAssetStore
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
 Identifier = Annotated[int,Path(gt=0,lt=2**63)]
@@ -14,6 +16,32 @@ Identifier = Annotated[int,Path(gt=0,lt=2**63)]
 def service(response: Response, db=Depends(get_auth_db),actor=Depends(require_admin)):
     response.headers['Cache-Control'] = 'private, no-store'
     return StudioService(db,int(actor['sub']))
+
+
+def studio_storage():
+    import os
+    from apps.backend.core.r2 import R2Storage
+    bucket = os.environ.get('R2_HERITAGE_BUCKET')
+    if not bucket:
+        raise HTTPException(503, 'Configure R2_HERITAGE_BUCKET for Studio model selection.')
+    handle = R2Storage(bucket=bucket)
+    try:
+        yield StudioAssetStore(handle)
+    finally:
+        handle.client.close()
+
+
+@router.get('/{scene_id}/studio/assets', response_model=StudioAssetPage)
+async def assets(scene_id: Identifier, prefix: str = Query(default='', max_length=1024),
+    cursor: str | None = Query(default=None, max_length=4096), svc=Depends(service), store=Depends(studio_storage)):
+    from fastapi.concurrency import run_in_threadpool
+    await svc.locate(scene_id)
+    return await run_in_threadpool(store.list, prefix, cursor)
+
+
+@router.post('/{scene_id}/studio/model-reference', response_model=StudioState)
+async def model_reference(scene_id: Identifier, data: StudioModelReference, svc=Depends(service), store=Depends(studio_storage)):
+    return await svc.attach_r2_model(scene_id, data, store)
 
 
 @router.get('/{scene_id}/studio',response_model=StudioState)

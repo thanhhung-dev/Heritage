@@ -91,7 +91,49 @@ class StudioService(SceneConfigService):
             'version': workspace.version if workspace else 0,
             'interactive': [{col.name:getattr(row,col.name) for col in Interactive.__table__.columns if col.name != 'created_at'} for row in interactives],
             'highlights': [{col.name:getattr(row,col.name) for col in InteractiveHighlight.__table__.columns if col.name != 'created_at'} for row in highlights]}
+        value['models'] = [{'id':item.id, 'url':item.file_url, 'lod':item.lod_level,
+            'format':item.format, 'size':item.file_size_bytes} for item in await self.assets(scene.id)]
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    async def attach_r2_model(self, scene_id, data, store):
+        from fastapi import HTTPException
+        from fastapi.concurrency import run_in_threadpool
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.core.assets import asset_policy
+        from apps.backend.services.admin_audit import record_event
+        await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
+        await self.locate(scene_id)
+        verified = await run_in_threadpool(store.verify_model, data.object_key)
+        if asset_policy().resolve(verified['file_url']) is None:
+            raise HTTPException(422, 'The Heritage model host is outside the allowed asset hosts.')
+        scene = await self.locate(scene_id, lock=True)
+        workspace = await self.db.get(AdminSceneWorkspace, scene_id)
+        interactives, highlights = await self.components(scene_id)
+        if data.expected_signature != await self.signature(scene, workspace, interactives, highlights):
+            raise HTTPException(409, 'Studio changed. Reload before selecting a model.')
+        assets = await self.assets(scene_id)
+        row = next((item for item in assets if item.file_url == verified['file_url']), None)
+        if row is None and data.purpose == 'world':
+            row = next((item for item in assets if item.format == 'glb' and item.file_url not in {
+                scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}), None)
+        if row is None:
+            row = ModelAsset(scene_id=scene_id, format='glb', lod_level=0 if data.purpose == 'world' else 10)
+            self.db.add(row)
+        row.file_url, row.file_size_bytes, row.compression = verified['file_url'], verified['size_bytes'], None
+        if data.purpose == 'camera_path':
+            scene.camera_path_url = row.file_url
+            if workspace:
+                settings = dict(workspace.settings)
+                settings['camera'] = {**settings.get('camera', {}), 'mode': 'path'}
+                workspace.settings = settings
+                workspace.version += 1
+        await self.db.flush()
+        await record_event(self.db, self.actor_id, 'studio.model_select', 'scene', scene_id,
+            metadata={'model_id':row.id, 'purpose':data.purpose})
+        from apps.backend.schemas.admin_studio import StudioState
+        result = StudioState.model_validate(await self.state(scene_id))
+        await self.commit()
+        return result
 
     async def state(self, scene_id):
         await require_tables(self.db, 'admin_scene_workspace')
