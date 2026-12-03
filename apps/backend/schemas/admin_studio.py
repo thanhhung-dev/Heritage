@@ -114,3 +114,20 @@ class StudioAssetPage(BaseModel):
     folders: list[StudioAssetFolder]
     files: list[StudioAssetFile]
     next_cursor: str | None
+
+
+class StudioStoryScene(StudioSceneOut):
+    duration_sec: float
+    camera_mode: Literal['ab', 'path', 'keyframes']
+    keyframe_count: int
+    model_url: str | None
+
+
+class StudioStoryboard(BaseModel):
+    heritage_id: int
+    title: str
+    scenes: list[StudioStoryScene]
+
+
+class StudioShotCreate(StudioNarrative):
+    expected_signature: str = Field(pattern=r'^[a-f0-9]{64}$')

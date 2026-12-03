@@ -23,6 +23,33 @@ class StudioService(SceneConfigService):
         super().__init__(db)
         self.actor_id = actor_id
 
+    async def storyboard(self, scene_id):
+        from apps.backend.models.scene import Scene
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.core.assets import asset_policy
+        await require_tables(self.db, 'admin_scene_workspace')
+        source = await self.locate(scene_id)
+        heritage = await self.db.get(Heritage, source.heritage_id)
+        rows = (await self.db.execute(select(Scene, AdminSceneWorkspace.settings).outerjoin(
+            AdminSceneWorkspace, AdminSceneWorkspace.scene_id == Scene.id).where(
+            Scene.heritage_id == source.heritage_id).order_by(Scene.sequence))).all()
+        models = (await self.db.scalars(select(ModelAsset).join(Scene).where(
+            Scene.heritage_id == source.heritage_id).order_by(ModelAsset.lod_level, ModelAsset.id))).all()
+        policy = asset_policy()
+        scenes = []
+        for scene, settings in rows:
+            camera = (settings or {}).get('camera') or {}
+            model = next((item.file_url for item in models if item.scene_id == scene.id
+                and item.format == 'glb' and item.file_url not in {scene.camera_path_url, policy.resolve(scene.camera_path_url)}), None)
+            model = model or (heritage.interior_model_url if scene.use_interior_model else heritage.exterior_model_url)
+            scenes.append(dict(id=scene.id, heritage_id=scene.heritage_id, sequence=scene.sequence,
+                title=scene.title, description=scene.description, instant_move=scene.instant_move,
+                camera_path_url=policy.resolve(scene.camera_path_url), use_interior_model=scene.use_interior_model,
+                use_ambient_audio_alt=scene.use_ambient_audio_alt, duration_sec=camera.get('duration_sec', 12),
+                camera_mode='path' if scene.camera_path_url else camera.get('mode', 'ab'),
+                keyframe_count=len(camera.get('keyframes', [])), model_url=policy.resolve(model)))
+        return dict(heritage_id=heritage.id, title=heritage.title, scenes=scenes)
+
     async def register_model(self,scene_id,data):
         from fastapi import HTTPException
         from apps.backend.models.admin_asset import AdminAssetUpload
