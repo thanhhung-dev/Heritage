@@ -8,6 +8,54 @@ from unittest.mock import AsyncMock, Mock, patch
 from apps.backend.services import web_research as web
 
 
+class ContextualSearchAssessmentTests(unittest.TestCase):
+    def assessment(self, question, **context):
+        result = web.search_assessment(question, **context)
+        self.assertEqual(result.queries, (result.resolved_question,))
+        return result.resolved_question
+
+    def test_visitor_information_uses_area_even_with_selected_artifact(self):
+        for question in ('Giá vé ở đây bao nhiêu tiền?', 'Ở đây mấy giờ mở cửa?',
+                         'Gia ve o day bao nhieu?', 'Khu này mở cửa lúc nào?'):
+            with self.subTest(question=question):
+                query = self.assessment(question, area_title='Lăng Tự Đức',
+                                        scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký')
+                self.assertIn('Lăng Tự Đức', query)
+                self.assertNotIn('Bi Đình', query)
+                self.assertNotIn('Bia Khiêm Cung Ký', query)
+
+    def test_artifact_reference_uses_verified_highlight_and_parent(self):
+        for question in ('Cổ vật này có từ năm nào?', 'Bia này do ai soạn?'):
+            with self.subTest(question=question):
+                query = self.assessment(question, area_title='Lăng Tự Đức',
+                                        scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký')
+                self.assertIn('Bia Khiêm Cung Ký', query)
+                self.assertIn('Lăng Tự Đức', query)
+                self.assertNotIn('Bi Đình', query)
+
+    def test_scene_reference_uses_scene_instead_of_selected_artifact(self):
+        query = self.assessment('Cảnh này có gì đặc biệt?', area_title='Lăng Tự Đức',
+                                scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký')
+        self.assertIn('Bi Đình', query)
+        self.assertIn('Lăng Tự Đức', query)
+        self.assertNotIn('Bia Khiêm Cung Ký', query)
+
+    def test_explicit_subject_and_resolved_question_are_preserved(self):
+        for question in ('Vua Minh Mạng có mấy người con?', 'Giá vé Đại Nội bao nhiêu?',
+                         'Bia Khiêm Cung Ký ở Lăng Tự Đức do ai soạn?'):
+            with self.subTest(question=question):
+                self.assertEqual(self.assessment(question, area_title='Lăng Tự Đức',
+                    scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký'), question)
+
+    def test_missing_artifact_does_not_substitute_a_scene_or_area(self):
+        question = 'Cổ vật này có từ năm nào?'
+        self.assertEqual(self.assessment(question, area_title='Lăng Tự Đức',
+                                         scene_title='Bi Đình'), question)
+
+    def test_missing_context_does_not_invent_a_place(self):
+        self.assertEqual(self.assessment('Giá vé ở đây bao nhiêu?'), 'Giá vé ở đây bao nhiêu?')
+
+
 class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {

@@ -27,6 +27,37 @@ AREA = "lang-tu-duc"
 MODULES = ("apps.backend.api.chat", "apps.backend.api.public.chat.router")
 
 
+class TourWebContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_initial_and_post_generation_web_search_use_verified_artifact(self):
+        from apps.backend.api.public.chat.schemas import TourReplyContext
+        from apps.backend.services.tour_chat import answer_in_area
+
+        snapshot = TourReplyContext(scene_id=100, scene_key='s0', scene_title='Bi Đình',
+            mode='standard', highlight_id=5, highlight_title='Bia Khiêm Cung Ký',
+            passage_links={'42': {}})
+        item = SimpleNamespace(id='42', text='Bia Khiêm Cung Ký thuộc Lăng Tự Đức.',
+                               active_area_id=AREA)
+        for evidence in ([], [item]):
+            with self.subTest(initial_evidence=bool(evidence)), patch.dict(
+                    os.environ, {'CHAT_REQUIRE_SOURCES': 'true'}):
+                repository = SimpleNamespace(search_evidence=AsyncMock(return_value=
+                    SimpleNamespace(evidence=evidence, graph_context=[])))
+                generate = Mock(return_value=json.dumps({'answer_type': 'insufficient_evidence',
+                    'answer': 'Chưa có bằng chứng.', 'source_ids': []}))
+                with patch('apps.backend.services.tour_chat.research_heritage',
+                           AsyncMock(return_value=ResearchResult(status='not_found'))) as research:
+                    result = await answer_in_area(
+                        ChatRequest(message='Bia này do ai soạn?', active_area_id=AREA,
+                            heritage_id=10, tour_context={'scene_id': 100, 'mode': 'standard', 'highlight_id': 5}),
+                        repository, generate, lambda: SimpleNamespace(truncated=False),
+                        reply_context=snapshot)
+                research.assert_awaited_once()
+                assessment = research.call_args.kwargs['assessment']
+                self.assertIn('Bia Khiêm Cung Ký', assessment.queries[0])
+                self.assertIn('Lăng Tự Đức', assessment.queries[0])
+                self.assertEqual(result['answer_type'], 'insufficient_evidence')
+
+
 class ScopeContractTests(unittest.TestCase):
     def setUp(self):
         # These assertions exercise the opt-in, source-required RAG contract.

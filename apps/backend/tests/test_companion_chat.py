@@ -14,6 +14,42 @@ from apps.backend.services.companion_chat import CompanionChatError, answer_as_c
 from apps.backend.services.web_research import EvidenceAssessment, ResearchResult, WebEvidence
 
 
+class CompanionWebContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_turn_and_skipped_rewrite_keep_area_in_web_query(self):
+        snapshot = TourReplyContext(scene_id=100, scene_key='s0', scene_title='Bi Đình',
+            mode='standard', highlight_id=5, highlight_title='Bia Khiêm Cung Ký')
+        for history in ([], [{'role': 'user', 'content': 'Đây là gì?'},
+                             {'role': 'assistant', 'content': 'Đây là nhà bia.'}]):
+            with self.subTest(history=bool(history)):
+                generate = Mock()
+                repository = SimpleNamespace(search_evidence=AsyncMock(
+                    return_value=SimpleNamespace(evidence=[])))
+                request = ChatRequest(message='Giá vé ở đây bao nhiêu tiền?',
+                    active_area_id='lang-tu-duc', conversation_context=history)
+                with patch('apps.backend.services.companion_chat.research_heritage',
+                           AsyncMock(return_value=ResearchResult(status='not_found'))) as research:
+                    result = await answer_as_companion(request, generate,
+                        lambda: SimpleNamespace(truncated=False),
+                        repository=repository, reply_context=snapshot)
+                assessment = research.call_args.kwargs['assessment']
+                self.assertIn('Lăng Tự Đức', assessment.queries[0])
+                self.assertNotIn('Bia Khiêm Cung Ký', assessment.queries[0])
+                self.assertEqual(assessment.resolved_question, assessment.queries[0])
+                generate.assert_not_called()
+                self.assertEqual(result['answer_type'], 'insufficient_evidence')
+
+    async def test_client_scene_hint_is_not_used_as_verified_web_context(self):
+        request = ChatRequest(message='Cảnh này có gì?', active_area_id='lang-tu-duc',
+                              scene_context={'title': 'Cảnh chưa xác thực'})
+        repository = SimpleNamespace(search_evidence=AsyncMock(
+            return_value=SimpleNamespace(evidence=[])))
+        with patch('apps.backend.services.companion_chat.research_heritage',
+                   AsyncMock(return_value=ResearchResult(status='not_found'))) as research:
+            await answer_as_companion(request, Mock(), lambda: SimpleNamespace(truncated=False),
+                                      repository=repository)
+        self.assertNotIn('Cảnh chưa xác thực', research.call_args.kwargs['assessment'].queries[0])
+
+
 class CompanionPolicyTests(unittest.TestCase):
     def test_default_does_not_require_sources_and_strict_mode_is_explicit(self):
         self.assertFalse(chat_requires_sources({}))
