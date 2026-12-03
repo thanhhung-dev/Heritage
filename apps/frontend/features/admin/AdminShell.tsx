@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { App, Button, ConfigProvider, Dropdown, Modal, Result, theme } from 'antd';
-import { AUTH_CHANGE_EVENT, updateStoredUser, type User } from '@/lib/auth';
+import { AUTH_CHANGE_EVENT, getUser, updateStoredUser, type User } from '@/lib/auth';
 import { adminToken, clearAdminSession, signOutAdmin } from '@/features/admin-auth/admin-session';
 import { AdminIdentityError, readAdminIdentity, type AdminIdentity } from '@/features/admin-auth/admin-identity';
 import { adminLandingPath } from '@/features/admin-auth/landing';
@@ -59,6 +59,8 @@ function Workspace({ children }: { children: ReactNode }) {
   const router = useRouter();
   const identity = useAdminQuery<AdminIdentity>('/me', 0, loadWorkspaceIdentity);
   const reloadIdentity = identity.reload;
+  const revalidateIdentity = identity.revalidate;
+  const verifiedAccount = identity.data?.user.account_id;
 
   const [collapsed, setCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -87,7 +89,12 @@ function Workspace({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function visible() {
-      if (document.visibilityState === 'visible') reloadIdentity();
+      if (document.visibilityState !== 'visible') return;
+      // A download/preview tab must not destroy the current workspace on return.
+      // Account changes still use a full reload; API failures still clear access.
+      let sameAccount = false;
+      try { sameAccount = Boolean(verifiedAccount && getUser()?.account_id === verifiedAccount); } catch { /* Full verification below. */ }
+      if (sameAccount) revalidateIdentity(); else reloadIdentity();
     }
     window.addEventListener('storage', reloadIdentity);
     window.addEventListener(AUTH_CHANGE_EVENT, reloadIdentity);
@@ -97,7 +104,7 @@ function Workspace({ children }: { children: ReactNode }) {
       window.removeEventListener(AUTH_CHANGE_EVENT, reloadIdentity);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [reloadIdentity]);
+  }, [reloadIdentity, revalidateIdentity, verifiedAccount]);
 
   useEffect(() => {
     if (identity.error instanceof AdminApiError && identity.error.status === 401) {
