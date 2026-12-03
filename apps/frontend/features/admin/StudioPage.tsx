@@ -14,7 +14,8 @@ import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspect
 import StudioCameraPanel from './studio/StudioCameraPanel';
 import StudioWaterPanel from './studio/StudioWaterPanel';
 import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewport';
-import { captureStudioPose, studioCameraIssues, type CameraEndpoint } from './studio/studio-editor';
+import { captureStudioPose, type CameraEndpoint } from './studio/studio-editor';
+import { studioDraftIssues } from './studio/studio-validation';
 import styles from './studio/studio.module.css';
 import StudioNarrativePanel from './studio/StudioNarrativePanel';
 import StudioKeyframePanel from './studio/StudioKeyframePanel';
@@ -164,7 +165,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   }
   async function save() {
     if (!bundle || !scene || busy || conflict) return;
-    const issues = studioCameraIssues(bundle.camera, scene.camera_path_url);
+    const issues = studioDraftIssues(bundle, scene.camera_path_url);
     if (issues.length) { setSaveError(true); setMessage(issues.join(' ')); return; }
     viewport.current?.stop(); setSaving(true); setSaveError(false); setMessage('');
     let persisted = false;
@@ -244,7 +245,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
 
   const settingsTab = activeModule === 'camera_path' || activeModule === 'environment' || activeModule === 'explore';
   const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story';
-  const cameraIssues = studioCameraIssues(bundle.camera, scene.camera_path_url);
+  const cameraIssues = studioDraftIssues(bundle, scene.camera_path_url);
   const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
   const filename = (url: string | null | undefined) => url?.split('/').pop() || 'Chưa gán model';
 
@@ -313,7 +314,8 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
-      : activeModule === 'audio' ? <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
+      : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Tải lại phụ đề</button></section>
+        : <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />

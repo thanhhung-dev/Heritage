@@ -435,6 +435,7 @@ export const INITIAL_MOCK_SCENES: Record<number, TourSceneItem[]> = {
 };
 
 export interface StudioSceneBundle {
+  audio_read_error?: string;
   narrative?: import('@/types/studio').StudioNarrative;
   water?: HeritageWater | null;
   studio_signature?: string;
@@ -1129,9 +1130,10 @@ export async function loadStudioSceneBundle(
   source: DataSourceMode;
 }> {
   const state = await studioClient.get(sceneId);
+  let audioReadError: string | undefined;
   const audioTracks: AudioTrackItem[] = await Promise.all(state.audio.tracks.map(async clip => {
     const text = clip.captions_url ? await heritageAdminClient.fetchVttText(clip.captions_url) : null;
-    if (clip.captions_url && text === null) throw new Error('Existing captions could not be loaded. Retry before editing.');
+    if (clip.captions_url && text === null) audioReadError = 'Chưa tải được phụ đề hiện có. Có thể chỉnh camera và câu chuyện; tải lại phụ đề trước khi chỉnh audio.';
     const cues = text ? parseVttToCues(text) : [];
     return { id: clip.id, scene_id: sceneId, voice_id: clip.voice_id, narrator_name: clip.voice.name,
       language: 'vi' as const, audio_url: clip.audio_url ?? '', captions_url: clip.captions_url ?? '',
@@ -1146,7 +1148,7 @@ export async function loadStudioSceneBundle(
     transcript_cue_count: audioTracks.reduce((sum,track) => sum + track.cues.length,0),
     status: hasModel ? 'ready' : 'draft', signature: state.signature,
   }, bundle: { camera: state.camera, environment: state.environment, exploreArea: state.exploreArea,
-    hotspots: state.hotspots, audioTracks, studio_signature: state.signature, audio_signature: state.audio.signature,
+    hotspots: state.hotspots, audioTracks, audio_read_error: audioReadError, studio_signature: state.signature, audio_signature: state.audio.signature,
     voices: state.audio.voices, models: state.models, water: state.water ?? null,
     narrative: { title: state.scene.title, description: state.scene.description ?? '', use_interior_model: state.scene.use_interior_model ?? false, use_ambient_audio_alt: state.scene.use_ambient_audio_alt ?? false } } };
 }
@@ -1157,6 +1159,7 @@ export async function saveStudioSceneBundle(
   options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null; includeAudio?: boolean },
 ): Promise<{ source: DataSourceMode; warning?: string; signature?: string }> {
   const includeAudio = options?.includeAudio !== false;
+  if (includeAudio && bundle.audio_read_error) throw new Error(bundle.audio_read_error);
   if (!bundle.studio_signature || (includeAudio && !bundle.audio_signature)) throw new Error('Reload the scene before saving.');
   const stamp = (seconds: number) => {
     const ms = Math.round(seconds * 1000);
