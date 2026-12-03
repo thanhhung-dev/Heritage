@@ -16,9 +16,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from apps.backend.ai.answering.conversation import is_dialogue_question, is_social_turn
+from apps.backend.ai.answering.conversation import (
+    is_dialogue_question,
+    is_scene_deictic,
+    is_social_turn,
+    retrieval_question,
+)
 from apps.backend.core.llm import llama_abort_scope
-from apps.backend.services.tour_scope import normalized
+from apps.backend.services.tour_scope import normalized, referenced_areas
 
 log = logging.getLogger(__name__)
 DEFAULT_DOMAINS = (
@@ -103,9 +108,44 @@ class EvidenceAssessment:
 
 
 
-def search_assessment(question: str) -> EvidenceAssessment:
-    """Caller already decided to search. Do not spend a model turn grading coverage."""
-    query = " ".join(question.split())[:400]
+def search_assessment(
+    question: str, *, area_title: str = "", scene_title: str = "", artifact_title: str = "",
+) -> EvidenceAssessment:
+    """Attach verified UI labels to unresolved place/object references without another inference."""
+    norm = normalized(question)
+    area_reference = bool(re.search(
+        r"\b(?:khu(?: vuc)?|di san|diem tham quan|lang|chua) (?:nay|day)\b", norm,
+    ))
+    artifact_reference = bool(re.search(
+        r"\b(?:co vat|hien vat|vat|bia|buc tuong|tuong) (?:nay|day|do)\b", norm,
+    ))
+    scene_reference = bool(re.search(r"\b(?:canh|khung canh) (?:nay|day)\b", norm))
+    visitor_information = bool(re.search(
+        r"\b(?:gia ve|ve tham quan|phi tham quan|mo cua|dong cua|gui xe|bai do xe|mua ve)\b", norm,
+    ))
+    # An explicitly named destination takes precedence over the current UI selection.
+    explicit_areas = referenced_areas(question)
+    other_area = any(normalized(area.title) != normalized(area_title) for area in explicit_areas)
+    context: dict[str, str] = {}
+    if not other_area and (area_reference or is_scene_deictic(question)):
+        if area_reference or visitor_information:
+            context = {"area_title": area_title}
+        elif artifact_reference:
+            # A scene label cannot identify an artifact when no verified highlight exists.
+            if artifact_title:
+                context = {"area_title": area_title, "artifact_title": artifact_title}
+        elif scene_reference:
+            if scene_title:
+                context = {"area_title": area_title, "scene_title": scene_title}
+        else:
+            context = {"area_title": area_title, "artifact_title": artifact_title,
+                       "scene_title": "" if artifact_title else scene_title}
+    enriched = retrieval_question(question, **context)
+    # Reserve room for the labels even when the original question reaches the query limit.
+    suffix = enriched[len(question.strip()):]
+    suffix = " ".join(suffix.split())
+    query = " ".join(question.split())[:max(0, 400 - len(suffix) - bool(suffix))]
+    query = f"{query} {suffix}".strip()[:400]
     return EvidenceAssessment("none", (query,) if query else (), query, ())
 
 

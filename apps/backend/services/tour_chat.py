@@ -174,6 +174,11 @@ async def _answer_in_area(
                   if story.id == reply_context.story_id), None) if reply_context else None
     required_ids = frozenset(str(sid) for sid in story.source_ids) if story else frozenset()
     focus_title = focus.title if focus else ""
+    web_assessment = search_assessment(
+        question, area_title=area.title,
+        scene_title=reply_context.scene_title if reply_context else "",
+        artifact_title=(reply_context.highlight_title or "") if selected_marker else "",
+    )
 
     web_evidence = ()
     research_status = "disabled"
@@ -191,7 +196,7 @@ async def _answer_in_area(
                 question, area.title, area.names, area_id=area.id,
                 context=internal_assessment_context,
                 focus=focus_title, generate=generate, generation_details=generation_details,
-                force=True, assessment=search_assessment(question), **research_options,
+                force=True, assessment=web_assessment, **research_options,
             )
             web_evidence = research.evidence
             research_status = research.status
@@ -411,7 +416,7 @@ async def _answer_in_area(
         research = await research_heritage(
             question, area.title, area.names, area_id=area.id, context=context,
             focus=focus_title, generate=generate, generation_details=generation_details,
-            force=True, assessment=search_assessment(question), **research_options,
+            force=True, assessment=web_assessment, **research_options,
         )
         searched_web = True
         research_status = research.status

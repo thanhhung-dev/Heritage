@@ -231,7 +231,11 @@ async def answer_as_companion(
                 research = await research_heritage(
                     question, area_title, names, area_id=area_id or "", context=context,
                     focus=effective_focus, generate=generate, generation_details=generation_details,
-                    on_status=on_status, force=True, assessment=search_assessment(question),
+                    on_status=on_status, force=True, assessment=search_assessment(
+                        question, area_title=area_title,
+                        scene_title=reply_context.scene_title if reply_context else "",
+                        artifact_title=focus,
+                    ),
                 )
             research_status = research.status
             if research.evidence:

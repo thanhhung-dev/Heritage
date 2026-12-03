@@ -16,7 +16,8 @@ class ContextualSearchAssessmentTests(unittest.TestCase):
 
     def test_visitor_information_uses_area_even_with_selected_artifact(self):
         for question in ('Giá vé ở đây bao nhiêu tiền?', 'Ở đây mấy giờ mở cửa?',
-                         'Gia ve o day bao nhieu?', 'Khu này mở cửa lúc nào?'):
+                         'Gia ve o day bao nhieu?', 'Khu này mở cửa lúc nào?',
+                         'Ở đây mở cửa lúc nào?', 'Ở đây có bán vé tham quan nhà bia không?'):
             with self.subTest(question=question):
                 query = self.assessment(question, area_title='Lăng Tự Đức',
                                         scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký')
@@ -42,6 +43,7 @@ class ContextualSearchAssessmentTests(unittest.TestCase):
 
     def test_explicit_subject_and_resolved_question_are_preserved(self):
         for question in ('Vua Minh Mạng có mấy người con?', 'Giá vé Đại Nội bao nhiêu?',
+                         'Giá vé Đại Nội ở đây bao nhiêu?', 'Bia này ở Đại Nội do ai soạn?',
                          'Bia Khiêm Cung Ký ở Lăng Tự Đức do ai soạn?'):
             with self.subTest(question=question):
                 self.assertEqual(self.assessment(question, area_title='Lăng Tự Đức',
@@ -54,6 +56,24 @@ class ContextualSearchAssessmentTests(unittest.TestCase):
 
     def test_missing_context_does_not_invent_a_place(self):
         self.assertEqual(self.assessment('Giá vé ở đây bao nhiêu?'), 'Giá vé ở đây bao nhiêu?')
+
+    def test_generic_reference_uses_selected_artifact_or_scene(self):
+        for context, title in (({'artifact_title': 'Bia Khiêm Cung Ký'}, 'Bia Khiêm Cung Ký'),
+                               ({'scene_title': 'Bi Đình'}, 'Bi Đình')):
+            with self.subTest(context=context):
+                query = self.assessment('Đây là gì?', area_title='Lăng Tự Đức', **context)
+                self.assertIn(title, query)
+                self.assertIn('Lăng Tự Đức', query)
+
+    def test_long_query_reserves_space_for_place_and_stays_bounded(self):
+        query = self.assessment('Giá vé ở đây bao nhiêu? ' + 'Thông tin bổ sung. ' * 40,
+                                area_title='Lăng Tự Đức', artifact_title='Bia Khiêm Cung Ký')
+        self.assertIn('Lăng Tự Đức', query)
+        self.assertLessEqual(len(query), 400)
+
+    def test_missing_scene_does_not_substitute_selected_artifact(self):
+        self.assertEqual(self.assessment('Cảnh này có gì?', area_title='Lăng Tự Đức',
+            artifact_title='Bia Khiêm Cung Ký'), 'Cảnh này có gì?')
 
 
 class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
@@ -72,6 +92,27 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
                 area_id='lang-tu-duc', context=context, focus=focus,
                 generate=generate, generation_details=self.details)
         return generate, lookup
+
+    async def test_web_search_and_source_grader_receive_the_same_verified_place(self):
+        question = 'Giá vé ở đây bao nhiêu tiền?'
+        assessment = web.search_assessment(question, area_title='Lăng Tự Đức',
+                                           artifact_title='Bia Khiêm Cung Ký')
+        source = web.WebEvidence('WEB-ticket', 'Thông tin vé tham quan Lăng Tự Đức.',
+            'Vé tham quan', 'https://vi.wikipedia.org/wiki/Lang_Tu_Duc', 'lang-tu-duc')
+        generate = Mock(return_value=json.dumps({
+            'grades': [{'source_id': source.id, 'coverage': 'sufficient'}],
+        }))
+        with patch.object(web, '_lookup', AsyncMock(
+                return_value=web.ResearchResult((source,), 'available'))) as lookup:
+            result = await web.research_heritage(question, 'Lăng Tự Đức', (),
+                area_id='lang-tu-duc', context='', focus='Bia Khiêm Cung Ký',
+                generate=generate, generation_details=self.details, assessment=assessment)
+        query = lookup.call_args.args[0][0]
+        graded_question = json.loads(generate.call_args.kwargs['question'])['question']
+        self.assertIn('Lăng Tự Đức', query)
+        self.assertNotIn('Bia Khiêm Cung Ký', query)
+        self.assertEqual(graded_question, query)
+        self.assertEqual(result.evidence, (source,))
 
     async def test_person_query_is_not_prefixed_with_viewed_place_or_focus(self):
         _, lookup = await self.research('Vua Tự Đức có mấy người con?', {
