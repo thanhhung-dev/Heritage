@@ -22,6 +22,8 @@ class StartupConfigTests(unittest.TestCase):
     def setUp(self):
         # Model IO is external; lifecycle tests must not download BGE-M3.
         self.embedding = self.enterContext(patch("apps.backend.core.embedding.embed_texts"))
+        # Startup policy now enables the reranker; lifecycle tests isolate model IO.
+        self.reranker = self.enterContext(patch('apps.backend.app.warm_reranker', return_value=True))
 
     def test_chat_only_configuration_does_not_require_postgres(self) -> None:
         settings = validate_startup_config({})
@@ -67,6 +69,23 @@ class StartupConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "embedding unavailable"), TestClient(app):
                 self.fail("An uninitialized embedding model must not accept requests")
             dispose.assert_awaited_once_with()
+
+    def test_enabled_reranker_is_verified_before_accepting_requests(self):
+        with patch.dict(os.environ, {'PASSAGE_RERANK_ENABLED': 'true'}, clear=True), \
+                patch('apps.backend.app.warm_reranker', return_value=True) as warm, \
+                TestClient(app) as client:
+            warm.assert_called_once_with()
+            self.assertEqual(client.get('/').status_code, 200)
+
+    def test_missing_enabled_reranker_stops_startup_and_disposes_database(self):
+        from apps.backend.ai.providers.reranker import RerankError
+
+        with patch.dict(os.environ, {'PASSAGE_RERANK_ENABLED': 'true'}, clear=True), \
+                patch('apps.backend.app.warm_reranker', side_effect=RerankError('Reranker unavailable')), \
+                patch('apps.backend.app.dispose_database', new_callable=AsyncMock) as dispose, \
+                self.assertRaises(RerankError), TestClient(app):
+            self.fail('Requests must not enter with a missing enabled reranker')
+        dispose.assert_awaited_once_with()
 
     def test_all_invalid_values_are_reported_together(self) -> None:
         with self.assertRaises(ConfigurationError) as raised:

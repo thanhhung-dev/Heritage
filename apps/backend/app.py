@@ -26,6 +26,7 @@ from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
 from apps.backend.api.admin.scene_config import router as admin_scene_config_router
 from apps.backend.core import embedding
+from apps.backend.ai.providers.reranker import warm_reranker
 from apps.backend.core.llm import warm_llama_prefix
 from apps.backend.core.assets import configure_asset_policy
 from apps.backend.core.config import cors_origins, validate_startup_config
@@ -70,6 +71,10 @@ async def lifespan(app: FastAPI):
     tracing = setup_tracing(app, settings, engine)
     app.state.settings = settings
     try:
+        started = time.perf_counter()
+        reranker_ready = await asyncio.to_thread(warm_reranker)
+        log.info("passage_reranker enabled=%s ready=%s seconds=%.2f",
+                 reranker_ready, reranker_ready, time.perf_counter() - started)
         started = time.perf_counter()
         log.info("Warming up query embedding model before accepting requests")
         await asyncio.to_thread(embedding.embed_texts, ["Di sản văn hóa"])

@@ -1,7 +1,7 @@
 # Passage reranking
 
 OpenSearch hybrid search retrieves candidates in the existing area/artifact/reviewed-link
-scope. An optional cross-encoder scores question–passage pairs before selecting the
+scope. A cross-encoder scores question–passage pairs by default before selecting the
 passages sent to the LLM. This adopts the retrieve → rerank → top-k pattern from
 `ngothanhnam0910/Vietnamese-Law-Question-Answering-system`; it does not copy its
 additional retrievers or law-specific model weights.
@@ -12,33 +12,39 @@ The model is `BAAI/bge-reranker-v2-m3`, pinned to revision
 
 ## Provision and enable
 
-Reranking defaults to **disabled**. Provision the model in the same Hugging Face
-cache used by the backend process before enabling it. For example, run this manually
-in the backend's Python environment during image preparation, with network access:
+Reranking defaults to **enabled**, with the similarity gate **disabled**. Prepare
+the pinned weights explicitly before starting the backend. Docker shares a persistent `reranker_cache` volume between the setup
+service and backend. With the current backend image built, run:
 
-```python
-from sentence_transformers import CrossEncoder
-
-CrossEncoder(
-    'BAAI/bge-reranker-v2-m3',
-    revision='953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e',
-    device='cpu',
-    max_length=1024,
-    trust_remote_code=False,
-)
+```sh
+docker compose --profile model-setup run --rm --no-deps reranker-prepare
 ```
 
-Cache files must remain readable by the runtime user. Chat requests use
-`local_files_only=True` and never download missing weights. Model loading is lazy;
-the first scoring call includes initialization time. Each backend process keeps its
-own model, so provision memory for the configured worker count.
+This is the only setup command that downloads weights; it also runs a scoring smoke
+test. It does not start the database, LLM or backend. It requires network access,
+disk space for the snapshot and memory to load the model. An existing image must be
+rebuilt through your normal deployment process to include the new command.
+
+For a backend running directly in Python, use the same `PASSAGE_RERANK_CACHE_DIR`
+for setup and runtime:
+
+```sh
+PASSAGE_RERANK_CACHE_DIR=/path/to/reranker-cache python -m apps.backend.ai.providers.reranker prepare
+```
+
+Cache files must remain readable by the runtime user. Startup and chat requests use
+`local_files_only=True` and never download missing weights. When enabled, startup
+loads the reranker and validates a finite scoring result before accepting requests.
+Missing weights or invalid inference stop startup and dispose the database engine.
+Disabled reranking does not load the model. Each backend process keeps its own model,
+so provision memory for the configured worker count.
 
 Configure the backend environment and restart it through the normal deployment process:
 
 ```dotenv
 PASSAGE_RERANK_ENABLED=true
 PASSAGE_RERANK_CANDIDATES=20
-PASSAGE_RERANK_FILTER_SIMILARITY=true
+PASSAGE_RERANK_FILTER_SIMILARITY=false
 PASSAGE_RERANK_BATCH_SIZE=4
 PASSAGE_RERANK_MAX_LENGTH=1024
 PASSAGE_RERANK_DEVICE=cpu
@@ -46,12 +52,13 @@ PASSAGE_RERANK_DEVICE=cpu
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `PASSAGE_RERANK_ENABLED` | `false` | Enable scoring before context selection. |
+| `PASSAGE_RERANK_ENABLED` | `true` | Enable scoring before context selection. |
 | `PASSAGE_RERANK_CANDIDATES` | `20` | Maximum candidates scored, from 1 to 100. |
-| `PASSAGE_RERANK_FILTER_SIMILARITY` | `true` | Retain the existing cosine/lexical candidate gate. |
+| `PASSAGE_RERANK_FILTER_SIMILARITY` | `false` | Explicitly opt back into the legacy cosine/lexical candidate gate. |
 | `PASSAGE_RERANK_BATCH_SIZE` | `4` | Scoring batch size, from 1 to 32. |
 | `PASSAGE_RERANK_MAX_LENGTH` | `1024` | Maximum tokens per question–passage pair, from 1 to 8192. |
 | `PASSAGE_RERANK_DEVICE` | `cpu` | Inference device supported by the installed runtime. |
+| `PASSAGE_RERANK_CACHE_DIR` | empty | Local Hugging Face cache directory; Docker fixes this to `/opt/models/reranker` in the shared volume. |
 
 CPU is the default to avoid implicitly allocating the LLM's GPU memory. Choose the
 device, batch size and input length after measuring memory use and concurrent latency.
@@ -61,13 +68,15 @@ already started cannot be interrupted and occupies that worker until it finishes
 
 ## Similarity gate and evidence safety
 
-The existing `PASSAGE_MIN_SIMILARITY=0.55` policy remains in place by default.
-Reranking cannot recover a passage already excluded by that gate or absent from the
-candidate pool. To evaluate retrieval without this gate, explicitly set
-`PASSAGE_RERANK_FILTER_SIMILARITY=false` together with reranking enabled. This removes
-the vector branch's minimum score and the post-search cosine/lexical gate for that
-request. Area, artifact, embedding-model and reviewed-link filters still apply.
-Changing this option has no effect when reranking is disabled.
+The default pipeline retrieves up to 20 hybrid candidates, reranks them and selects
+the caller's top-k without the `PASSAGE_MIN_SIMILARITY=0.55` gate. Both the vector
+branch's minimum score and the post-search cosine/lexical gate are bypassed.
+Area, artifact, embedding-model and reviewed-link filters still apply.
+
+The legacy gate is available only as an explicit override:
+`PASSAGE_RERANK_FILTER_SIMILARITY=true`. Disabling reranking explicitly with
+`PASSAGE_RERANK_ENABLED=false` also restores the legacy search path and its gate.
+Reranking cannot recover a passage absent from the candidate pool.
 
 Reranking changes ordering, not passage text or source identity. The existing caller's
 top-k (for example, four passages in companion chat), reviewed content hashes and
@@ -91,7 +100,7 @@ top-k selection, stable ties, invalid scores, opt-out behavior and model-cache p
 They do not measure real model relevance or latency. No reindex, embedding change,
 database migration or public API change is required.
 
-Before enabling for users, compare the existing pipeline with reranking on a labeled
+Before rollout, compare the existing pipeline with reranking on a labeled
 set of real Vietnamese questions. Include ticket prices, opening hours, follow-up
 pronouns, area-level versus artifact-level questions, missing facts and neighboring
 sites. Measure answer-bearing passage recall in candidates, recall after top-k and
@@ -103,3 +112,26 @@ The `passage_selection` log and retrieval observation include `candidate_count`/
 `candidates`, `selected_count`/`selected`, context size and rerank duration. A nested
 `retrieval.rerank` observation isolates scoring. Disable with
 `PASSAGE_RERANK_ENABLED=false` and restart to restore the previous selection path.
+
+## Diagnosing insufficient evidence
+
+A nonzero internal passage count does not establish that those passages answer the
+question. The companion fallback log now records `reason` (including
+`model_insufficient_evidence`), `internal_evidence_count` before web lookup,
+`web_returned_count` after web grading, `web_evidence_count` retained in the combined
+context and `evidence_count` total after context selection. These counts can differ
+because context selection has its own budget.
+
+`web_lookup_result` records counts without question text, API keys, URLs or source
+content. Reasons distinguish `search_empty`, `search_filtered`,
+`search_unavailable`, `extract_empty`, `extract_filtered`, `extract_unavailable` and
+`available`. Inspect `url_rejected`, `subject_rejected`, `short_content` and
+`excerpt_empty` to locate losses. `web_evidence_filter` then records counts before
+and after the model grader. A separate `web_evidence_assessment_failed` warning
+identifies invalid, truncated or unavailable grading rather than a relevance verdict.
+`assessment_mode=provided` in `web_research_result` means `coverage` came from the
+caller, not an independent coverage assessment.
+
+These diagnostics preserve the allowed domains, subject checks, excerpt limits and
+citation requirements. Reranking can promote an answer-bearing candidate but cannot
+supply a missing fact or guarantee that Tavily returns an acceptable source.

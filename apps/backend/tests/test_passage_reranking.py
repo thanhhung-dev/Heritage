@@ -147,6 +147,15 @@ class PassageRerankingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RerankCandidateSearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_similarity_gate_ignores_unused_legacy_threshold(self):
+        store = PassageStore(client=object())
+        store._request = AsyncMock(return_value={'hits': {'hits': []}})
+        with patch.dict(os.environ, {'PASSAGE_MIN_SIMILARITY': 'unused-legacy-value'}):
+            result = await store.search('Ai soạn bia?', [1.0, 0.0], similarity_gate=False)
+        self.assertEqual(result, [])
+        self.assertNotIn('min_score', store._request.call_args.kwargs['json'][
+            'query']['hybrid']['queries'][1]['function_score'])
+
     async def test_default_policy_reranks_low_cosine_candidates_without_similarity_floor(self):
         store = PassageStore(client=object())
         store._request = AsyncMock(return_value={'hits': {'hits': [{
