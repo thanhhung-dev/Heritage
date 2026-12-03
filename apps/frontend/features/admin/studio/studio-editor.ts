@@ -29,6 +29,20 @@ export function studioCameraIssues(camera: StudioCameraConfig, pathUrl?: string 
     if (!pathUrl) issues.push('Chọn GLB camera path đã đăng ký cho phân cảnh.');
     return issues;
   }
+  if (camera.mode === 'keyframes') {
+    if (camera.keyframes.length < 2 || camera.keyframes.length > 1000) issues.push('Cần từ 2 đến 1000 keyframe.');
+    const ids = new Set<string>();
+    camera.keyframes.forEach((frame, index) => {
+      if (!frame.id.trim() || ids.has(frame.id)) issues.push('Mã keyframe phải khác nhau.');
+      ids.add(frame.id);
+      if (!Number.isFinite(frame.time_sec) || frame.time_sec < 0 || frame.time_sec > camera.duration_sec
+          || (index > 0 && frame.time_sec <= camera.keyframes[index - 1].time_sec)) issues.push('Thời điểm keyframe phải tăng dần và nằm trong thời lượng.');
+      if (![...xyz(frame.position), ...xyz(frame.target)].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000)
+          || xyz(frame.position).every((n, axis) => n === xyz(frame.target)[axis])) issues.push(`Keyframe ${index + 1}: vị trí và điểm nhìn phải hợp lệ, khác nhau.`);
+      if (!Number.isFinite(frame.fov) || frame.fov < 1 || frame.fov > 179) issues.push(`Keyframe ${index + 1}: FOV phải từ 1 đến 179 độ.`);
+    });
+    return [...new Set(issues)];
+  }
   for (const endpoint of ['start', 'end'] as const) {
     const pose = getStudioPose(camera, endpoint);
     const label = endpoint === 'start' ? 'A' : 'B';
