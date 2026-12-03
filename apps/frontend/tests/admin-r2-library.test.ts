@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createR2LibraryHandler, readLibraryTicket, signLibraryTicket, type ObjectStore } from '../server/r2-library';
+import { createR2LibraryHandler, readLibraryTicket, releaseAfterResponse, signLibraryTicket, type ObjectStore } from '../server/r2-library';
 import type { KnowledgeObject, KnowledgeUploadTicket } from '../features/knowledge/types';
 
 const admin = { user: { account_id: '1', username: 'Admin', email: 'admin@example.com', role: 'ADMIN' }, legacy: true };
@@ -147,4 +147,14 @@ test('storage failures do not expose credentials or become sample documents', as
   const { request } = fixture({ execute: async () => { throw Error('SECRET_CREDENTIAL'); } });
   const result = await request('object'); assert.equal(result.status, 503);
   assert.doesNotMatch(await result.text(), /SECRET_CREDENTIAL|demo|vietnam\//);
+});
+
+test('downloads release the R2 connection after the body is consumed, cancelled or fails', async () => {
+  let released = 0;
+  const response = releaseAfterResponse(new Response('download source'), () => { released += 1; });
+  assert.equal(released, 0); assert.equal(await response.text(), 'download source'); assert.equal(released, 1);
+  const cancelled = releaseAfterResponse(new Response(new ReadableStream({ pull() {} })), () => { released += 1; });
+  await cancelled.body!.cancel(); assert.equal(released, 2);
+  const broken = releaseAfterResponse(new Response(new ReadableStream({ pull(controller) { controller.error(Error('connection failed')); } })), () => { released += 1; });
+  await assert.rejects(() => broken.text(), /connection failed/); assert.equal(released, 3);
 });
