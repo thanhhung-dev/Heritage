@@ -31,6 +31,14 @@ export function checkedPreview(value: KnowledgePreview, key: string): KnowledgeP
 }
 
 export function checkedTicket(value: KnowledgeUploadTicket, request: KnowledgeUploadRequest): KnowledgeUploadTicket {
+  if (value?.uploadTransport === 'server') {
+    const path = '/api/admin/r2/library?' + new URLSearchParams({ action: 'transfer', ticket: value.uploadId });
+    if (!value.uploadId || value.objectKey !== request.folder + request.filename || value.method !== 'PUT'
+      || value.uploadUrl !== path || !timestamp(value.sessionExpiresAt) || value.expiresIn <= 0 || value.expiresIn > 900
+      || !Number.isFinite(value.expiresIn) || !record(value.requiredHeaders)
+      || Object.keys(value.requiredHeaders).length !== 1 || value.requiredHeaders['Content-Type'] !== request.contentType) fail();
+    return value;
+  }
   if (value?.uploadTransport === 'multipart') {
     if (!value.uploadId || value.objectKey !== request.folder + value.uploadId + '-' + request.filename
       || !timestamp(value.sessionExpiresAt) || !value.multipart || !Number.isSafeInteger(value.multipart.partSize)
@@ -56,7 +64,8 @@ export function checkedCompletion(value: KnowledgeCompletion, uploadId: string):
 }
 
 export function checkedDownload(value: KnowledgeDownload, key: string): KnowledgeDownload {
-  if (!record(value) || value.key !== key || !secureUrl(value.downloadUrl) || typeof value.expiresIn !== "number"
+  const local = typeof value?.downloadUrl === 'string' && /^\/api\/admin\/r2\/library\?action=fetch&ticket=[A-Za-z0-9_.%-]+$/.test(value.downloadUrl);
+  if (!record(value) || value.key !== key || !(local || secureUrl(value.downloadUrl)) || typeof value.expiresIn !== "number"
       || !Number.isFinite(value.expiresIn) || value.expiresIn <= 0 || value.expiresIn > 900) fail();
   return value;
 }
