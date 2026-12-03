@@ -33,6 +33,9 @@ class StudioCamera(AdminWrite):
             raise ValueError('Keyframe times must be unique, ordered and within camera duration.')
         if any(frame.position == frame.target for frame in self.keyframes):
             raise ValueError('Keyframe position and target must differ.')
+        identifiers = [frame.id for frame in self.keyframes]
+        if any(not identifier.strip() for identifier in identifiers) or len(identifiers) != len(set(identifiers)):
+            raise ValueError('Keyframe identifiers must be nonempty and unique.')
         return self
 
 

@@ -156,3 +156,12 @@ class StudioTests(unittest.TestCase):
         readiness=self.client.get('/api/admin/heritages/1/readiness',headers=self.admin)
         self.assertEqual(readiness.status_code,200,readiness.text)
         self.assertTrue(readiness.json()['ready'],readiness.text)
+
+    def test_duplicate_keyframe_identifiers_are_rejected_without_writes(self):
+        data = self.payload()
+        data['camera']['mode'] = 'keyframes'
+        data['camera']['keyframes'] = [dict(id='same', label='Shot', time_sec=time,
+            position={'x':1,'y':2,'z':3}, target={'x':0,'y':0,'z':0}, fov=45, easing='linear') for time in (0, 12)]
+        response = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'), [])
