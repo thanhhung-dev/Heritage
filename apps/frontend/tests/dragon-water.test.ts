@@ -119,7 +119,7 @@ test("FFT shader adds filtered sampling, camera-focused tessellation and pattern
     assert.match(shader.vertexShader, /hgSampleField/);
     assert.match(shader.fragmentShader, /hgFoamPattern/);
     assert.match(shader.fragmentShader, /fwidth/);
-    assert.equal(fft.mesh.material.defines.HG_MANUAL_FILTER, 1);
+    assert.equal(fft.mesh.material.defines?.HG_MANUAL_FILTER, 1);
     assert.ok(fft.mesh.geometry.attributes.position.count <= 26_000);
   } finally { fft.dispose(); }
 });

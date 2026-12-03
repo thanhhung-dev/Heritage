@@ -49,9 +49,21 @@ class LlamaServerTests(unittest.TestCase):
                 "messages": [{"role": "user", "content": "Xin chào"}],
                 "temperature": 0.0,
                 "max_tokens": 123,
+                "chat_template_kwargs": {"enable_thinking": False},
             },
             timeout=45.0,
         )
+
+    def test_qwen3_empty_content_uses_reasoning_content(self) -> None:
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "choices": [{"message": {"content": "", "reasoning_content": "<think>draft</think>{\"answer_type\":\"conversation\"}"}}],
+            "model": "qwen3",
+        }
+        with patch("apps.backend.core.llm.httpx.post", return_value=response):
+            result = llm._llama_server_generate([{"role": "user", "content": "hi"}], max_tokens=8)
+        self.assertEqual(result, '{"answer_type":"conversation"}')
 
     def test_embedded_generation_captures_model_and_usage(self) -> None:
         model = Mock(model_path="qwen-local")

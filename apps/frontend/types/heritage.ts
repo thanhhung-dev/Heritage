@@ -1,3 +1,4 @@
+import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConfig } from './studio';
 export interface HeritageLanguage {
   code: string;
   name: string;
@@ -157,6 +158,7 @@ export interface HeritageWater {
 }
 
 export interface HeritageScene {
+  studio?: { camera: StudioCameraConfig | null; environment: StudioEnvironmentConfig | null; exploreArea: StudioExploreAreaConfig | null } | null;
   id: number;
   slug: string;
   title: string;

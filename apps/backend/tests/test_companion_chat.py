@@ -163,43 +163,32 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
         self.answer = 'Đây là Bi Đình ở Lăng Tự Đức.'
         self.question = 'Văn bia tại Lăng Tự Đức ghi lại những nội dung gì?'
 
-    async def test_grounded_tour_answer_offers_only_supported_new_same_area_questions(self):
-        valid = {'question': self.question, 'topic': 'nội dung văn bia', 'source_ids': ['42'],
-                 'relevance': 3, 'novelty': 3, 'answered': False, 'answerable': True}
-        other = {**valid, 'question': 'Nhà bia tại Lăng Tự Đức dùng vật liệu gì?', 'topic': 'vật liệu'}
-        for invalid, reason in (
-            ({**other, 'source_ids': ['invented']}, 'unknown_source'),
-            ({**other, 'source_ids': ['foreign']}, 'unknown_source'),
-            ({**other, 'question': 'Văn bia ở Lăng Minh Mạng khác Lăng Tự Đức thế nào?'}, 'other_area'),
-            ({**other, 'question': self.request.recent_suggestions[0]}, 'repeated_question'),
-            ({**other, 'answered': True}, 'already_answered'),
-            ({**other, 'answerable': False}, 'unanswerable'),
-            ({**other, 'relevance': 1}, 'low_relevance'),
-            ({**other, 'novelty': 1}, 'low_novelty'),
-            ({**other, 'question': 'Nhà bia dùng vật liệu gì?'}, 'missing_area'),
-            ({**other, 'question': 'Lăng Tự Đức https://private.test'}, 'unsafe_output'),
-        ):
-            def generate(**kwargs):
-                if 'follow_up_schema' in kwargs:
-                    return json.dumps({'intent': 'explore', 'candidates': [invalid, valid]})
-                return json.dumps({'answer_type': 'answered', 'answer': self.answer,
-                                   'source_ids': ['42'], 'follow_up_questions': ['Gợi ý chưa kiểm tra']})
+    async def test_object_followup_resolves_before_search_in_both_modes(self):
+        from apps.backend.services.passages import PassageEvidence, PassageSearch, RetrievalQuery
+        from apps.backend.services.tour_chat import answer_in_area
 
-            with self.subTest(invalid=invalid):
-                with self.assertLogs('apps.backend.services', level='INFO') as logs:
-                    result = await answer_as_companion(self.request, generate, self.details,
-                        reply_context=self.snapshot, repository=self.repository)
-                self.assertEqual(result['follow_up_questions'], [self.question])
-                self.assertEqual(result['sources'], [self.evidence.to_source()])
+        request = ChatRequest(message='Nó được làm bằng chất liệu gì?', active_area_id='lang-tu-duc',
+            conversation_context=[{'role': 'user', 'content': 'Hiện vật vừa nói tên gì?'},
+                                  {'role': 'assistant', 'content': 'Đó là Bình sen.'}])
+        item = PassageEvidence('material', 'Bình sen được làm bằng đồng.', active_area_id='lang-tu-duc')
+
+        async def search(question, **kwargs):
+            return PassageSearch(RetrievalQuery(question), [item] if 'Bình sen' in question else [])
+
+        def generate(**kwargs):
+            if kwargs.get('rewrite'):
+                return json.dumps({'decision': 'resolved', 'standalone_question': 'Bình sen được làm bằng chất liệu gì?',
+                    'context_refs': [{'source': 'turn_1', 'quote': 'Bình sen'}], 'clarification_question': ''})
+            return json.dumps({'answer_type': 'answered', 'answer': 'Bình sen được làm bằng đồng.',
+                               'source_ids': ['material']})
+
+        for strict in (False, True):
+            with self.subTest(strict=strict), patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': str(strict).lower(),
+                                                                      'WEB_RESEARCH_ENABLED': 'false'}):
+                result = await answer_in_area(request, SimpleNamespace(search_evidence=search), generate, self.details)
                 self.assertEqual(result['answer_type'], 'answered')
-                self.assertIn(self.answer, result['answer'])
-                diagnostic = '\n'.join(logs.output)
-                self.assertIn(f'"{reason}": 1', diagnostic)
-                self.assertIn('candidate_count=2 selected_count=1', diagnostic)
-                self.assertIn('companion_follow_up_started', diagnostic)
-                self.assertIn('companion_follow_up_completed selected_count=1', diagnostic)
-                for private in (self.request.message, self.evidence.text, self.question, 'https://private.test'):
-                    self.assertNotIn(private, diagnostic)
+                self.assertEqual(result['answer'], 'Bình sen được làm bằng đồng.')
+                self.assertEqual(result['sources'], [item.to_source()])
 
     async def test_unambiguous_recall_does_not_require_a_regex_cue_or_evidence(self):
         from apps.backend.services.tour_chat import answer_in_area
@@ -235,6 +224,50 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                     repository=SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(evidence=[]))))
             self.assertEqual(caught.exception.status, 503)
             self.assertNotIn('turn_99', caught.exception.detail)
+
+    async def test_scene_deictic_followup_uses_verified_scene_and_distinguishes_llm_http_errors(self):
+        import httpx
+        from apps.backend.services.passages import PassageEvidence
+
+        scene_item = PassageEvidence('bi-dinh', 'Bi Đình tại Khiêm Lăng là nơi dựng bia đá.')
+        seen_queries: list[str] = []
+
+        async def search(query_text, **kwargs):
+            seen_queries.append(query_text)
+            return SimpleNamespace(evidence=[scene_item] if 'Bi Đình' in query_text else [])
+
+        request = ChatRequest(
+            message='đây là địa điểm gì ?', active_area_id='lang-tu-duc', heritage_id=10,
+            tour_context={'scene_id': 100},
+            conversation_context=[
+                {'role': 'user', 'content': 'Vua Tự Đức trị vì bao lâu?'},
+                {'role': 'assistant', 'content': 'Ông trị vì 36 năm.'},
+            ],
+        )
+        snapshot = TourReplyContext(scene_id=100, scene_key='s0', scene_title='Bi Đình', mode='scene')
+
+        def generate(**kwargs):
+            if kwargs.get('rewrite'):
+                raise AssertionError('Pure scene question with verified view must skip rewrite')
+            return json.dumps({'answer_type': 'answered', 'answer': 'Đây là Bi Đình tại Khiêm Lăng.',
+                               'source_ids': ['bi-dinh']})
+
+        result = await answer_as_companion(
+            request, generate, self.details, reply_context=snapshot,
+            repository=SimpleNamespace(search_evidence=search),
+        )
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertTrue(any('Cảnh đang xem: Bi Đình' in q for q in seen_queries))
+
+        # Upstream llama.cpp HTTP failure reports model unavailability instead of context error.
+        ambiguous = request.model_copy(update={'message': 'Ông ấy xây nơi này năm nào?'})
+        with self.assertRaises(CompanionChatError) as llm_down:
+            await answer_as_companion(
+                ambiguous, Mock(side_effect=httpx.ConnectError('llama offline')), self.details,
+                reply_context=snapshot, repository=SimpleNamespace(search_evidence=search),
+            )
+        self.assertEqual(llm_down.exception.status, 503)
+        self.assertIn('Model trả lời hiện chưa sẵn sàng', llm_down.exception.detail)
 
     async def test_named_followup_inherits_attribute_before_retrieval_and_answering(self):
         from apps.backend.services.passages import PassageEvidence
@@ -376,31 +409,13 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                 result = await answer_in_area(self.request, self.repository, model, self.details,
                     reply_context=self.snapshot)
                 self.assertEqual(result['sources'], [self.evidence.to_source()])
-                self.assertIn(self.answer, result['answer'])
-
-    async def test_no_remaining_budget_returns_the_answer_without_suggestions(self):
-        def generate(**kwargs):
-            if 'follow_up_schema' in kwargs:
-                return json.dumps({'intent': 'explore', 'candidates': [{
-                    'question': self.question, 'topic': 'văn bia', 'source_ids': ['42'],
-                    'relevance': 3, 'novelty': 3, 'answered': False, 'answerable': True,
-                }]})
-            return json.dumps({'answer_type': 'answered', 'answer': self.answer, 'source_ids': ['42']})
-
-        with patch('apps.backend.services.companion_chat.chat_timeout_seconds', return_value=1), \
-                self.assertLogs('apps.backend.services', level='INFO') as logs:
-            result = await answer_as_companion(self.request, generate, self.details,
-                reply_context=self.snapshot, repository=self.repository)
-        self.assertEqual(result['follow_up_questions'], [])
-        self.assertEqual(result['sources'], [self.evidence.to_source()])
-        self.assertIn(self.answer, result['answer'])
-        self.assertIn('reason=budget_exhausted', '\n'.join(logs.output))
+                self.assertEqual(result['follow_up_questions'], [])
+                self.assertEqual(model.call_count, 1)
 
     async def test_missing_evidence_does_not_offer_model_invented_questions(self):
         self.repository.search_evidence.return_value.evidence = []
         with patch('apps.backend.services.companion_chat.research_heritage',
-                   AsyncMock(return_value=ResearchResult())), \
-                self.assertLogs('apps.backend.services', level='INFO') as logs:
+                   AsyncMock(return_value=ResearchResult())):
             result = await answer_as_companion(self.request,
                 lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
                     'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
@@ -408,7 +423,6 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer_type'], 'insufficient_evidence')
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [])
-        self.assertIn('companion_follow_up_skipped reason=insufficient_evidence', '\n'.join(logs.output))
 
     async def test_invalid_answer_citation_abstains_without_sources(self):
         result = await answer_as_companion(self.request,

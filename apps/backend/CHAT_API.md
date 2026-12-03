@@ -168,18 +168,17 @@ Tour requests may include `recent_suggestions`, an optional list of up to six
 previously displayed questions (1–200 characters each). Older clients may omit
 it. This hint only reduces repeated suggestions; it is not evidence or a signal
 of a lasting user preference. The existing `follow_up_questions` response field
-contains zero to two suggestions for tour answers. A separate model pass considers
-the current question, answer, bounded dialogue, recent suggestions and retrieved
-evidence. It suppresses suggestions for correction/closing intent, filters
-unsupported, already answered or repeated candidates, then ranks relevance,
-novelty and diversity. Semantic judgments are model estimates, not independent
-proof of answerability. Invalid or timed-out planning returns an empty list and
-preserves the answer; raw-source fallback, social, recall and out-of-scope replies
-do not launch this pass. No schema migration or additional retrieval is involved.
+contains zero to two suggestions for cited tour answers. In the answered path,
+the local NetworkX heritage graph proposes a related place only when the place
+is named in both the answer and a cited internal passage. Previously displayed
+questions are suppressed. This path does not call the model a second time;
+uncited, web-only, social, recall and out-of-scope replies have no follow-ups.
+The separate `/api/chat/suggestions` opening-chip endpoint may still use the
+optional model planner; its invalid or timed-out output remains an empty list.
 The UI displays suggestions only for the latest assistant reply. The client does
 not currently distinguish a suggestion click from an identical typed question.
-Optional planning uses the cancellable `llama_server` backend, at most three
-candidates and a 12-second budget within the chat deadline. The in-process
+Opening-chip planning uses the cancellable `llama_server` backend, at most three
+candidates and an 8-second budget within the chat deadline. The in-process
 `llama_cpp` backend skips this optional pass. Legacy unscoped chat with no evidence
 returns `insufficient_evidence`; scoped Tavily research remains in the tour service.
 
@@ -249,7 +248,7 @@ session lifecycle, verification evidence, and remaining acceptance gates.
 The 201 response includes:
 
 - `conversation_id`, `message_id`, `answer`.
-- `sources`: cited passage id, URL and retrieval metadata. Passage titles are not attached. Web hits still carry the page title in `doc`.
+- `sources`: cited passage id, URL and retrieval metadata. Internal passages with a location note carry that label in `doc` for saved citation titles; web hits carry the page title in `doc`.
 - `citations`: normalized records with `id`, `message_id`, `source_title`,
   `source_url`, `relevance_score`. Unsafe URLs and nonfinite scores are removed.
 - `answer_type`, `needs_user_choice`, `clarification_question`, `suggestions`.
@@ -374,7 +373,9 @@ alone does not extend the chat deadline. A 504 detail reports the configured
 chat limit rather than a hard-coded 30 seconds.
 
 The backend initializes BGE-M3 and encodes a short warmup query in its lifespan
-before accepting requests. First-start imports/model loading therefore do not
+before accepting requests. It then sends one 1-token chat completion with the
+same system prompt so llama-server can fill its KV cache. A missing llama server
+does not block startup. First-start imports/model loading therefore do not
 consume the first user's chat deadline. Startup can take longer on a cold cache;
 wait for `Query embedding model ready` and Uvicorn's startup-complete log before
 sending chat requests. Embedding initialization failure fails startup and releases

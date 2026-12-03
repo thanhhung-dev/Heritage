@@ -28,6 +28,16 @@ def validate_svg(data):
                 raise ValueError('External SVG references are not allowed.')
 
 
+def validate_hdr(data):
+    header=data.decode('ascii',errors='ignore')
+    match=re.search(r'(?:^|\n)-Y (\d+) \+X (\d+)\r?\n',header)
+    if not header.startswith(('#?RADIANCE','#?RGBE')) or 'FORMAT=32-bit_rle_rgbe' not in header or not match:
+        raise ValueError('Expected a Radiance HDR environment.')
+    height,width=map(int,match.groups())
+    if not (1 <= width <= 4096 and 1 <= height <= 2048):
+        raise ValueError('HDR environment resolution exceeds 4096 by 2048.')
+
+
 def inspect_asset(data, filename, size):
     extension = PurePosixPath(filename).suffix.lower()
     valid = {
@@ -43,7 +53,9 @@ def inspect_asset(data, filename, size):
         '.sog': lambda: data.startswith(b'PK\x03\x04'), '.splat': lambda: size >= 32 and size % 32 == 0,
         '.vtt': lambda: data.decode('utf-8-sig').startswith('WEBVTT'),
     }
-    if extension == '.svg':
+    if extension == '.hdr':
+        validate_hdr(data)
+    elif extension == '.svg':
         validate_svg(data)
     elif extension not in valid or not valid[extension]():
         raise ValueError('Uploaded bytes do not match the selected file format.')
@@ -57,7 +69,7 @@ def verify_asset(storage, ticket):
     if not isinstance(etag, str) or not etag:
         raise HTTPException(409, 'R2 did not provide an asset version.')
     extension = PurePosixPath(ticket.filename).suffix.lower()
-    limit = ticket.size_bytes if extension in {'.svg', '.vtt'} else min(ticket.size_bytes, 512)
+    limit = ticket.size_bytes if extension in {'.svg', '.vtt'} else min(ticket.size_bytes, 16384 if extension == '.hdr' else 512)
     response = storage.call('get_object', Key=ticket.staging_key, IfMatch=etag, Range=f'bytes=0-{limit-1}')
     stream = response['Body']
     try:

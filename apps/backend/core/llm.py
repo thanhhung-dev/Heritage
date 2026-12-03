@@ -20,6 +20,18 @@ from apps.backend.core.observability import DEPENDENCY_HEALTH, rag_observation
 from apps.backend.core.prompt import chat_messages
 
 
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def llama_message_text(message: dict) -> str:
+    """Qwen3 may leave content empty and put the answer in reasoning_content."""
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        content = message.get("reasoning_content") if isinstance(message, dict) else ""
+    if not isinstance(content, str):
+        content = ""
+    return _THINK.sub("", content).strip()
+
 def alias_passage_headers(context: str) -> tuple[str, dict[str, str]]:
     """Shorten only passage headers; return a request-local alias -> original map."""
     originals: dict[str, str] = {}
@@ -157,8 +169,8 @@ def _llama_server_generate(
                     "messages": messages,
                     "temperature": 0.0,
                     "max_tokens": max_tokens,
-                    **({"response_format": response_format,
-                        "chat_template_kwargs": {"enable_thinking": False}} if response_format else {}),
+                    "chat_template_kwargs": {"enable_thinking": False},
+                    **({"response_format": response_format} if response_format else {}),
                 },
                 timeout=timeout,
             )
@@ -178,7 +190,7 @@ def _llama_server_generate(
                 )
             )
             DEPENDENCY_HEALTH.labels("llama").set(1)
-            return payload["choices"][0]["message"]["content"].strip()
+            return llama_message_text(payload["choices"][0]["message"])
         except Exception:
             DEPENDENCY_HEALTH.labels("llama").set(0)
             span.set_attribute("error.type", "llama_dependency_error")
@@ -280,11 +292,11 @@ def generate_response_with_details(
                         f"\n\nYêu cầu cần đánh giá:\n{question}"
                     )}]
         schema = GRADE_SCHEMA
-        max_tokens = min(max_tokens, 256)
+        max_tokens = min(max_tokens, 512)
     elif rewrite:
         messages = rewrite_messages(question, user_history or [], dialogue=dialogue, viewing_context=viewing_context)
         schema = FollowupResolution.model_json_schema()
-        max_tokens = min(max_tokens, 256)
+        max_tokens = min(max_tokens, 384)
     elif conversation:
         context, citation_aliases = alias_passage_headers(context)
         messages = conversation_messages(
@@ -351,3 +363,15 @@ def generate_response(
         resolved_question=resolved_question, dialogue_recall=dialogue_recall,
         web_grade_schema=web_grade_schema, follow_up_schema=follow_up_schema, generation_timeout=generation_timeout,
     ).answer
+
+
+def warm_llama_prefix() -> None:
+    """Prefill the chat system prompt so the first user request reuses KV cache."""
+    generate_response(
+        "Di sản.",
+        context="",
+        max_tokens=1,
+        conversation=True,
+        retrieval_status="not_required",
+        generation_timeout=90,
+    )

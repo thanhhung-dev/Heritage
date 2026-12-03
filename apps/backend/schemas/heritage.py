@@ -157,6 +157,9 @@ class SceneHighlightOut(BaseModel):
 # Scene detail (full) — becomes "scene" in the FULL single-load payload
 #######################################################################
 
+from apps.backend.schemas.studio_playback import StudioPlayback
+
+
 class SceneDetailOut(BaseModel):
     """Full scene payload for the single-load content endpoint."""
     id: int
@@ -167,6 +170,7 @@ class SceneDetailOut(BaseModel):
     guide_stories: list[GuideStory] = Field(default_factory=list)
     use_ambient_audio_alt: bool = False
     use_interior_model: bool = False
+    studio: StudioPlayback | None = None
     sky: SkyPresetOut | None = None
     water: SceneWater | None = None
     camera: CameraOut

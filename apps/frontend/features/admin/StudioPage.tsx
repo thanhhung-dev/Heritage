@@ -130,23 +130,17 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     uploader.current?.abort();
     const controller = new AbortController(); uploader.current = controller;
     setAssetBusy(true); setSaveError(false);
-    let registered = false;
     try {
       const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Đang tải model: ${percent}%`); });
       await adminApi(`/scenes/${sceneId}/model-assets`, { method: 'POST', ...jsonBody({ upload_id: uploaded.upload_id }), signal: controller.signal });
-      registered = true;
-      if (mounted.current) setPreviewVersion(version => version + 1);
       const loaded = await loadStudioSceneBundle(sceneId);
       if (!controller.signal.aborted && mounted.current) {
         setBundle(loaded.bundle); savedBundle.current = structuredClone(loaded.bundle);
+        setPreviewVersion(version => version + 1);
         setMessage('Đã đăng ký model. File camera path cần có camera và animation GLB.');
       }
     } catch (error) {
-      if (!controller.signal.aborted && mounted.current) {
-        setSaveError(true);
-        setMessage(registered ? 'Model đã đăng ký nhưng chưa tải lại được dữ liệu Studio. Tải lại để xác nhận.'
-          : error instanceof Error ? error.message : 'Tải model thất bại.');
-      }
+      if (!controller.signal.aborted && mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Tải model thất bại.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
   }
 

@@ -32,6 +32,7 @@ const TARGET_NODE_NAMES = new Set([
 const DEFAULT_FOV = 50;
 
 export interface CameraPathPose {
+  up?: THREE.Vector3;
   position: THREE.Vector3;
   /** Điểm OrbitControls quay quanh — luôn là một điểm thật, không bao giờ null. */
   target: THREE.Vector3;

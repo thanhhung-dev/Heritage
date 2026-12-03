@@ -50,12 +50,17 @@ async def publication_readiness(db, heritage):
             if scene_model_source(heritage, scene, models) == 'missing':
                 issue('model', 'model_required', f'{label} needs a usable model.', scene)
             try:
-                camera = CameraConfig(start_position=scene.cam_start_pos, start_target=scene.cam_start_target,
-                    zoom_position=scene.cam_zoom_pos, zoom_target=scene.cam_zoom_target, path_url=scene.camera_path_url)
-                if not (usable_asset(camera.path_url) or camera.start_position is not None):
-                    raise ValueError('Missing camera')
-                if camera.path_url and not usable_asset(camera.path_url):
-                    raise ValueError('Invalid camera path')
+                authored_camera = settings.get(scene.id, {}).get('camera')
+                if authored_camera and authored_camera.get('mode') == 'keyframes':
+                    from apps.backend.schemas.studio_playback import StudioCamera
+                    StudioCamera.model_validate(authored_camera)
+                else:
+                    camera = CameraConfig(start_position=scene.cam_start_pos, start_target=scene.cam_start_target,
+                        zoom_position=scene.cam_zoom_pos, zoom_target=scene.cam_zoom_target, path_url=scene.camera_path_url)
+                    if not (usable_asset(camera.path_url) or camera.start_position is not None):
+                        raise ValueError('Missing camera')
+                    if camera.path_url and not usable_asset(camera.path_url):
+                        raise ValueError('Invalid camera path')
             except ValueError:
                 issue('camera', 'camera_invalid', f'{label} needs a valid camera pose or path.', scene)
             try:

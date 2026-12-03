@@ -125,9 +125,9 @@ Changing an editor value requires Save before the tour preview updates.
   runtime dependencies (the local Python environment currently lacks Redis).
 - Fresh Figma comparison remains unavailable because the connected Figma MCP
   quota is exhausted. Existing FE designs and frame mappings were used. Advanced
-  editor metadata (including keyframe/easing/HDRI/orbit options) is persisted;
-  the existing viewer continues using its supported camera A/B or registered
-  camera GLB and procedural-sky behavior. No renderer/control rewrite is included.
+  editor metadata now reaches the viewer: keyframe/easing/HDRI/orbit runtime
+  support was completed in the 2026-12-03 follow-up. See
+  [Studio runtime verification](admin-studio-runtime-2026-12-03.md).
 - Ingestion uses its existing four durable states; no simulated cancel state is
   introduced. Choose pipelines from Ingestion to index approved revisions.
   AI guide evidence remains managed through actual linked knowledge passages;

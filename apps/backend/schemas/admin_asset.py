@@ -12,13 +12,14 @@ FORMATS = {
     'video': {'mp4': 'video/mp4', 'webm': 'video/webm'},
     'model': {'glb': 'model/gltf-binary', 'splat': 'application/octet-stream', 'sog': 'application/octet-stream'},
     'caption': {'vtt': 'text/vtt'},
+    'environment': {'hdr': 'image/vnd.radiance'},
 }
 MAX_BYTES = {'image': 20*1024**2, 'logo': 2*1024**2, 'audio': 256*1024**2,
-    'video': 512*1024**2, 'model': 512*1024**2, 'caption': 2*1024**2}
+    'video': 512*1024**2, 'model': 512*1024**2, 'caption': 2*1024**2, 'environment': 32*1024**2}
 
 
 class AssetUploadCreate(AdminWrite):
-    purpose: Literal['image', 'logo', 'audio', 'video', 'model', 'caption']
+    purpose: Literal['image', 'logo', 'audio', 'video', 'model', 'caption', 'environment']
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=128)
     size_bytes: int = Field(gt=0, le=512*1024**2, strict=True)

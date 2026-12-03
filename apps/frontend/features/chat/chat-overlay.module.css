@@ -611,6 +611,19 @@
   line-height: 1.5;
 }
 
+.retryButton {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .userMessage {
   align-items: flex-end;
   text-align: right;

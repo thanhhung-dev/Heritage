@@ -51,7 +51,14 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
               {new Date(message.createdAt).toLocaleTimeString("vi", { hour: "2-digit", minute: "2-digit" })}
             </time>}
             {message.answerType === "development_mock" && <span className={styles.answerStatus}>Sample answer</span>}
-            {message.delivery && !sending && <span className={styles.answerStatus}>Chưa xác nhận gửi thành công — bạn có thể gửi lại.</span>}
+            {message.delivery === "failed" && !sending && (
+              <span className={styles.answerStatus}>
+                Chưa xác nhận gửi thành công —{" "}
+                <button type="button" className={styles.retryButton} onClick={() => onSend(message.content)}>
+                  gửi lại
+                </button>
+              </span>
+            )}
             {message.needsUserChoice && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
             {message.abstained && message.answerType !== "out_of_scope"
               && message.answerType !== "insufficient_evidence" && (

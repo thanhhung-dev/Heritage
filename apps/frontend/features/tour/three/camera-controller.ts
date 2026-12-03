@@ -624,9 +624,9 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
      * đều thành nhiễu. Cùng đường ghi với `updateTimeline` (`applyPose`) để cờ
      * `drivingPose` vẫn đúng.
      */
-    applyPathPose(position: THREE.Vector3, target: THREE.Vector3, fov: number) {
+    applyPathPose(position: THREE.Vector3, target: THREE.Vector3, fov: number, up:THREE.Vector3 = upY) {
       noteAuthoredDistance(position, target);
-      applyPose(position, target, fov, upY);
+      applyPose(position, target, fov, up);
     },
     finishPathPose() {
       if (!drivingPose) return;

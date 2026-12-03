@@ -8,16 +8,18 @@ import os
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, append_graph_follow_up_hint, related_follow_ups, evidence_cite_id, grounded_source_ids,
-    dialogue_turns, is_social_turn, rewrite_followup, visible_answer,
+    ConversationAnswer, append_graph_follow_up_hint, evidence_cite_id, grounded_source_ids,
+    dialogue_turns, is_social_turn, related_follow_ups, rewrite_followup,
+    visible_answer,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.ai.providers.llm import generate_response, get_generation_details
-from apps.backend.common.observability import correlation_id, observe_grounded_qa, rag_observation
+from apps.backend.core.observability import correlation_id, observe_grounded_qa, rag_observation
 from apps.backend.common.search.opensearch import PassageStore, SearchError
 from apps.backend.ai.retrieval.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
@@ -25,7 +27,7 @@ from apps.backend.services.tour_chat import TourChatError, answer_in_area
 from apps.backend.services.tour_suggestions import suggest_tour_questions
 from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
-from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, validated_tour_context
+from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, publish_stream_status, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens, compact_evidence,
@@ -67,6 +69,8 @@ async def chat_suggestions(
                 timeout=min(chat_timeout_seconds(), 8.5),
             )
     except TimeoutError:
+        log.warning("tour_opening_suggestions_failed reason=timeout area_id=%s timeout_seconds=%.3f",
+                    req.active_area_id, min(chat_timeout_seconds(), 8.5))
         suggestions = []
     return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 
@@ -106,6 +110,58 @@ async def chat(req: ChatRequest, request: Request, repository: PassageRepository
             'selected_passage_ids': [s['passage_id'] for s in response.sources],
         })
         return response
+
+
+@router.post("/chat/stream", responses={
+    200: {"description": "Server-sent events: status, result hoặc error."},
+})
+async def chat_stream(req: ChatRequest, request: Request, repository: PassageRepository = Depends(get_repository)):
+    """Stream real processing stages while preserving the established JSON endpoint."""
+    async def events():
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        task = None
+        timeout = chat_timeout_seconds()
+
+        def report(stage: str):
+            publish_stream_status(queue, stage)
+
+        def encode(event: dict) -> str:
+            return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        try:
+            async with abort_llama_on_disconnect(request):
+                yield encode({"type": "status", "stage": "analyzing"})
+                task = asyncio.create_task(asyncio.wait_for(
+                    _chat(req, repository, on_status=report,
+                          answer_cache=getattr(request.app.state, "answer_cache", None)), timeout=timeout,
+                ))
+                while not task.done() or not queue.empty():
+                    try:
+                        stage = await asyncio.wait_for(queue.get(), timeout=0.1)
+                    except TimeoutError:
+                        continue
+                    yield encode({"type": "status", "stage": stage})
+                result = await task
+                yield encode({"type": "result", "data": result.model_dump()})
+        except HTTPException as error:
+            detail = error.detail
+            message = detail.get("message", "AI hiện không thể trả lời. Vui lòng thử lại.") if isinstance(detail, dict) else str(detail)
+            yield encode({"type": "error", "message": message, "status": error.status_code})
+        except TimeoutError:
+            yield encode({
+                "type": "error", "message": f"AI phản hồi quá thời gian chờ {timeout:g} giây.", "status": 504,
+            })
+        except asyncio.CancelledError:
+            if task and not task.done():
+                task.cancel()
+            raise
+        except Exception:
+            log.exception("Chat stream failed")
+            yield encode({"type": "error", "message": "AI hiện không thể trả lời. Vui lòng thử lại."})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+    })
 
 
 async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=None,
@@ -168,7 +224,9 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
     # Retrieval remains unchanged; only factual answers require its evidence.
     result = PassageSearch(RetrievalQuery(asked), [])
     try:
-        result = await repository.search_evidence(search_text)
+        result = await repository.search_evidence(
+            search_text, **({"on_status": on_status} if on_status is not None else {}),
+        )
     except EmbeddingError:
         log.exception("Query embedding lỗi")
         raise HTTPException(status_code=503, detail={
@@ -257,12 +315,16 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         return raw, get_generation_details()
 
     try:
+        if on_status:
+            on_status("synthesizing")
         raw, details = await asyncio.to_thread(generate)
         if details.truncated is True:
             raise ValueError("Incomplete model answer")
         parsed = ConversationAnswer.model_validate_json(raw)
         if parsed.answer_type == "insufficient_evidence" and answer_pack.compacted and not research.evidence:
             context, _ = build_context(answer_pack.expanded_context)
+            if on_status:
+                on_status("synthesizing")
             raw, details = await asyncio.to_thread(generate)
             if details.truncated is True:
                 raise ValueError("Incomplete model answer")
@@ -271,7 +333,9 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
             await lookup_web()
             if research.evidence:
                 answer_pack = compact_evidence(result.evidence, asked, budget=COMBINED_ANSWER_BUDGET)
-                context, _ = build_context(answer_pack.context)
+                context, graph_items = build_context(answer_pack.context)
+                if on_status:
+                    on_status("synthesizing")
                 raw, details = await asyncio.to_thread(generate)
                 if details.truncated is True:
                     raise ValueError("Incomplete model answer")

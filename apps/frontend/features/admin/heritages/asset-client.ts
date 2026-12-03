@@ -8,6 +8,7 @@ export const assetFormats = {
   video: { mp4: 'video/mp4', webm: 'video/webm' },
   model: { glb: 'model/gltf-binary', splat: 'application/octet-stream', sog: 'application/octet-stream' },
   caption: { vtt: 'text/vtt' },
+  environment: { hdr: 'image/vnd.radiance' },
 } as const;
 export type AssetPurpose = keyof typeof assetFormats;
 
