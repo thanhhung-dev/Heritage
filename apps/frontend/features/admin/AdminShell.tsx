@@ -3,13 +3,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-<<<<<<< HEAD
-import { App, Button, ConfigProvider, Modal, Result, theme } from 'antd';
-import { AUTH_CHANGE_EVENT, updateStoredUser, type User } from '@/lib/auth';
-=======
 import { App, Button, ConfigProvider, Dropdown, Modal, Result, theme } from 'antd';
 import { AUTH_CHANGE_EVENT, getUser, updateStoredUser, type User } from '@/lib/auth';
->>>>>>> 68e617557f203900e3d50e675ec9ba3929cae398
 import { adminToken, clearAdminSession, signOutAdmin } from '@/features/admin-auth/admin-session';
 import { AdminIdentityError, readAdminIdentity, type AdminIdentity } from '@/features/admin-auth/admin-identity';
 import { adminLandingPath } from '@/features/admin-auth/landing';

@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -15,9 +14,12 @@ from apps.backend.ai.providers.reranker import (
     RerankSettings,
     score_passages_async,
 )
-from apps.backend.common.utils.text import strip_accents
 from apps.backend.core.observability import rag_observation
-from apps.backend.services.graph_index import graph_for_passages
+from apps.backend.services.graph_index import (
+    find_relation_paths,
+    graph_for_passages,
+    is_relation_question,
+)
 from apps.backend.services.tour_passages import matches_reviewed_passage
 from apps.backend.services.tour_scope import resolve_area
 
@@ -38,6 +40,8 @@ class PassageEvidence:
     score: float = 0.0
     source_url: str = ''
     active_area_id: str | None = None
+    relation_group: tuple[str, ...] = ()
+    relation_hint: str = ''
 
     def to_source(self) -> dict:
         return {'passage_id': self.id, 'chunk_id': self.id,
@@ -75,8 +79,7 @@ class PassageRepository:
         on_status: Callable[[str], None] | None = None,
     ) -> PassageSearch:
         question = question.strip()
-        intent = frozenset({'relation'} if re.search(r'\b(lien quan|quan he|so sanh|khac nhau)\b',
-                                                    strip_accents(question)) else {'general'})
+        intent = frozenset({'relation'} if is_relation_question(question) else {'general'})
         query = RetrievalQuery(question, intent=intent)
         area = resolve_area(active_area_id) if active_area_id is not None else None
         if not question or limit <= 0 or passage_links is not None and not passage_links:
@@ -113,6 +116,41 @@ class PassageRepository:
                     options['similarity_gate'] = rerank.filter_similarity
                 rows = [row for row in await self.store.search(retrieval_text, vectors[0], **options)
                         if in_scope(row)]
+            hybrid_ids = {row['id'] for row in rows}
+            graph_cap = min(8, rerank.candidates) if rerank.enabled else 8
+            paths = await asyncio.to_thread(find_relation_paths, question,
+                active_area_id=area.id if area else None, max_sources=min(limit, graph_cap))
+            if paths:
+                # Reserve no more than eight distinct graph sources per request.
+                bounded_paths = []
+                source_ids = set()
+                for path in paths:
+                    proposed = source_ids | set(path.passage_ids)
+                    if len(proposed) <= graph_cap:
+                        bounded_paths.append(path)
+                        source_ids = proposed
+                try:
+                    fetched = await self.store.get_passages(sorted(source_ids),
+                        active_area_id=area.id if area else None, artifact_key=artifact_key)
+                    by_id = {str(row['id']): row for row in fetched if in_scope(row)}
+                    paths = [path for path in bounded_paths if all(
+                        identity in by_id and path.matches(by_id[identity]) for identity in path.passage_ids)]
+                    support_ids = {identity for path in paths for identity in path.passage_ids}
+                    graph_rows = [by_id[identity] for identity in sorted(support_ids - hybrid_ids)]
+                    if rerank.enabled:
+                        # Keep complete graph bundles inside the existing candidate ceiling.
+                        reserved = support_ids & hybrid_ids
+                        remaining = rerank.candidates - len(support_ids)
+                        ordinary = [row for row in rows if row['id'] not in support_ids][:max(0, remaining)]
+                        keep = reserved | {row['id'] for row in ordinary}
+                        rows = [row for row in rows if row['id'] in keep]
+                    # Use the current, verified body for chain sources, including hybrid hits.
+                    rows = [by_id[row['id']] if row['id'] in support_ids else row for row in rows]
+                    rows.extend(graph_rows)
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+                    log.warning('graph_relation_fallback reason=source_fetch_failed error_type=%s',
+                                type(error).__name__)
+                    paths = []
             candidate_count = len(rows)
             rerank_seconds = 0.0
             if rerank.enabled:
@@ -149,9 +187,38 @@ class PassageRepository:
                             zip(scores, rows), key=lambda item: item[0], reverse=True,
                         )]
                     rerank_seconds = time.perf_counter() - started
+            rank = {row['id']: index for index, row in enumerate(rows)}
+            paths = [path for path in paths if set(path.passage_ids) <= rank.keys()]
+            # Rank each path as an indivisible bundle at its best member's position.
+            # A low-scoring bridge cannot be discarded while retaining its conclusion.
+            bundles = [(min(rank[i] for i in path.passage_ids), path) for path in paths]
+            bundles.sort(key=lambda value: value[0])
+            selected_group: tuple[str, ...] = ()
+            relation_hint = ''
+            ordered = []
+            by_id = {row['id']: row for row in rows}
+            graph_only = {i for path in paths for i in path.passage_ids} - hybrid_ids
+            for row in rows:
+                if len(ordered) >= limit:
+                    break
+                if not row['text'].strip():
+                    continue
+                if row['id'] in {item['id'] for item in ordered}:
+                    continue
+                matching = next((path for _, path in bundles if row['id'] in path.passage_ids), None)
+                if matching and not selected_group and len(ordered) + len(matching.passage_ids) <= limit:
+                    selected_group = matching.passage_ids
+                    relation_hint = matching.hint
+                    ordered.extend(by_id[i] for i in selected_group)
+                elif row['id'] not in graph_only:
+                    ordered.append(row)
+            rows = ordered
             methods = {row['id']: ('opensearch_hybrid',) for row in rows}
             if rerank.enabled:
                 methods = {row['id']: ('opensearch_hybrid', 'cross_encoder_rerank') for row in rows}
+            for identity in selected_group:
+                methods[identity] = tuple(method for method in methods[identity]
+                    if method != 'opensearch_hybrid' or identity in hybrid_ids) + ('microsoft_graphrag',)
             picked = []
             size = 0
             for row in rows:
@@ -164,16 +231,22 @@ class PassageRepository:
                     object_key=row.get('object_key', ''), source_url=row.get('source_url', ''),
                     score=float(row.get('score', 0)), retrieval_methods=methods[row['id']],
                     active_area_id=row.get('active_area_id'),
+                    relation_group=selected_group if row['id'] in selected_group else (),
+                    relation_hint=relation_hint if row['id'] in selected_group else '',
                 ))
                 size += cost
                 if len(picked) >= limit:
                     break
             selected = {p.id for p in picked}
-            graph_context = graph_for_passages(selected, active_area_id=area.id if area else None)
+            graph_context = await asyncio.to_thread(graph_for_passages, selected,
+                active_area_id=area.id if area else None, source_rows=rows)
             observation.update(output=[p.to_source() for p in picked],
                                metadata={'selected_count': len(picked), 'context_chars': size,
                                          'candidate_count': candidate_count, 'rerank_enabled': rerank.enabled,
+                                         'graph_path_count': len(paths),
+                                         'graph_selected_source_count': len(selected_group),
                                          'rerank_seconds': rerank_seconds})
+            log.info('graph_relation_selection paths=%d selected_sources=%d', len(paths), len(selected_group))
             log.info('passage_selection candidates=%d selected=%d context_chars=%d rerank=%s rerank_seconds=%.3f',
                      candidate_count, len(picked), size, rerank.enabled, rerank_seconds)
             return PassageSearch(query, picked, graph_context)

@@ -285,7 +285,7 @@ def _render_blocks(
     return "\n\n".join(blocks)
 
 
-def compact_evidence(
+def _compact_evidence(
     evidence: Sequence[Any],
     question: str,
     *,
@@ -484,6 +484,49 @@ def compact_evidence(
         compacted=bool(remaining_keys),
         residual_relevant=bool(residual_text and has_residual_signal),
     )
+
+
+def compact_evidence(
+    evidence: Sequence[Any], question: str, *, focus: str = '', area_title: str = '',
+    budget: int = ANSWER_CONTEXT_BUDGET, residual_budget: int = RESIDUAL_CONTEXT_BUDGET,
+    expanded_budget: int = OVERVIEW_CONTEXT_BUDGET,
+    id_fn: Callable[[Any], str] = evidence_cite_id,
+    required_ids: set[str] | frozenset[str] = frozenset(),
+) -> CompactedEvidence:
+    """Preserve complete relation chains through every character-budget selection."""
+    groups = {tuple(getattr(item, 'relation_group', ())) for item in evidence
+              if getattr(item, 'relation_group', ())}
+    available = {str(id_fn(item)) for item in evidence}
+    incomplete = {i for group in groups if not set(group) <= available for i in group}
+    if incomplete:
+        return compact_evidence([item for item in evidence if str(id_fn(item)) not in incomplete],
+            question, focus=focus, area_title=area_title, budget=budget, residual_budget=residual_budget,
+            expanded_budget=expanded_budget, id_fn=id_fn, required_ids=required_ids)
+    hints = ' '.join(dict.fromkeys(getattr(item, 'relation_hint', '') for item in evidence))
+    protected = {i for group in groups for i in group}
+    packed = _compact_evidence(evidence, f'{question} {hints}'.strip(), focus=focus, area_title=area_title,
+        budget=budget, residual_budget=residual_budget, expanded_budget=expanded_budget,
+        id_fn=id_fn, required_ids=set(required_ids) | protected)
+    if not groups:
+        return packed
+    present = set(re.findall(r'^\[Passage ([^\]\n]+)\]\n', packed.context, re.MULTILINE))
+    dropped = {i for group in groups if not set(group) <= present for i in group}
+    if dropped:
+        return compact_evidence([item for item in evidence if str(id_fn(item)) not in dropped],
+            question, focus=focus, area_title=area_title, budget=budget, residual_budget=residual_budget,
+            expanded_budget=expanded_budget, id_fn=id_fn, required_ids=required_ids)
+
+    def whole_groups(text: str) -> str:
+        blocks = re.split(r'(?=^\[Passage [^\]\n]+\]\n)', text, flags=re.MULTILINE)
+        ids = set(re.findall(r'^\[Passage ([^\]\n]+)\]\n', text, re.MULTILINE))
+        partial = {i for group in groups if not set(group) <= ids for i in group}
+        return '\n\n'.join(block.strip() for block in blocks if block.strip()
+            and not any(block.startswith(f'[Passage {identity}]\n') for identity in partial))
+
+    residual = whole_groups(packed.residual_context)
+    return CompactedEvidence(packed.evidence, packed.context, residual,
+        whole_groups(packed.expanded_context), packed.compacted,
+        bool(residual and packed.residual_relevant))
 
 
 def compact_follow_up_sources(

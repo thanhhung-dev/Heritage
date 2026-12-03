@@ -16,6 +16,7 @@ def fit_evidence_messages(
     messages: list[dict], context: str, question: str, *,
     max_prompt_tokens: int, count_tokens: Callable[[list[dict]], int],
     render_messages: Callable[[str], list[dict]] | None = None,
+    relation_groups: tuple[tuple[str, ...], ...] = (),
 ) -> tuple[list[dict], str, int]:
     """Keep fixed messages intact; reselect verbatim evidence only when necessary."""
     if max_prompt_tokens <= 0:
@@ -27,6 +28,10 @@ def fit_evidence_messages(
             raise PromptBudgetError('Invalid prompt token count.')
         return value
 
+    headers = list(_HEADER.finditer(context))
+    present = {match.group(1) for match in headers}
+    if any(not set(group) <= present for group in relation_groups):
+        raise PromptBudgetError('A historical relation chain is missing a source.')
     measured = measure(messages)
     if measured <= max_prompt_tokens:
         return messages, context, measured
@@ -47,12 +52,12 @@ def fit_evidence_messages(
     available = max_prompt_tokens - fixed_tokens
     if available <= 0:
         raise PromptBudgetError('Question and instructions exceed the prompt token budget.')
-    headers = list(_HEADER.finditer(context))
     if not headers or headers[0].start() != 0:
         raise PromptBudgetError('Oversized context has no safe passage boundaries.')
     passages = [SimpleNamespace(
         id=match.group(1),
         text=context[match.end():headers[i + 1].start() if i + 1 < len(headers) else len(context)].strip(),
+        relation_group=next((group for group in relation_groups if match.group(1) in group), ()),
     ) for i, match in enumerate(headers)]
     # Lazy import avoids coupling service import initialization to the LLM adapter.
     from apps.backend.services.evidence_context import compact_evidence

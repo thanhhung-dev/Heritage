@@ -317,6 +317,7 @@ def generate_response_with_details(
     web_grade_schema: dict | None = None,
     follow_up_schema: dict | None = None,
     generation_timeout: float | None = None,
+    relation_groups: tuple[tuple[str, ...], ...] = (),
 ) -> GenerationResult:
     generation_details.set(GenerationDetails())
     model, _tokenizer, backend = get_model()
@@ -327,6 +328,9 @@ def generate_response_with_details(
         context, citation_aliases = alias_passage_headers(context)
     elif research_grade and follow_up_schema is None and web_grade_schema is None:
         context, _ = alias_passage_headers(context)
+    reverse_aliases = {value: key for key, value in (citation_aliases or {}).items()}
+    fitted_groups = tuple(tuple(reverse_aliases.get(identity, identity) for identity in group)
+                          for group in relation_groups)
 
     def build_messages(source: str) -> list[dict]:
         if follow_up_schema is not None:
@@ -346,11 +350,19 @@ def generate_response_with_details(
         if rewrite:
             return rewrite_messages(question, user_history or [], dialogue=dialogue, viewing_context=viewing_context)
         if conversation:
-            return conversation_messages(
+            messages = conversation_messages(
                 source, question, retrieval_status, active_area_id=active_area_id,
                 user_history=user_history, dialogue=dialogue, artifact_title=artifact_title,
                 viewing_context=viewing_context, resolved_question=resolved_question, dialogue_recall=dialogue_recall,
             )
+            present = set(re.findall(r'^\[Passage ([^\]\n]+)\]', source, flags=re.MULTILINE))
+            active_groups = [group for group in fitted_groups if set(group) <= present]
+            if active_groups:
+                messages[0]['content'] += (
+                    '\nCác nhóm nguồn chứng minh chuỗi quan hệ: ' + json.dumps(active_groups)
+                    + '. Nếu dùng một mắt xích, source_ids phải chứa đủ id của nhóm tương ứng.'
+                )
+            return messages
         return chat_messages(source, question)
 
     if follow_up_schema is not None:
@@ -378,6 +390,7 @@ def generate_response_with_details(
         build_messages(context), context, resolved_question or question,
         max_prompt_tokens=_prompt_token_limit(max_tokens, model, backend), count_tokens=count_prompt,
         render_messages=build_messages,
+        relation_groups=fitted_groups,
     )
     if answer_conversation:
         schema = conversation_json_schema(fitted_context)
@@ -434,6 +447,7 @@ def generate_response(
     web_grade_schema: dict | None = None,
     follow_up_schema: dict | None = None,
     generation_timeout: float | None = None,
+    relation_groups: tuple[tuple[str, ...], ...] = (),
 ) -> str:
     return generate_response_with_details(
         question, context, max_tokens, conversation=conversation, retrieval_status=retrieval_status,
@@ -441,6 +455,7 @@ def generate_response(
         artifact_title=artifact_title, viewing_context=viewing_context, research_grade=research_grade,
         resolved_question=resolved_question, dialogue_recall=dialogue_recall,
         web_grade_schema=web_grade_schema, follow_up_schema=follow_up_schema, generation_timeout=generation_timeout,
+        relation_groups=relation_groups,
     ).answer
 
 

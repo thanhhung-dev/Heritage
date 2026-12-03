@@ -19,6 +19,7 @@ from apps.backend.services.evidence_context import (
     compact_evidence, evidence_relevant, is_overview_question,
 )
 from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups, is_relation_question
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import guide_stories
 from apps.backend.services.stage_time import stage_timer
@@ -131,7 +132,8 @@ async def answer_as_companion(
     def cited_sources(answer):
         ids = {evidence_cite_id(item) for item in evidence}
         cited = grounded_source_ids(answer.source_ids, ids)
-        if answer.answer_type != "answered" or not cited or not set(answer.source_ids) <= ids:
+        if (answer.answer_type != "answered" or not cited or not set(answer.source_ids) <= ids
+                or not complete_relation_citations(set(cited), evidence)):
             return []
         return [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
 
@@ -153,7 +155,7 @@ async def answer_as_companion(
         effective_focus = focus or scene_title
         area_title = area.title if area else ""
         if (answer_cache is not None and area and reply_context and request.tour_context
-                and request.heritage_id and not history and not force_web
+                and request.heritage_id and not history and not force_web and not is_relation_question(question)
                 and request.heritage_context is None and request.scene_context is None):
             public_story = next((story for story in guide_stories(
                 area.id, reply_context.scene_title, reply_context.highlight_title,
@@ -254,13 +256,15 @@ async def answer_as_companion(
 
     def infer():
         answer_history = [] if context and not recall else history
+        groups = evidence_relation_groups(evidence)
         raw = generate(question=original_question, resolved_question=question, dialogue_recall=recall,
                        context=context, conversation=True, max_tokens=answer_max_tokens(question),
                        retrieval_status="available" if evidence else "not_required",
                        active_area_id=area_id, user_history=prior_user_questions(answer_history),
                        dialogue=dialogue_turns(answer_history),
                        artifact_title=reply_context.highlight_title if reply_context else None,
-                       viewing_context=json.dumps(viewing, ensure_ascii=False) if viewing else None)
+                       viewing_context=json.dumps(viewing, ensure_ascii=False) if viewing else None,
+                       **({'relation_groups': groups} if groups else {}))
         # Providers keep details in thread-local state; read them in the generating thread.
         return raw, generation_details()
 
@@ -300,6 +304,8 @@ async def answer_as_companion(
                 "sources": [], "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "resolved"}
     if answer.answer_type == "conversation":
+        if any(getattr(item, 'relation_group', ()) for item in evidence):
+            return missing_answer()
         return {"answer": answer.answer, "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
@@ -309,6 +315,9 @@ async def answer_as_companion(
 
 
     cited = grounded_source_ids(answer.source_ids, {evidence_cite_id(item) for item in evidence})
+    if not complete_relation_citations(set(cited), evidence):
+        log.warning('companion_answer_contract_failed reason=incomplete_relation_citations')
+        return missing_answer()
     sources = [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
     if evidence and not sources:
         log.warning("companion_answer_contract_failed answer_type=%s cited_count=%d evidence_count=%d",

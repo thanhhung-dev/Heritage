@@ -25,6 +25,7 @@ from apps.backend.services.evidence_context import (
     compact_evidence, is_overview_question,
 )
 from apps.backend.services.heritage_graph import grounded_follow_ups
+from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
@@ -262,6 +263,7 @@ async def _answer_in_area(
         cited = grounded_source_ids(answer.source_ids, ids)
         spoken = visible_answer(answer.answer)
         if (spoken and cited and not story_evidence_missing
+                and complete_relation_citations(set(cited), evidence)
                 and (not story or set(story.source_ids) <= set(cited))
                 and allowed_tour_output(spoken, "answered", area)):
             return spoken, cited
@@ -333,6 +335,8 @@ async def _answer_in_area(
             active_area_id=area.id, user_history=[] if grounded_question else user_history,
             dialogue=[] if grounded_question else dialogue,
             artifact_title=focus.title if focus else None, viewing_context=viewing_context,
+            **({'relation_groups': evidence_relation_groups(evidence)}
+               if evidence_relation_groups(evidence) else {}),
         )
         return raw, generation_details()
 

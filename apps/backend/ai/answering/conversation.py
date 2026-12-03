@@ -507,6 +507,16 @@ def conversation_messages(
             + viewing_context
         )
     answer_question = resolved_question or question
+    from apps.backend.services.graph_index import is_relation_question
+
+    if source.strip() and is_relation_question(answer_question):
+        system += (
+            '\nQUAN HỆ LỊCH SỬ: Chỉ khẳng định quan hệ được Passage hỗ trợ. '
+            'Nếu nối quan hệ qua nhiều bước, source_ids phải chứa đủ các Passage chứng minh từng bước. '
+            'Phân biệt liên hệ gián tiếp với quan hệ trực tiếp; không suy ra nguyên nhân, '
+            'quyền sở hữu hay quan hệ gia đình chỉ từ một đường nối trong graph. '
+            'Không dùng kiến thức ngoài nguồn để lấp mắt xích thiếu; nêu rõ phần chưa xác nhận được.'
+        )
     body = user_msg(source, answer_question) if require_sources or source.strip() else answer_question.strip()
     if resolved_question and resolved_question != question:
         body = ("Yêu cầu gốc: " + question

@@ -60,7 +60,8 @@ class PassageRerankingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.evidence), 4)
         self.assertGreater(sum(len(item.text) for item in result.evidence), 4800)
         self.assertTrue(all(item.text == rows[0]['text'] for item in result.evidence))
-        graph.assert_called_once_with({item.id for item in result.evidence}, active_area_id=AREA)
+        self.assertEqual(graph.call_args.args[0], {item.id for item in result.evidence})
+        self.assertEqual(graph.call_args.kwargs['active_area_id'], AREA)
 
     async def test_single_long_passage_is_available_to_excerpt_selection(self):
         content = 'Mô tả cảnh quan. ' * 400 + 'Giá vé là 150.000 đồng.'
