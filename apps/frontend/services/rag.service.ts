@@ -19,100 +19,32 @@ interface DocumentsListResponse {
   next_cursor: string | null;
 }
 
-const DEMO_DOCUMENTS: LibraryDocument[] = [
-  {
-    id: 'doc-hue-1',
-    title: 'Hue monument inventory',
-    region: 'hue',
-    source_type: 'official',
-    source_url: 'https://example.com/demo/hue-monument-inventory',
-    bucket: 'heritagegraph-knowledge-r2',
-    object_key: 'vietnam/central/Hue monument inventory.md',
-    filename: 'Hue monument inventory.md',
-    content_type: 'text/markdown',
-    size_bytes: 3_240_192,
-    etag: 'demo-etag-1',
-    revision: 1,
-    status: 'uploaded',
-    review_status: 'pending_review',
-    created_at: '2026-10-20T08:45:00Z',
-    updated_at: '2026-10-20T08:50:00Z',
-  },
-  {
-    id: 'doc-hoian-1',
-    title: 'Hoi An conservation guide',
-    region: 'da_nang',
-    source_type: 'management',
-    source_url: 'https://example.com/demo/hoian-conservation',
-    bucket: 'heritagegraph-knowledge-r2',
-    object_key: 'vietnam/central/Hoi An conservation guide.md',
-    filename: 'Hoi An conservation guide.md',
-    content_type: 'text/markdown',
-    size_bytes: 1_845_120,
-    etag: 'demo-etag-2',
-    revision: 1,
-    status: 'indexed',
-    review_status: 'approved',
-    created_at: '2026-10-19T10:15:00Z',
-    updated_at: '2026-10-19T10:20:00Z',
-  },
-  {
-    id: 'doc-redriver-1',
-    title: 'Red River oral histories',
-    region: null,
-    source_type: 'academic',
-    source_url: 'https://example.com/demo/red-river-histories',
-    bucket: 'heritagegraph-knowledge-r2',
-    object_key: 'vietnam/northern/Red River oral histories.md',
-    filename: 'Red River oral histories.md',
-    content_type: 'text/markdown',
-    size_bytes: 2_412_032,
-    etag: 'demo-etag-3',
-    revision: 1,
-    status: 'processing',
-    review_status: 'approved',
-    created_at: '2026-10-20T09:10:00Z',
-    updated_at: '2026-10-20T09:12:00Z',
-  },
-];
-
 async function fetchOpenApiDocuments(signal?: AbortSignal): Promise<LibraryDocument[]> {
-  const page = await adminApi<DocumentsListResponse>('/documents' + queryString({ limit: 200 }), { signal });
-  return Array.isArray(page.items) ? page.items : [];
+  const documents: LibraryDocument[] = [], seen = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page: DocumentsListResponse = await adminApi<DocumentsListResponse>('/documents' + queryString({ limit: 200, cursor }), { signal });
+    if (!Array.isArray(page.items) || !(page.next_cursor === null || typeof page.next_cursor === 'string')) throw new Error('Invalid document listing.');
+    documents.push(...page.items); cursor = page.next_cursor;
+    if (cursor) { if (seen.has(cursor) || seen.size >= 100) throw new Error('Document pagination did not finish.'); seen.add(cursor); }
+  } while (cursor);
+  return documents;
 }
 
 export const ragApi = {
   async documentStates(keys: string[], signal?: AbortSignal): Promise<LibraryDocument[]> {
     try {
-      return await adminApi<LibraryDocument[]>('/library/states', {
-        method: 'POST',
-        ...jsonBody({ keys }),
-        signal,
-      });
+      return await adminApi<LibraryDocument[]>('/library/states', { method: 'POST', ...jsonBody({ keys }), signal });
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') throw error;
-      try {
-        const docs = await fetchOpenApiDocuments(signal);
-        return docs.filter(doc => keys.includes(doc.object_key));
-      } catch (innerError) {
-        if (innerError instanceof Error && innerError.name === 'AbortError') throw innerError;
-        return DEMO_DOCUMENTS.filter(doc => keys.includes(doc.object_key));
-      }
+      if (!(error instanceof ApiError && [404, 405].includes(error.status))) throw error;
+      return (await fetchOpenApiDocuments(signal)).filter(doc => keys.includes(doc.object_key));
     }
   },
-
   async document(key: string, signal?: AbortSignal): Promise<LibraryDocument | null> {
-    try {
-      return await adminApi<LibraryDocument>('/library/by-key' + queryString({ key }), { signal });
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') throw error;
-      try {
-        const docs = await fetchOpenApiDocuments(signal);
-        return docs.find(doc => doc.object_key === key) ?? null;
-      } catch (innerError) {
-        if (innerError instanceof Error && innerError.name === 'AbortError') throw innerError;
-        return DEMO_DOCUMENTS.find(doc => doc.object_key === key) ?? null;
-      }
+    try { return await adminApi<LibraryDocument>('/library/by-key' + queryString({ key }), { signal }); }
+    catch (error) {
+      if (!(error instanceof ApiError && [404, 405].includes(error.status))) throw error;
+      return (await fetchOpenApiDocuments(signal)).find(doc => doc.object_key === key) ?? null;
     }
   },
 

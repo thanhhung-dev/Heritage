@@ -2,6 +2,7 @@ import type { KnowledgeUploadTicket } from "./types";
 import { API_BASE_URL } from "../../config/api";
 import { buildApiUrl } from "../../lib/api";
 import { getAccessToken } from "../../lib/auth";
+import { adminToken } from '@/features/admin-auth/admin-session';
 import { createMultipartUpload } from './multipart-transport';
 
 export class R2TransferError extends Error {
@@ -70,7 +71,12 @@ export function createBackendUpload({ baseUrl = API_BASE_URL, getToken = getAcce
   return (ticket, file, signal, onProgress) => new Promise<void>((resolve, reject) => {
     const token = getToken();
     if (!token) { reject(new R2TransferError("Sign in with an administrator account to upload.", 401)); return; }
-    const url = new URL(buildApiUrl(baseUrl, `/admin/knowledge/uploads/${encodeURIComponent(ticket.uploadId)}/content`));
+    const serverPath = '/api/admin/r2/library?' + new URLSearchParams({ action: 'transfer', ticket: ticket.uploadId });
+    if (ticket.uploadTransport === 'server' && ticket.uploadUrl !== serverPath) {
+      reject(new R2TransferError('Invalid server upload destination.', 0)); return;
+    }
+    const destination = ticket.uploadTransport === 'server' ? serverPath : buildApiUrl(baseUrl, `/admin/uploads/${encodeURIComponent(ticket.uploadId)}/content`);
+    const url = new URL(destination, typeof window === 'undefined' ? 'http://localhost' : window.location.origin);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hostname.endsWith(".r2.cloudflarestorage.com")) {
       reject(new R2TransferError("The configured backend upload destination is invalid.", 0)); return;
     }
@@ -112,8 +118,10 @@ export function createBackendUpload({ baseUrl = API_BASE_URL, getToken = getAcce
 }
 
 const uploadBackend = createBackendUpload();
+const uploadServer = createBackendUpload({ getToken: adminToken });
 const uploadMultipart = createMultipartUpload(uploadDirect);
 export const uploadKnowledgeFile: DirectUpload = (ticket, file, signal, progress) =>
   ticket.uploadTransport === 'multipart' ? uploadMultipart(ticket, file, signal, progress)
+    : ticket.uploadTransport === 'server' ? uploadServer(ticket, file, signal, progress)
     : ticket.uploadTransport === "backend" ? uploadBackend(ticket, file, signal, progress)
     : uploadDirect(ticket, file, signal, progress);

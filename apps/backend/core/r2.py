@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 FILE_TYPES = {
     '.txt': 'text/plain', '.md': 'text/markdown',
-    '.html': 'text/html', '.pdf': 'application/pdf',
+    '.html': 'text/html', '.pdf': 'application/pdf', '.json': 'application/json',
 }
 
 
@@ -82,7 +82,7 @@ class R2Storage:
         entries.extend({'kind': 'file', 'key': row['Key'], 'name': row['Key'][len(prefix):],
                         'size_bytes': row['Size'], 'updated_at': row['LastModified'].isoformat()}
                        for row in page.get('Contents', []) if row['Key'] != prefix)
-        return {'prefix': prefix, 'entries': entries, 'next_cursor': page.get('NextContinuationToken')}
+        return {'bucket': self.bucket, 'prefix': prefix, 'entries': entries, 'next_cursor': page.get('NextContinuationToken')}
 
     def create_folder(self, parent_prefix, name):
         key = knowledge_prefix(parent_prefix) + safe_name(name) + '/'

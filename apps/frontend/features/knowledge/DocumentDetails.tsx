@@ -158,14 +158,14 @@ export function DocumentDetails() {
         <div className={styles.actions}>
           {object && (
             <>
-              <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.download','storage.download')} onClick={() => void handleDownload()}>
+              <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.read','storage.read')} onClick={() => void handleDownload()}>
                 View original
               </button>
-              <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.download','storage.download')} onClick={() => void handleDownload()}>
+              <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.read','storage.read')} onClick={() => void handleDownload()}>
                 Download file
               </button>
-              <DocumentReplacement document={registered} />
-              <DocumentContentEditor document={registered} filename={registered?.filename || object.name} />
+              <DocumentReplacement document={registered} file={object} onSaved={() => setAttempt(value => value + 1)} />
+              <DocumentContentEditor document={registered} object={object} filename={registered?.filename || object.name} onSaved={() => setAttempt(value => value + 1)} />
             </>
           )}
         </div>
@@ -246,7 +246,7 @@ export function DocumentDetails() {
                         : "Preview unavailable"}
                     </strong>
                     <p>{knowledgeError(previewError)}</p>
-                    <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.download','storage.download')} onClick={() => void handleDownload()}>
+                    <button type="button" className={styles.figmaBtn} disabled={!can('knowledge.read','storage.read')} onClick={() => void handleDownload()}>
                       Download file instead
                     </button>
                   </div>
@@ -335,7 +335,7 @@ export function DocumentDetails() {
                   </div>
                 </div>
                 <div className={styles.dividerTop}>
-                  <button type="button" className={`${styles.figmaBtn} ${styles.figmaBtnDanger}`} disabled={!can('knowledge.delete','storage.delete')} onClick={() => setDeleting(true)}>Delete file</button>
+                  <button type="button" className={`${styles.figmaBtn} ${styles.figmaBtnDanger}`} disabled={!can('knowledge.delete','storage.manage')} onClick={() => setDeleting(true)}>Delete file</button>
                 </div>
               </div>
 
@@ -359,7 +359,7 @@ export function DocumentDetails() {
                 <DesignIcon name="details-Info" />
                 <div className={styles.noticeBody}>
                   <p>
-                    Replace file requires a versioned draft revision contract. The current R2 storage backend prevents overwriting existing keys.
+                    R2 changes are saved to storage. Registered documents use the review and revision workflow before publishing changes to search.
                   </p>
                 </div>
               </div>

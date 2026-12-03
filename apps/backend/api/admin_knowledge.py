@@ -14,7 +14,8 @@ from apps.backend.core.security import require_admin
 from apps.backend.core.r2 import R2Storage
 from apps.backend.core.search import PassageStore, SearchError
 from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.schemas.knowledge import DocumentPatch, DocumentRegister, FolderCreate, FolderRename, UploadCreate
+from apps.backend.schemas.knowledge import (DocumentPatch, DocumentRegister, FolderCreate, FolderRename,
+                                            SourceContentOut, SourceContentWrite, UploadCreate)
 from apps.backend.services.knowledge import KnowledgeService, document_out
 
 
@@ -108,6 +109,16 @@ async def download(document_id: UUID, service=Depends(get_service)):
     return {'url': url, 'expires_in': 600}
 
 
+@router.get('/documents/{document_id}/content', response_model=SourceContentOut)
+async def source_content(document_id: UUID, service=Depends(get_service)):
+    return await service.source_content(document_id)
+
+
+@router.put('/documents/{document_id}/content')
+async def save_source_content(document_id: UUID, data: SourceContentWrite, service=Depends(get_service)):
+    return await service.save_source_content(document_id, data)
+
+
 @router.get('/documents/{document_id}/chunks')
 async def chunks(document_id: UUID, cursor: str | None = Query(None, max_length=512),
                  limit: int = Query(50, ge=1, le=200), service=Depends(get_service)):
@@ -129,3 +140,16 @@ async def create_upload(data: UploadCreate, service=Depends(get_service)):
 @router.post('/uploads/{upload_id}/complete')
 async def complete_upload(upload_id: UUID, service=Depends(get_service)):
     return await service.complete(upload_id)
+
+
+@router.put('/uploads/{upload_id}/content', status_code=204)
+async def upload_content(upload_id: UUID, request: Request, service=Depends(get_service)):
+    upload = await service.pending_upload(upload_id)
+    maximum = min(upload.size_bytes, int(os.environ.get('R2_UPLOAD_MAX_BYTES', str(25 * 1024 * 1024))))
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > maximum:
+            raise HTTPException(413, 'Upload is larger than its session limit.')
+        body.extend(chunk)
+    await service.store_upload_content(upload_id, bytes(body), request.headers.get('content-type', ''))
+    return Response(status_code=204)
