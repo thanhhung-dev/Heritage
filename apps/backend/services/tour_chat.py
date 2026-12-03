@@ -166,7 +166,6 @@ async def _answer_in_area(
             item for item in result.evidence
             if getattr(item, "active_area_id", None) == area.id
             and (links is None or str(item.id) in links)
-            and (links is None or len(item.text) < 4800)
         ]
         graph_context = result.graph_context
 

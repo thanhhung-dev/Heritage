@@ -51,8 +51,65 @@ class PromptBudgetTests(unittest.TestCase):
             self.module.fit_evidence_messages(messages, '', 'Câu hỏi',
                 max_prompt_tokens=100, count_tokens=byte_tokens)
 
+    def test_repeated_context_inside_original_question_is_preserved(self):
+        context = '[Passage a]\n' + 'Cảnh quan xanh mát.\n' * 20 + 'Giá vé 150.000 đồng.'
+        original_question = f'Đoạn này nói gì: {context}'
+
+        def render(source):
+            return [{'role': 'user', 'content': f'Yêu cầu gốc: {original_question}\nNguồn: {source}'}]
+
+        fitted, evidence, count = self.module.fit_evidence_messages(
+            render(context), context, 'Giá vé?', max_prompt_tokens=1000,
+            count_tokens=byte_tokens, render_messages=render)
+        self.assertIn(f'Yêu cầu gốc: {original_question}', fitted[0]['content'])
+        self.assertTrue(fitted[0]['content'].endswith(f'Nguồn: {evidence}'))
+        self.assertLessEqual(count, 1000)
+
+    def test_invalid_counts_budgets_and_unsafe_context_are_rejected(self):
+        for limit, count in ((0, 20), (10, float('nan')), (10, -1), (10, True)):
+            with self.subTest(limit=limit, count=count), self.assertRaises(self.module.PromptBudgetError):
+                self.module.fit_evidence_messages([{'role': 'user', 'content': 'hi'}], '', 'hi',
+                    max_prompt_tokens=limit, count_tokens=lambda _, value=count: value)
+        for context in ('raw text ' * 100, '[Passage a]\n' + 'X ' * 200):
+            messages = [{'role': 'user', 'content': context}]
+            with self.subTest(context=context[:12]), self.assertRaises(self.module.PromptBudgetError):
+                self.module.fit_evidence_messages(messages, context, 'Q', max_prompt_tokens=50,
+                    count_tokens=lambda values: 10 if '[Passage budget]' in values[-1]['content'] else 500)
+
+    def test_ambiguous_slot_without_renderer_is_rejected(self):
+        context = '[Passage a]\nTư liệu.'
+        with self.assertRaises(self.module.PromptBudgetError):
+            self.module.fit_evidence_messages([{'role': 'user', 'content': context * 2}], context, 'Q',
+                max_prompt_tokens=10, count_tokens=byte_tokens)
+
 
 class ProviderPromptBudgetTests(unittest.TestCase):
+    def test_server_generation_measures_prompt_and_restores_citations_end_to_end(self):
+        calls = []
+        fact = 'Giá vé tham quan là 150.000 đồng.'
+        context = '[Passage scenery]\n' + 'Cảnh quan xanh mát.\n' * 500 + '\n[Passage ticket]\n' + fact
+        reply = json.dumps({'answer_type': 'answered', 'answer': fact, 'source_ids': ['2']})
+
+        def post(url, *, json: dict, timeout):
+            calls.append((url, json))
+            if url.endswith('/apply-template'):
+                payload = {'prompt': '\n'.join(item['content'] for item in json['messages'])}
+            elif url.endswith('/tokenize'):
+                payload = {'tokens': list(json['content'].encode('utf-8'))}
+            else:
+                self.assertIn(fact, json['messages'][-1]['content'])
+                self.assertLessEqual(byte_tokens(json['messages']) + json['max_tokens'] + 64, 8192)
+                payload = {'choices': [{'message': {'content': reply}, 'finish_reason': 'stop'}]}
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+        with (patch.dict('os.environ', {'LLM_CONTEXT_TOKENS': '8192', 'LLM_PROMPT_SAFETY_TOKENS': '64'}),
+              patch.object(llm, 'get_model', return_value=(None, None, 'llama_server')),
+              patch.object(llm, 'llama_http_post', side_effect=post)):
+            answer = llm.generate_response('Giá vé bao nhiêu?', context, max_tokens=280, conversation=True)
+        self.assertEqual(json.loads(answer)['source_ids'], ['ticket'])
+        self.assertGreater(len(calls), 3)
+        self.assertEqual(sum(url.endswith('/v1/chat/completions') for url, _ in calls), 1)
+
     def test_provider_reserves_output_and_only_allows_citations_in_fitted_context(self):
         context = '[Passage scenery]\n' + 'Cây xanh. ' * 700 + '\n[Passage ticket]\nGiá vé 150.000 đồng.'
         fitted = '[Passage ticket]\nGiá vé 150.000 đồng.'
@@ -97,6 +154,53 @@ class ProviderPromptBudgetTests(unittest.TestCase):
               self.assertRaises(RuntimeError)):
             llm.generate_response('Giá vé?', '[Passage a]\nGiá vé 150.000 đồng.', conversation=True)
         generate.assert_not_called()
+
+    def test_embedded_counter_uses_the_same_registered_formatter_as_generation(self):
+        def formatter(*, messages):
+            return SimpleNamespace(prompt='ACTUAL CHATML', added_special=False)
+
+        # Official handlers close over the selected formatter under this name.
+        chat_formatter = formatter
+
+        def official_handler(**kwargs):
+            return chat_formatter(messages=kwargs['messages'])
+
+        module = SimpleNamespace(get_chat_completion_handler=Mock(return_value=official_handler))
+        model = SimpleNamespace(chat_handler=None, _chat_handlers={}, chat_format='chatml',
+                                metadata={'tokenizer.chat_template': 'DIFFERENT TEMPLATE'},
+                                tokenize=Mock(return_value=[1, 2, 3, 4]))
+        with patch.dict('sys.modules', {'llama_cpp.llama_chat_format': module}):
+            self.assertEqual(llm._count_prompt_tokens([], model, 'llama_cpp'), 4)
+        module.get_chat_completion_handler.assert_called_once_with('chatml')
+        model.tokenize.assert_called_once_with(b'ACTUAL CHATML', add_bos=True, special=True)
+
+    def test_embedded_model_context_size_caps_configured_budget(self):
+        with patch.dict('os.environ', {'LLM_CONTEXT_TOKENS': '8192', 'LLM_PROMPT_SAFETY_TOKENS': '64'}):
+            self.assertEqual(llm._prompt_token_limit(280, SimpleNamespace(n_ctx=lambda: 4096), 'llama_cpp'), 3752)
+
+    def test_invalid_server_tokenization_responses_fail_closed(self):
+        for payload in ({'prompt': ''}, {'tokens': ['not-an-id']}, {'tokens': []}):
+            responses = [payload] if 'prompt' in payload else [{'prompt': 'rendered'}, payload]
+            with (self.subTest(payload=payload),
+                  patch.object(llm, 'llama_http_post', side_effect=[
+                      SimpleNamespace(raise_for_status=lambda: None, json=lambda value=value: value)
+                      for value in responses]), self.assertRaises(ValueError)):
+                llm._count_prompt_tokens([], None, 'llama_server')
+
+    def test_tokenization_deadline_and_invalid_config_stop_before_completion(self):
+        with (patch.object(llm.time, 'monotonic', side_effect=[0.0, 10.0]),
+              patch.object(llm, 'llama_http_post') as post, self.assertRaises(TimeoutError)):
+            llm._count_prompt_tokens([], None, 'llama_server')
+        post.assert_not_called()
+        for config in ({'LLM_CONTEXT_TOKENS': '0'}, {'LLM_PROMPT_SAFETY_TOKENS': '-1'}):
+            with self.subTest(config=config), patch.dict('os.environ', config), self.assertRaises(ValueError):
+                llm._prompt_token_limit(280, None, 'llama_server')
+
+    def test_custom_embedded_handler_without_formatter_is_rejected(self):
+        model = SimpleNamespace(chat_handler=lambda **kwargs: None)
+        with (patch.dict('sys.modules', {'llama_cpp.llama_chat_format': SimpleNamespace(
+                get_chat_completion_handler=lambda _: None)}), self.assertRaises(ValueError)):
+            llm._count_prompt_tokens([], model, 'llama_cpp')
 
 
 if __name__ == '__main__':

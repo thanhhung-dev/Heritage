@@ -676,7 +676,8 @@ class ChatConversationTests(unittest.TestCase):
         with patch.dict(os.environ, {"INFERENCE_BACKEND": "llama_server"}), \
                 patch.object(chat_api, "generate_response", self.actual_generate), \
                 patch("apps.backend.core.llm.llama_http_post", http_post), \
-                patch("apps.backend.ai.providers.llm.llama_http_post", http_post):
+                patch("apps.backend.ai.providers.llm.llama_http_post", http_post), \
+                patch("apps.backend.core.llm._count_prompt_tokens", return_value=1000):
             created = self.create_conversation(None, message="Còn lịch sử thì sao?",
                 heritage_context="Chùa Thiên Mụ", scene_context="Cảnh giới thiệu",
                 conversation_context=[{"role": "user", "content": "Tôi muốn hỏi về Thiên Mụ"}])

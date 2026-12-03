@@ -70,8 +70,10 @@ request. Area, artifact, embedding-model and reviewed-link filters still apply.
 Changing this option has no effect when reranking is disabled.
 
 Reranking changes ordering, not passage text or source identity. The existing caller's
-top-k (for example, four passages in companion chat), 4800-character whole-chunk budget,
-reviewed content hashes and citation gate remain enforced. Stored source scores remain
+top-k (for example, four passages in companion chat), reviewed content hashes and
+citation gate remain enforced. All selected passages remain available to excerpt
+selection; the final prompt is checked against a tokenizer-measured budget as described
+in [Evidence context](evidence-context.md). Stored source scores remain
 the OpenSearch scores; `retrieval_methods` additionally includes `cross_encoder_rerank`
 for scored evidence. Scoring truncation can miss a fact late in a long passage even
 though the full text remains available for context selection.
@@ -85,7 +87,7 @@ the question. It does not establish factual support or resolve an ambiguous plac
 ## Verification and rollout
 
 Targeted tests use mocked scores to check rank-20 recovery, scope/provenance filters,
-context budgets, stable ties, invalid scores, opt-out behavior and model-cache policy.
+top-k selection, stable ties, invalid scores, opt-out behavior and model-cache policy.
 They do not measure real model relevance or latency. No reindex, embedding change,
 database migration or public API change is required.
 

@@ -301,7 +301,6 @@ def compact_evidence(
     kept_items: list[Any] = []
     seen_ids: set[str] = set()
     raw_blocks: list[str] = []
-    raw_len = 0
     for item in evidence:
         text = getattr(item, "text", "") or ""
         if not text.strip():
@@ -310,12 +309,9 @@ def compact_evidence(
         if cite_id in seen_ids:
             continue
         block = f"[Passage {cite_id}]\n{text.strip()}"
-        if kept_items and raw_len + 2 + len(block) > 4800 and cite_id not in required_ids:
-            continue
         seen_ids.add(cite_id)
         kept_items.append(item)
         raw_blocks.append(block)
-        raw_len += (2 if len(raw_blocks) > 1 else 0) + len(block)
 
     if not kept_items:
         return CompactedEvidence([], "")

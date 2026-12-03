@@ -157,7 +157,7 @@ class PassageRepository:
             for row in rows:
                 content = row['text']
                 cost = len(content) + bool(picked)
-                if not content.strip() or size + cost > 4800:
+                if not content.strip():
                     continue
                 picked.append(PassageEvidence(
                     id=row['id'], text=content, location_note=row.get('location_note', ''),
