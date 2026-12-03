@@ -70,12 +70,12 @@ export function createStudioCameraSampler(camera: StudioCameraConfig): (seconds:
   };
 }
 
-export function resolveStudioModel(content: TourContent, sceneId: number, selectedPathUrl?: string | null): string | null {
+export function resolveStudioModel(content: TourContent, sceneId: number, selectedPathUrl?: string | null, useInterior?: boolean): string | null {
   const scene = [content.payload.overview, ...content.payload.scenes].find(s => s?.id === sceneId);
   if (!scene) return null;
   const heritage = content.payload.heritage;
   const cameraPaths = new Set([scene.camera.path_url, selectedPathUrl].filter((url): url is string => Boolean(url)));
   const models = scene.models.filter(model => !cameraPaths.has(model.file_url));
   const fallback = [heritage.exterior_model_url, content.modelUrl].find(url => Boolean(url) && !cameraPaths.has(url!)) || '';
-  return resolveWorldUrl({ ...scene, models }, fallback, heritage.interior_model_url) || null;
+  return resolveWorldUrl({ ...scene, models, use_interior_model: useInterior ?? scene.use_interior_model }, fallback, heritage.interior_model_url) || null;
 }

@@ -97,6 +97,10 @@ class StudioModelReference(AdminWrite):
     purpose: Literal['world', 'camera_path'] = 'world'
 
 
+class StudioModelReset(AdminWrite):
+    expected_signature: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
 class StudioAssetFolder(BaseModel):
     name: str
     prefix: str

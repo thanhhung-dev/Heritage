@@ -6,7 +6,7 @@ from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, Heritag
 from apps.backend.services.admin_studio import StudioService
 from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
-from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioStoryboard, StudioShotCreate
+from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioModelReset, StudioStoryboard, StudioShotCreate
 from apps.backend.services.studio_assets import StudioAssetStore
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
@@ -52,6 +52,11 @@ async def assets(scene_id: Identifier, prefix: str = Query(default='', max_lengt
 @router.post('/{scene_id}/studio/model-reference', response_model=StudioState)
 async def model_reference(scene_id: Identifier, data: StudioModelReference, svc=Depends(service), store=Depends(studio_storage)):
     return await svc.attach_r2_model(scene_id, data, store)
+
+
+@router.post('/{scene_id}/studio/inherit-model', response_model=StudioState)
+async def inherit_model(scene_id: Identifier, data: StudioModelReset, svc=Depends(service)):
+    return await svc.inherit_model(scene_id, data)
 
 
 @router.get('/{scene_id}/studio',response_model=StudioState)

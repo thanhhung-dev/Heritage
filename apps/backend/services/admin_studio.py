@@ -206,6 +206,30 @@ class StudioService(SceneConfigService):
         await self.commit()
         return result
 
+    async def inherit_model(self, scene_id, data):
+        from fastapi import HTTPException
+        from apps.backend.core.assets import asset_policy
+        from apps.backend.services.admin_audit import record_event
+        from apps.backend.schemas.admin_studio import StudioState
+        await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
+        scene = await self.locate(scene_id, lock=True)
+        workspace = await self.db.get(AdminSceneWorkspace, scene_id)
+        interactives, highlights = await self.components(scene_id)
+        if data.expected_signature != await self.signature(scene, workspace, interactives, highlights):
+            raise HTTPException(409, 'Studio changed. Reload before changing the model source.')
+        heritage = await self.db.get(Heritage, scene.heritage_id)
+        source = heritage.interior_model_url if scene.use_interior_model else heritage.exterior_model_url
+        if not asset_policy().resolve(source):
+            raise HTTPException(422, 'Assign a shared tour model before removing the scene override.')
+        for row in await self.assets(scene_id):
+            if row.format == 'glb' and row.file_url not in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
+                await self.db.delete(row)
+        await self.db.flush()
+        await record_event(self.db, self.actor_id, 'studio.model_inherit', 'scene', scene_id)
+        result = StudioState.model_validate(await self.state(scene_id))
+        await self.commit()
+        return result
+
     async def state(self, scene_id):
         await require_tables(self.db, 'admin_scene_workspace')
         scene = await self.locate(scene_id)

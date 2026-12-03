@@ -19,6 +19,7 @@ interface Props {
   sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
   environment: StudioEnvironmentConfig; water: HeritageWater | null;
   exploreArea: StudioExploreAreaConfig;
+  useInterior?: boolean;
   endpoint: CameraEndpoint; narrationUrl: string | null; busy: boolean;
   onEndpoint: (endpoint: CameraEndpoint) => void;
   onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
@@ -27,7 +28,7 @@ interface Props {
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
-  environment, water, exploreArea, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
+  environment, water, exploreArea, useInterior, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
   const [content, setContent] = useState<TourContent | null>(null);
   const [loadError, setLoadError] = useState('');
   const [modelError, setModelError] = useState('');
@@ -49,7 +50,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const playingRef = useRef(false);
   const duration = camera.mode === 'path' && audioDuration > 0 ? audioDuration : camera.duration_sec;
   const sampleCamera = useMemo(() => createStudioCameraSampler(camera), [camera]);
-  const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl) : null;
+  const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl, useInterior) : null;
   const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
   const issues = studioCameraIssues(camera, pathUrl);
   const canPreview = !!engine && !busy && !modelError && !loadError && issues.length === 0 && (camera.mode !== 'path' || pathReady);
@@ -86,7 +87,6 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   useEffect(() => {
     if (!engine) return;
-    let active = true; setEnvironmentError('');
     engine.stopCameraTimeline();
     engine.releaseHighlightDolly();
     engine.exitExplore();
@@ -123,6 +123,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   useEffect(() => {
     if (!engine) return;
+    let active = true; setEnvironmentError('');
     const sky: HeritageSkyPreset = { id: sourceScene?.sky?.id ?? 0, name: environment.sky_preset,
       turbidity: sourceScene?.sky?.turbidity ?? null, rayleigh: sourceScene?.sky?.rayleigh ?? null,
       ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,

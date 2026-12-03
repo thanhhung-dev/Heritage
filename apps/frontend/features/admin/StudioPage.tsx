@@ -19,6 +19,8 @@ import styles from './studio/studio.module.css';
 import StudioNarrativePanel from './studio/StudioNarrativePanel';
 import StudioKeyframePanel from './studio/StudioKeyframePanel';
 import { appendStudioKeyframe, captureStudioKeyframe } from './studio/studio-keyframes';
+import StudioModelPicker from './studio/StudioModelPicker';
+import { studioClient } from './heritages/studio-client';
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -57,6 +59,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [conflict, setConflict] = useState(false);
   const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
   const [activeKeyframe, setActiveKeyframe] = useState<string>();
+  const [modelOpen, setModelOpen] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
@@ -173,6 +176,13 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (mounted.current && !controller.signal.aborted) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không tải được HDRI.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
   }
+  async function inheritModel() {
+    if (!bundle?.studio_signature || busy || dirty) return;
+    setAssetBusy(true); setSaveError(false);
+    try { await studioClient.inheritModel(sceneId, bundle.studio_signature); if (mounted.current) setLoadVersion(value => value + 1); }
+    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không đổi được nguồn model.'); } }
+    finally { if (mounted.current) setAssetBusy(false); }
+  }
 
   if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Đang mở 3D Studio</h1><p>Đang tải phân cảnh và cấu hình đã lưu…</p></section>;
   if (loadError || !bundle || !scene || !heritage) return <section className={styles['workspace-state']} role="alert">
@@ -220,13 +230,16 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           <p className={styles['editor-note']}>GLB camera path phải chứa camera và animation.</p></div>
         <div className={styles['asset-card']}><strong className={styles['asset-card-title']}>Model phân cảnh</strong>
           {bundle.models?.length ? bundle.models.map(model => <span className={styles['asset-card-file']} key={model.id} title={model.file_url}>{filename(model.file_url)}</span>) : <span className={styles['asset-card-meta']}>Chưa có model riêng</span>}
+          <button type="button" className={styles['btn']} disabled={busy || dirty} onClick={() => setModelOpen(true)}>Chọn model từ R2</button>
+          {bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url) && <button type="button" className={styles['btn']} disabled={busy || dirty}
+            onClick={() => void inheritModel()}>Dùng model chung của tour</button>}
           <label className={styles['upload-label']}>+ Tải model<input aria-label="Tải model phân cảnh" type="file" accept=".glb,.splat,.sog" disabled={busy || dirty}
             onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
           {dirty && <small>Lưu thay đổi trước khi tải model.</small>}</div>
         <p className={styles['editor-note']}>1. Di chuyển camera<br />2. Lấy góc A và B<br />3. Phát preview<br />4. Lưu phân cảnh</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
-        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
+        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
@@ -245,5 +258,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
       : activeModule === 'audio' ? <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
+    <StudioModelPicker sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
+      selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />
   </div>;
 }
