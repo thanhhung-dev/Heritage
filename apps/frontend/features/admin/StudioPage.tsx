@@ -52,6 +52,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const router = useRouter();
   const search = useSearchParams();
   const [activeModule, setActiveModule] = useState<StudioModule>(() => modules.find(item => item.id === search.get('tab'))?.id ?? 'camera_ab');
+  const explicitInitialTab = useRef(modules.some(item => item.id === search.get('tab')));
   const [scene, setScene] = useState<TourSceneItem | null>(null);
   const [heritage, setHeritage] = useState<HeritageAdminItem | null>(null);
   const [bundle, setBundle] = useState<StudioSceneBundle | null>(null);
@@ -113,6 +114,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (!active) return;
       setScene(loaded.scene); setHeritage(loaded.heritage); setBundle(loaded.bundle);
       setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
+      if (!savedBundle.current && !explicitInitialTab.current) setActiveModule(loaded.bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path');
       savedBundle.current = structuredClone(loaded.bundle);
       savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
       setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);

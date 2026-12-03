@@ -1,10 +1,11 @@
-/** Isolated UI regression: actual Studio/engine, synthetic model/API, no real database writes.
+/** Isolated UI regression: actual Studio/engine, fixture API, no real database writes.
+ * --model-url optionally reads a real public R2 GLB; all edits still use the fixture.
  * Needs existing Playwright (STUDIO_PLAYWRIGHT_MODULE) and optionally STUDIO_CHROMIUM_PATH.
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,18 +15,24 @@ const argument = name => { const index = process.argv.indexOf(name); return inde
 const { chromium } = require(argument('--playwright') || process.env.STUDIO_PLAYWRIGHT_MODULE || 'playwright');
 const THREE = require('three');
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const output = await mkdtemp(path.join(tmpdir(), 'heritage-admin-studio-'));
+const output = argument('--output') ? path.resolve(argument('--output')) : await mkdtemp(path.join(tmpdir(), 'heritage-admin-studio-'));
+await mkdir(output, { recursive:true });
+const realModel = argument('--model-url');
+if (realModel && (new URL(realModel).protocol !== 'https:' || !new URL(realModel).hostname.endsWith('.r2.dev'))) throw Error('Use a public R2 GLB URL for read-only model verification.');
 let unavailable = true, rejectSave = 0, version = 0;
 const writes = [];
-const heritage = { id: 1, slug: 'studio-test', title: 'Di sản · Kiểm thử Studio', publish_state: 'draft', updated_at: '2026-12-03T00:00:00Z', exterior_model_url: '/model.glb', interior_model_url: null, lat: null, lng: null, language1: { code: 'vi', name: 'Tiếng Việt' }, language2: null, scene_count: 2 };
+const heritage = { id: 1, slug: 'studio-test', title: 'Di sản · Kiểm thử Studio', publish_state: 'draft', updated_at: '2026-12-03T00:00:00Z', exterior_model_url: realModel || '/model.glb', interior_model_url: null, lat: null, lng: null, language1: { code: 'vi', name: 'Tiếng Việt' }, language2: null, scene_count: 2 };
 let state = { signature: 'a'.repeat(64), heritage, scene: { id: 1, heritage_id: 1, sequence: 0, title: 'Phân cảnh kiểm thử', description: '', instant_move: false, camera_path_url: null },
   camera: { mode: 'ab', duration_sec: 8, easing: 'linear', fov: 50, start_fov: 50, end_fov: 55, start_pos: { x: 8, y: 5, z: 10 }, start_target: { x: 0, y: 1, z: 0 }, end_pos: { x: -6, y: 4, z: 8 }, end_target: { x: 0, y: 1.5, z: 0 }, start_up: { x: 0, y: 1, z: 0 }, end_up: { x: 0, y: 1, z: 0 }, loop: false, keyframes: [] },
   environment: { sky_preset: 'morning_hue', hdri_url: '', sun_elevation: 45, sun_azimuth: 0, exposure: 1, ambient_intensity: 1, fog_enabled: false, fog_color: '#ffffff', fog_near: 1, fog_far: 1000 },
   exploreArea: { enabled: false, mode: 'orbit', min_bounds: { x: -10, y: -10, z: -10 }, max_bounds: { x: 10, y: 10, z: 10 }, spawn_pos: { x: 0, y: 2, z: 4 }, spawn_target: { x: 0, y: 0, z: 0 }, min_distance: 0, max_distance: 100, max_polar_deg: 90, collision_enabled: false },
   water: null, hotspots: [], models: [], audio: { signature: 'b'.repeat(64), tracks: [], voices: [] } };
+let secondSequence = 1;
+const storyScenes = () => [state.scene, { ...state.scene, id:2, sequence:secondSequence, title:'Phân cảnh thứ hai' }].sort((a,b)=>a.sequence-b.sequence);
+function advance() { state.signature = (++version).toString(16).padStart(64, '0'); }
 function content() {
   const scene = { ...state.scene, slug: 's1', camera: { node_name: null, start_position: state.camera.start_pos, start_target: state.camera.start_target, zoom_position: state.camera.end_pos, zoom_target: state.camera.end_target, path_url: null, instant_move: false }, sky: null, water: state.water, models: [], voice_clips: [], media: [], interactive: [], highlights: [] };
-  return { modelUrl: heritage.exterior_model_url, payload: { heritage, overview: null, scenes: [scene, { ...scene, id: 2, sequence: 1, slug: 's2', title: 'Phân cảnh thứ hai' }] }, playback: {} };
+  return { modelUrl: heritage.exterior_model_url, payload: { heritage, overview: null, scenes: [scene, { ...scene, id: 2, sequence: secondSequence, slug: 's2', title: 'Phân cảnh thứ hai' }] }, playback: {} };
 }
 function model() {
   const geometry = new THREE.BoxGeometry(4, 3, 2).toNonIndexed();
@@ -45,12 +52,42 @@ const server = createServer(async (req, res) => {
       const chunks = []; for await (const chunk of req) chunks.push(chunk); const body = JSON.parse(Buffer.concat(chunks)); writes.push(body);
       if (rejectSave) return json({ detail: 'Save failed for test' }, rejectSave);
       state = { ...state, camera: body.camera, environment: body.environment, exploreArea: body.exploreArea, hotspots: body.hotspots, water: 'water' in body ? body.water : state.water, signature: (++version).toString(16).padStart(64, '0') };
+      if (body.narrative) Object.assign(state.scene, body.narrative);
     }
     return json(state);
   }
+  if (pathname === '/api/admin/scenes/1/studio/storyboard') return json({ heritage_id:1, title:heritage.title,
+    scenes:storyScenes().map(scene=>({...scene,duration_sec:state.camera.duration_sec,camera_mode:state.camera.mode,keyframe_count:state.camera.keyframes.length,model_url:heritage.exterior_model_url})) });
+  if (pathname === '/api/admin/scenes/1/studio/shots') {
+    const chunks=[]; for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
+    assert.equal(body.expected_signature,state.signature);advance();
+    return json({...state,scene:{...state.scene,id:3,sequence:2,title:body.title,description:body.description}},201);
+  }
+  if (pathname === '/api/admin/heritages/1/scenes/order') {
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
+    assert.deepEqual(body.expected_scene_ids,storyScenes().map(scene=>scene.id));
+    state.scene.sequence=body.scene_ids.indexOf(1);secondSequence=body.scene_ids.indexOf(2);advance();
+    return json({items:storyScenes(),next_after_sequence:null});
+  }
+  if (pathname === '/api/admin/scenes/1/studio/assets') {
+    const prefix=new URL(req.url,'http://localhost').searchParams.get('prefix')||'';
+    return json({bucket:'heritage',prefix,folders:prefix?[]:[{name:'storage',prefix:'storage/'}],
+      files:prefix?[{key:'storage/world.glb',name:'world.glb',size_bytes:glb.length}]:[],next_cursor:null});
+  }
+  if (pathname === '/api/admin/scenes/1/studio/model-reference') {
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
+    assert.equal(body.expected_signature,state.signature);assert.equal(body.object_key,'storage/world.glb');advance();
+    state.models=[{id:10,file_url:heritage.exterior_model_url,format:'glb',lod_level:0,file_size_bytes:glb.length}];return json(state);
+  }
+  if (pathname === '/api/admin/scenes/1/studio/inherit-model') { state.models=[];advance();return json(state); }
   if (pathname === '/api/admin/heritages/1/content') return json(content().payload);
   if (pathname === '/api/admin/scenes/1/preview') return json(content());
   if (pathname === '/model.glb') { res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': glb.length }); res.end(glb); return; }
+  if (pathname.startsWith('/three/')) {
+    const file=path.resolve(frontend,'public','.'+pathname),root=path.resolve(frontend,'public','three')+path.sep;
+    if(!file.startsWith(root)){res.writeHead(404);res.end();return;}
+    try{const data=await readFile(file);res.writeHead(200,{'Content-Type':file.endsWith('.wasm')?'application/wasm':'text/javascript'});res.end(data);}catch{res.writeHead(404);res.end();}return;
+  }
   if (pathname.startsWith('/api/')) return json({ detail: 'Unexpected test request' }, 404);
   try { const name = pathname === '/' ? 'index.html' : path.basename(pathname); const data = await readFile(path.join(output, name)); res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html' }); res.end(data); }
   catch { res.writeHead(404); res.end(); }
@@ -68,7 +105,7 @@ try {
   await writeFile(path.join(output, 'index.html'), `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><style>body{margin:0;background:#f8f7f3}button,input,select{box-sizing:border-box}</style><div id="root"></div><script>sessionStorage.setItem('heritage_admin_access_token','studio-isolated-test');</script><script type="module" src="/app.js"></script></html>`);
   browser = await chromium.launch({ headless: true, executablePath: argument('--chromium') || process.env.STUDIO_CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
-  const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(20000);
+  const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(realModel?120000:30000);
   await page.goto(origin); await page.getByRole('heading', { name: 'Chưa mở được phân cảnh' }).waitFor(); unavailable = false;
   await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
   const capture = page.getByRole('button', { name: '◎ Lấy góc B từ camera hiện tại', exact: true }); await capture.waitFor();
@@ -86,14 +123,43 @@ try {
   rejectSave = 0; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByText('Đã lưu phân cảnh vào database.', { exact: true }).waitFor();
   assert.equal(writes.at(-1).water.position[1], -1); assert.equal(writes.at(-1).camera.end_fov, 65); assert.ok(!('audio' in writes.at(-1))); assert.equal(await page.evaluate(() => window.__studioCanvas === document.querySelector('canvas')), true);
   await page.screenshot({ path: path.join(output, 'studio-water.png'), fullPage: true });
+  await page.getByRole('button',{name:'Câu chuyện',exact:true}).click();
+  const narrative = page.getByRole('textbox',{name:'Nội dung câu chuyện',exact:true});
+  await narrative.fill('Câu chuyện được biên tập trong Admin Studio.');
+  await page.getByRole('heading',{name:'Câu chuyện phân cảnh',exact:true}).click();
+  await page.getByRole('button',{name:'↶ Hoàn tác',exact:true}).click();assert.equal(await narrative.inputValue(),'');
+  await page.getByRole('button',{name:'↷ Làm lại',exact:true}).click();assert.match(await narrative.inputValue(),/Admin Studio/);
+  await page.keyboard.press('Control+s');await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();
+  assert.match(state.scene.description,/Admin Studio/);await page.reload();
+  await page.getByRole('button',{name:'Câu chuyện',exact:true}).click();assert.match(await narrative.inputValue(),/Admin Studio/);
+  await page.getByRole('button',{name:'Camera Path',exact:true}).click();await page.getByLabel('Kiểu chuyển động camera').selectOption('keyframes');
+  const addShot=page.getByRole('button',{name:'+ Thêm góc quay từ camera hiện tại',exact:true});await addShot.waitFor();await addShot.click();
+  await page.getByLabel('Tên góc quay 3',{exact:true}).fill('Góc chi tiết');await page.getByLabel('FOV góc quay 3',{exact:true}).fill('72');
+  await page.getByRole('heading',{name:'Camera Path · Keyframes',exact:true}).click();
+  await page.getByRole('button',{name:'Tua tới góc quay 3',exact:true}).click();assert.equal(Number(await page.getByRole('slider',{name:'Thời điểm preview'}).inputValue()),12);
+  await page.getByRole('button',{name:'Phát preview',exact:true}).click();await page.getByRole('button',{name:'Tạm dừng preview',exact:true}).click();
+  await page.getByRole('button',{name:'Lưu phân cảnh',exact:true}).click();await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();
+  assert.equal(state.camera.mode,'keyframes');assert.equal(state.camera.keyframes.length,3);assert.equal(state.camera.keyframes[2].fov,72);
+  await page.screenshot({path:path.join(output,'studio-story-keyframes.png'),fullPage:true});
+  await page.reload();await page.getByRole('button',{name:'Camera Path',exact:true}).click();await page.getByRole('button',{name:'Tua tới góc quay 3',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('FOV góc quay 3',{exact:true}).inputValue(),'72');
+  await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).click();await page.getByRole('button',{name:'storage',exact:true}).click();
+  await page.getByRole('button',{name:'world.glb',exact:true}).click();await page.getByRole('button',{name:'Áp dụng model',exact:true}).click();
+  await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).click();await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Đưa lên Phân cảnh thứ hai',exact:true}).click();await page.getByRole('button',{name:'Đưa xuống Phân cảnh thứ hai',exact:true}).waitFor();
+  assert.equal(state.scene.sequence,1);
+  await page.getByRole('button',{name:'+ Thêm phân cảnh cùng model',exact:true}).click();await page.getByLabel('Tên phân cảnh mới',{exact:true}).fill('Phân cảnh tiếp theo');
+  await page.getByRole('button',{name:'Tạo phân cảnh',exact:true}).click();await page.waitForFunction(()=>window.__studioNavigation==='/admin/studio/3');
+  await page.reload();await page.getByRole('button',{name:'Mặt nước',exact:true}).click();
   await page.getByLabel('Nước Y', { exact: true }).fill('-2'); await page.getByRole('heading', { name: 'Mặt nước', exact: true }).click(); rejectSave = 409; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByRole('alert').filter({ hasText: 'Dữ liệu đã được thay đổi' }).waitFor();
   page.once('dialog', d => d.dismiss()); await page.getByRole('button', { name: 'Tải lại dữ liệu', exact: true }).click(); assert.equal(await page.getByLabel('Nước Y', { exact: true }).inputValue(), '-2');
-  page.once('dialog', d => d.dismiss()); await page.getByRole('link').filter({ hasText: 'Phân cảnh thứ hai' }).click(); assert.equal(new URL(page.url()).pathname, '/');
+  page.once('dialog', d => d.dismiss()); await page.getByRole('button').filter({ hasText: 'Phân cảnh thứ hai' }).first().click(); assert.equal(new URL(page.url()).pathname, '/');
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: path.join(output, 'studio-mobile.png'), fullPage: true }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   rejectSave = 0; heritage.exterior_model_url = null;
   // Reloading this isolated harness intentionally discards the unsaved local draft.
   page.once('dialog', d => d.accept()); await page.reload(); await page.getByText('Chưa có model cho phân cảnh', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ status: 'PASS', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
+  console.log(JSON.stringify({ status: 'PASS', model:realModel?'real public R2 GLB (read only)':'synthetic test geometry', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', 'narrative reload', 'undo/redo', 'Ctrl+S', 'keyframe capture and reload', 'R2 model picker', 'model inheritance', 'story order', 'new scene navigation', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
 } catch (error) { if (page) { await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}); console.error((await page.locator('body').innerText()).slice(-2500)); } console.error('Browser artifacts:', output); throw error; }
 finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

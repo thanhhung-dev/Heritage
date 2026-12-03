@@ -11,8 +11,8 @@ export default function StudioCameraPanel({ camera, onChange, onCapture, onSelec
 }) {
   return <aside className={styles['inspector']} aria-label="Thuộc tính camera">
     <div className={styles['inspector-head']}><h2 className={styles['inspector-title']}>Camera A → B</h2><span className={styles['live-pill']}>Xem trực tiếp</span></div>
-    {camera.mode === 'path' && <div className={styles['section-box']}><p>Phân cảnh đang dùng GLB camera path.</p>
-      <button type="button" className={styles['btn']} onClick={() => onChange({ ...camera, mode: 'ab', keyframes: [] })}>Chuyển sang camera A → B</button></div>}
+    {camera.mode !== 'ab' && <div className={styles['section-box']}><p>Phân cảnh đang dùng {camera.mode === 'path' ? 'GLB camera path' : 'keyframes nhiều góc quay'}.</p>
+      <button type="button" className={styles['btn']} onClick={() => onChange({ ...camera, mode: 'ab' })}>Chuyển sang camera A → B</button></div>}
     <fieldset className={styles['editor-fields']} disabled={camera.mode !== 'ab'}>
       {(['start', 'end'] as const).map(endpoint => {
         const label = endpoint === 'start' ? 'A' : 'B';
