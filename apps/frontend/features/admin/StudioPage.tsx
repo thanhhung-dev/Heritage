@@ -26,6 +26,9 @@ import StudioShotDialog from './studio/StudioShotDialog';
 import { moveStudioStoryScene } from './studio/studio-story';
 import { heritageAdminClient } from './heritages/client';
 import type { StudioStoryboard, StudioStoryScene } from '@/types/studio';
+import { StudioHistory } from './studio/studio-history';
+
+interface StudioDraftState { bundle: StudioSceneBundle; scene: TourSceneItem }
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -69,6 +72,9 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [modelReady, setModelReady] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
+  const savedDraft = useRef<StudioDraftState | null>(null);
+  const history = useRef(new StudioHistory<StudioDraftState>());
+  const [, refreshHistory] = useState(0);
   const viewport = useRef<StudioViewportHandle>(null);
   const uploader = useRef<AbortController | null>(null);
   const mounted = useRef(true);
@@ -85,6 +91,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       setScene(loaded.scene); setHeritage(loaded.heritage); setBundle(loaded.bundle);
       setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
       savedBundle.current = structuredClone(loaded.bundle);
+      savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
       setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);
     })().catch(error => {
       if (active) { setLoadError(error instanceof Error ? error.message : 'Không tải được Studio.'); setLoading(false); }
@@ -107,9 +114,18 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   }, [dirty, busy]);
 
   function update(patch: Partial<StudioSceneBundle>) {
+    if (!bundle || !scene) return;
     viewport.current?.stop();
-    setBundle(current => current ? { ...current, ...patch } : current);
+    history.current.record({ bundle, scene }); refreshHistory(value => value + 1);
+    setBundle({ ...bundle, ...patch });
     setDirty(true); setMessage(''); setSaveError(false);
+  }
+  function restoreHistory(direction: 'undo' | 'redo') {
+    if (!bundle || !scene || busy) return;
+    const next = history.current[direction]({ bundle, scene });
+    if (!next) return;
+    viewport.current?.stop(); setBundle(next.bundle); setScene(next.scene);
+    setDirty(JSON.stringify(next) !== JSON.stringify(savedDraft.current)); refreshHistory(value => value + 1);
   }
   function reload() {
     if (busy || (dirty && !window.confirm('Tải lại sẽ bỏ các thay đổi chưa lưu. Tiếp tục?'))) return;
@@ -137,6 +153,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       const loaded = await loadStudioSceneBundle(sceneId);
       if (!mounted.current) return;
       setBundle(loaded.bundle); setScene(loaded.scene); savedBundle.current = structuredClone(loaded.bundle);
+      savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
       setDirty(false); setMessage('Đã lưu phân cảnh vào database.');
     } catch (error) {
       if (!mounted.current) return;
@@ -214,6 +231,8 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Chi tiết Tour</Link>
         <div><div className={styles['breadcrumb']}>{heritage.title} / {scene.code} / 3D Studio</div><h1 className={styles['title']}>{bundle.narrative?.title || scene.title}</h1></div></div>
       <div className={styles['topbar-right']}><span className={dirty ? styles['dirty-badge'] : styles['saved-badge']}>{dirty ? '● Chưa lưu thay đổi' : '✓ Đã đồng bộ'}</span>
+        <button type="button" className={styles['btn']} disabled={busy || !history.current.canUndo} onClick={() => restoreHistory('undo')}>↶ Hoàn tác</button>
+        <button type="button" className={styles['btn']} disabled={busy || !history.current.canRedo} onClick={() => restoreHistory('redo')}>↷ Làm lại</button>
         <button type="button" className={styles['btn']} disabled={busy} onClick={reload}>Tải lại</button>
         <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy || !dirty || conflict || cameraIssues.length > 0} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu phân cảnh'}</button></div>
     </header>
