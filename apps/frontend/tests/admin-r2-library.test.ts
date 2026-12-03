@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createR2LibraryHandler, readLibraryTicket, releaseAfterResponse, signLibraryTicket, type ObjectStore } from '../server/r2-library';
+import { createR2LibraryHandler, readLibraryTicket, signLibraryTicket, withR2Objects, type ObjectStore } from '../server/r2-library';
+import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import type { KnowledgeObject, KnowledgeUploadTicket } from '../features/knowledge/types';
 
 const admin = { user: { account_id: '1', username: 'Admin', email: 'admin@example.com', role: 'ADMIN' }, legacy: true };
@@ -149,12 +150,24 @@ test('storage failures do not expose credentials or become sample documents', as
   assert.doesNotMatch(await result.text(), /SECRET_CREDENTIAL|demo|vietnam\//);
 });
 
-test('downloads release the R2 connection after the body is consumed, cancelled or fails', async () => {
-  let released = 0;
-  const response = releaseAfterResponse(new Response('download source'), () => { released += 1; });
-  assert.equal(released, 0); assert.equal(await response.text(), 'download source'); assert.equal(released, 1);
-  const cancelled = releaseAfterResponse(new Response(new ReadableStream({ pull() {} })), () => { released += 1; });
-  await cancelled.body!.cancel(); assert.equal(released, 2);
-  const broken = releaseAfterResponse(new Response(new ReadableStream({ pull(controller) { controller.error(Error('connection failed')); } })), () => { released += 1; });
-  await assert.rejects(() => broken.text(), /connection failed/); assert.equal(released, 3);
+test('parallel object requests and streamed downloads never destroy the shared R2 client', async () => {
+  let destroyed = false;
+  const client = {
+    destroy() { destroyed = true; },
+    async send(command: unknown) {
+      assert.equal(destroyed, false, 'A previous request must not tear down another upload or download');
+      if (command instanceof GetObjectCommand) return { Body: { transformToWebStream: () => new ReadableStream<Uint8Array>({
+        pull(controller) { assert.equal(destroyed, false); controller.enqueue(new TextEncoder().encode('source')); controller.close(); },
+      }) } };
+      return { ETag: '"etag"', LastModified: new Date(), ContentLength: 6 };
+    },
+  } as unknown as S3Client;
+  const signal = new AbortController().signal, storage = { client, bucket: 'knowledge-heritage' };
+  const download = await withR2Objects(signal, async store => new Response(await store.read('source.md', '"etag"'), {
+    headers: { 'Content-Disposition': 'attachment' },
+  }), storage);
+  await Promise.all([withR2Objects(signal, store => store.head('a.md'), storage), withR2Objects(signal, store => store.head('b.md'), storage)]);
+  assert.equal(await download.text(), 'source'); assert.equal(destroyed, false);
+  await assert.rejects(() => withR2Objects(signal, async () => { throw Error('request failed'); }, storage), /request failed/);
+  assert.equal(destroyed, false, 'A failed request must leave the shared client usable');
 });

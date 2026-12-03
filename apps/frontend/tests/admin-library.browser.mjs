@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 const argument = name => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
 const origin = argument('--origin') ?? 'http://localhost:3108';
@@ -15,6 +16,9 @@ if (output) fs.mkdirSync(output, { recursive: true });
 const writes = process.argv.includes('--write'), token = 'preview-only-token', headers = { Authorization: 'Bearer ' + token };
 const name = 'codex-antd-' + randomUUID().slice(0, 10), prefix = 'qa-library/' + name + '/', renamed = 'qa-library/' + name + '-renamed/';
 const filenames = ['Di sản thử.md', 'inventory.json'], ownedFolders = new Set();
+const folderName = 'Di sản upload', folderFiles = [folderName + '/source.md', folderName + '/nested/source.md'];
+const uploadedFolderFiles = [...folderFiles, ...folderFiles.map(file => 'drop-target/' + file)];
+let stagedFolder;
 const key = prefix + filenames[0], content = '# Di sản thử nghiệm\n<script>window.untrustedSourceRan=true</script>';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function api(url, init = {}) {
@@ -23,7 +27,7 @@ async function api(url, init = {}) {
 }
 const library = (action, fileKey) => '/api/admin/r2/library?' + new URLSearchParams({ action, key: fileKey });
 async function cleanup() {
-  for (const filename of filenames) {
+  for (const filename of [...filenames, ...uploadedFolderFiles]) {
     const fileKey = prefix + filename;
     assert.ok(fileKey.startsWith('qa-library/' + name + '/'));
     const response = await fetch(origin + library('object', fileKey), { headers });
@@ -122,6 +126,8 @@ try {
     await screenshot('library-antd-upload'); await click(button('Upload 2 files'));
     await wait('document.body.innerText.includes("2 of 2 stored")'); await click(button('Done'));
     await wait('!!document.querySelector(".ant-table")&&document.body.innerText.includes("Di sản thử.md")');
+    await call('Page.reload', { ignoreCache: true });
+    await wait('!!(' + button('Di sản thử.md') + ')&&!!(' + button('inventory.json') + ')');
     assert.equal((await api('/api/admin/r2/entries?' + new URLSearchParams({ space: 'knowledge', prefix }))).files.length, 2);
     console.log('PASS folder form validation and batch upload, with invalid file rejected once');
     await input('input[aria-label="Search this folder"]', 'di san thu'); await wait('document.querySelectorAll(".ant-table-row").length===1');
@@ -159,6 +165,62 @@ try {
     await click(button('Clear filters')); await wait('document.body.innerText.includes("inventory.json")');
     await click(named('Actions for inventory.json')); await click(menuItem('Delete file')); await click(modalPrimary);
     await wait('document.body.innerText.includes("This folder is empty")');
+    // Exercise the actual directory input with real disk files, including duplicate
+    // basenames in separate subfolders and one rejected extension.
+    stagedFolder = fs.mkdtempSync(path.join(output ? path.resolve(output) : os.tmpdir(), 'folder-picker-'));
+    const diskFolder = path.join(stagedFolder, folderName);
+    fs.mkdirSync(path.join(diskFolder, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(diskFolder, 'source.md'), '# Folder root source');
+    fs.writeFileSync(path.join(diskFolder, 'nested', 'source.md'), '# Nested folder source');
+    fs.writeFileSync(path.join(diskFolder, 'blocked.exe'), 'not an allowed document');
+    await click(button('Upload documents'));
+    await wait('!!document.querySelector(".ant-modal input[webkitdirectory]")');
+    const directoryDocument = await call('DOM.getDocument');
+    const directoryInput = await call('DOM.querySelector', { nodeId: directoryDocument.root.nodeId, selector: '.ant-modal input[webkitdirectory]' });
+    await call('DOM.setFileInputFiles', { nodeId: directoryInput.nodeId, files: [diskFolder] });
+    await wait('!!(' + button('Upload 2 files') + ')&&document.body.innerText.includes("nested/source.md")');
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".ant-modal li")).filter(e=>e.textContent.includes("blocked.exe")).length'), 1);
+    await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await pause(300); await noOverflow(); await screenshot('library-folder-upload-mobile');
+    await call('Emulation.setDeviceMetricsOverride', { width: 1536, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await screenshot('library-folder-upload'); await click(button('Upload 2 files'));
+    await wait('document.body.innerText.includes("Upload complete — saved to R2")');
+    await click(button('View uploaded files'));
+    await wait('new URLSearchParams(location.search).get("prefix")===' + JSON.stringify(prefix + folderName + '/') + '&&!!(' + button('source.md') + ')');
+    assert.ok(await evaluate('Array.from(document.querySelectorAll(".ant-tree-title")).some(e=>e.textContent===' + JSON.stringify(folderName) + ')'), 'The folder tree must refresh without reloading');
+    await navigate('/admin/documents?' + new URLSearchParams({ prefix }));
+    await wait('!!(' + named('Actions for ' + folderName) + ')');
+    await call('Page.reload', { ignoreCache: true });
+    await wait('!!(' + named('Actions for ' + folderName) + ')');
+    await click(button(folderName));
+    await wait('!!(' + button('source.md') + ')&&!!(' + named('Actions for nested') + ')');
+    await call('Page.reload', { ignoreCache: true });
+    await wait('!!(' + button('source.md') + ')&&!!(' + named('Actions for nested') + ')');
+    const rootListing = await api('/api/admin/r2/entries?' + new URLSearchParams({ space: 'knowledge', prefix: prefix + folderName + '/' }));
+    assert.equal(rootListing.files[0].key, prefix + folderFiles[0]);
+    await click(button('nested'));
+    await wait('new URLSearchParams(location.search).get("prefix")===' + JSON.stringify(prefix + folderName + '/nested/') + '&&!!(' + button('source.md') + ')');
+    await call('Page.reload', { ignoreCache: true }); await wait('!!(' + button('source.md') + ')');
+    assert.equal((await api(library('preview', prefix + folderFiles[1]))).content, '# Nested folder source');
+    await click(button('source.md')); await wait('document.querySelector(".ant-drawer-open pre")?.textContent==="# Nested folder source"');
+    await screenshot('library-folder-upload-reloaded');
+    await click('document.querySelector(".ant-drawer-open button[aria-label=Close]")'); await pause(300);
+    await navigate('/admin/documents?' + new URLSearchParams({ prefix: prefix + 'drop-target/' }));
+    await click(button('Upload documents'));
+    const dropPoint = await evaluate('(()=>{const r=document.querySelector(".ant-upload-drag").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+    const dropData = { items: [], files: [diskFolder], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, ...dropPoint, data: dropData });
+    await wait('!!(' + button('Upload 2 files') + ')&&document.body.innerText.includes("nested/source.md")');
+    await click(button('Upload 2 files')); await wait('document.body.innerText.includes("Upload complete — saved to R2")');
+    await click(button('View uploaded files'));
+    await wait('new URLSearchParams(location.search).get("prefix")===' + JSON.stringify(prefix + 'drop-target/' + folderName + '/') + '&&!!(' + button('source.md') + ')');
+    assert.equal((await api(library('preview', prefix + 'drop-target/' + folderFiles[1]))).content, '# Nested folder source');
+    console.log('PASS native folder drag and drop preserves the same nested structure');
+    for (const filename of uploadedFolderFiles) {
+      const object = await api(library('object', prefix + filename));
+      await api(library('file', prefix + filename), { method: 'DELETE', headers: { 'If-Match': object.etag } });
+    }
+    console.log('PASS actual folder picker preserves nested Unicode paths, refreshes the tree and survives full page reloads');
     await navigate('/admin/documents?' + new URLSearchParams({ prefix: 'qa-library/' }));
     await click(named('Actions for ' + name)); await click(menuItem('Rename empty folder')); await input('#rename-r2-folder', name + '-renamed');
     ownedFolders.add(renamed); await click(modalPrimary); await wait('!(' + modal + ')&&!!(' + named('Actions for ' + name + '-renamed') + ')');
@@ -167,4 +229,14 @@ try {
     console.log('PASS row action menu, empty folder rename and confirmed deletion');
   }
   assert.deepEqual(errors, []); console.log('PASS no browser runtime exceptions');
-} finally { if (writes && ownedFolders.size) { await cleanup(); console.log('CLEANUP: only owned test objects and folders removed'); } ws.close(); }
+} finally {
+  try { if (writes && ownedFolders.size) { await cleanup(); console.log('CLEANUP: only owned test objects and folders removed'); } }
+  finally {
+    if (stagedFolder) {
+      const diskFolder = path.join(stagedFolder, folderName);
+      for (const file of ['source.md', path.join('nested', 'source.md'), 'blocked.exe']) { const target = path.join(diskFolder, file); if (fs.existsSync(target)) fs.unlinkSync(target); }
+      fs.rmdirSync(path.join(diskFolder, 'nested')); fs.rmdirSync(diskFolder); fs.rmdirSync(stagedFolder);
+    }
+    ws.close();
+  }
+}

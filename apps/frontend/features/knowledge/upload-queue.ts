@@ -2,6 +2,7 @@ import { ApiError } from "../../lib/api";
 import { knowledgeError } from "../../services/knowledge.service";
 import { formatFileSize, uploadFileType } from "./file-policy";
 import { R2TransferError, type DirectUpload } from "./upload-transport";
+import { uploadLocation, type SelectedUpload } from './upload-selection';
 import type { KnowledgeApi, KnowledgeCompletion, KnowledgeObject, KnowledgeUploadTicket } from "./types";
 
 export type UploadState = "queued" | "preparing" | "uploading" | "verifying" | "stored" | "failed" | "cancelled";
@@ -9,6 +10,8 @@ export interface UploadEntry {
   id: string;
   file: File;
   folder: string;
+  destination: string;
+  relativePath: string;
   contentType: string;
   state: UploadState;
   loaded: number;
@@ -65,20 +68,27 @@ export class KnowledgeUploadQueue {
     this.emit();
   }
   add(files: readonly File[], folder: string): string[] {
+    return this.addSelection(files.map(file => ({ file, relativePath: file.webkitRelativePath || file.name })), folder);
+  }
+  addSelection(files: readonly SelectedUpload[], destination: string): string[] {
     if (this.disposed) return [];
     const errors: string[] = [];
     const added: UploadEntry[] = [];
-    for (const file of files) {
+    const occupied = new Set(this.entries.filter(entry => this.active.has(entry.id) || !['cancelled', 'failed'].includes(entry.state))
+      .map(entry => entry.folder + entry.file.name));
+    for (const { file, relativePath } of files) {
       try {
         const contentType = uploadFileType(file);
+        const { folder } = uploadLocation(file, destination, relativePath);
         // Repeated clicks/selections must not create duplicate active sessions.
-        if ([...this.entries, ...added].some(entry => entry.folder === folder && entry.file.name === file.name
-            && (this.active.has(entry.id) || !["cancelled", "failed"].includes(entry.state)))) {
-          errors.push(`${file.name}: already in this upload queue.`); continue;
+        const key = folder + file.name;
+        if (occupied.has(key)) {
+          errors.push(`${relativePath}: already in this upload queue.`); continue;
         }
-        added.push({ id: this.options.id?.() ?? crypto.randomUUID(), file, folder, contentType,
+        added.push({ id: this.options.id?.() ?? crypto.randomUUID(), file, folder, destination, relativePath, contentType,
           state: "queued", loaded: 0, total: file.size });
-      } catch (error) { errors.push(`${file.name}: ${error instanceof Error ? error.message : "Invalid file."}`); }
+        occupied.add(key);
+      } catch (error) { errors.push(`${relativePath}: ${error instanceof Error ? error.message : "Invalid file."}`); }
     }
     if (added.length) { this.entries = [...this.entries, ...added]; this.emit(); if (this.started) this.pump(); }
     return errors;

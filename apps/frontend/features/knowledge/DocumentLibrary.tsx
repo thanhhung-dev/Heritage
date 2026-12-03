@@ -166,7 +166,7 @@ export function DocumentLibrary() {
     <LibraryPreviewDrawer file={selected} document={indexing.documents.find(document => document.object_key === selected?.key)} close={() => setSelected(null)} onDelete={setDeleting} onSaved={listing.refresh} />
     <CreateFolderDialog prefix={listing.prefix} open={createOpen} close={() => setCreateOpen(false)} created={listing.refresh} />
     <ManageFolderDialog folder={folderAction?.folder ?? null} mode={folderAction?.mode ?? 'rename'} close={() => setFolderAction(null)} saved={listing.refresh} />
-    <UploadDocumentsModal prefix={listing.prefix} open={uploadOpen} onClose={() => setUploadOpen(false)} />
+    <UploadDocumentsModal prefix={listing.prefix} open={uploadOpen} onClose={() => { setUploadOpen(false); listing.refresh(); }} onViewUploaded={prefix => { setFilters(initialFilters); setPage(1); navigate(prefix); }} />
     <DeleteFileDialog file={deleting} close={() => setDeleting(null)} deleted={() => { setSelected(null); listing.refresh(); }} />
   </section>;
 }

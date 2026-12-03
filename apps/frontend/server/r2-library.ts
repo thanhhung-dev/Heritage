@@ -15,26 +15,11 @@ export interface ObjectStore {
   put(key: string, body: Uint8Array, type: string, metadata: Record<string, string>, etag?: string): Promise<void>;
   remove(key: string): Promise<void>;
 }
-/** A download keeps the SDK connection alive until the outgoing body finishes. */
-export function releaseAfterResponse(response: Response, release: () => void): Response {
-  if (!response.body) { release(); return response; }
-  const reader = response.body.getReader(); let released = false;
-  const finish = () => { if (!released) { released = true; reader.releaseLock(); release(); } };
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try { const { done, value } = await reader.read(); if (done) { controller.close(); finish(); } else controller.enqueue(value); }
-      catch (error) { controller.error(error); finish(); }
-    },
-    async cancel(reason) { try { await reader.cancel(reason); } finally { finish(); } },
-  });
-  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-}
-export async function withR2Objects<T>(signal: AbortSignal, action: (store: ObjectStore) => Promise<T>): Promise<T> {
-  const { client, bucket } = r2Storage('knowledge');
+/** The storage module owns the shared client; individual requests must not destroy it. */
+export async function withR2Objects<T>(signal: AbortSignal, action: (store: ObjectStore) => Promise<T>,
+  { client, bucket } = r2Storage('knowledge')): Promise<T> {
   const options = { abortSignal: signal };
-  let streaming = false;
-  try {
-    const result = await action({ bucket,
+  return action({ bucket,
       async head(key) {
         const value = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), options);
         if (!value.ETag || !value.LastModified || value.ContentLength === undefined) throw new Error('Invalid R2 HEAD');
@@ -52,13 +37,7 @@ export async function withR2Objects<T>(signal: AbortSignal, action: (store: Obje
           ContentType: type, Metadata: metadata, ...(etag ? { IfMatch: etag } : { IfNoneMatch: '*' }) }), options);
       },
       async remove(key) { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), options); },
-    });
-    if (result instanceof Response && result.body && result.headers.has('content-disposition')) {
-      streaming = true;
-      return releaseAfterResponse(result, () => client.destroy()) as T;
-    }
-    return result;
-  } finally { if (!streaming) client.destroy(); }
+  });
 }
 
 function objectKey(value: unknown): string {

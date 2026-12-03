@@ -9,7 +9,7 @@ import styles from './library-workspace.module.css';
 
 const nodeKey = (prefix: string) => 'folder:' + prefix;
 export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSelect: (prefix: string) => void }) {
-  const { root, folderPages, remember } = useKnowledge();
+  const { root, revision, folderPages, remember } = useKnowledge();
   const [expanded, setExpanded] = useState<React.Key[]>([nodeKey(root)]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,15 +28,18 @@ export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSele
         const page = await readKnowledgePage(knowledgeApi, folder, more ? previous?.nextContinuationToken ?? undefined : undefined, controller.signal);
         if (!controller.signal.aborted) remember(more && previous ? appendKnowledgePage(previous, page) : page);
       } catch (failure) { if (!isAborted(failure) && !controller.signal.aborted) { setError(knowledgeError(failure)); throw failure; } }
-      finally { controllers.current.delete(controller); pending.current.delete(folder); if (!controller.signal.aborted) setBusy(null); }
+      finally { controllers.current.delete(controller); if (!controller.signal.aborted) { pending.current.delete(folder); setBusy(null); } }
     })();
     pending.current.set(folder, request); return request;
   }
   useEffect(() => {
+    // An upload can invalidate an ancestor while an earlier listing is in flight.
+    for (const controller of controllers.current) controller.abort();
+    controllers.current.clear(); pending.current.clear(); setBusy(null);
     const ancestors = [root, ...breadcrumbParts(root, prefix).map(part => part.prefix)];
     setExpanded(previous => Array.from(new Set([...previous, ...ancestors.map(nodeKey)])));
     for (const folder of ancestors) void load(folder)?.catch(() => {});
-  }, [prefix, root]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prefix, root, revision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function branch(folder: string, title: string): TreeDataNode {
     const page = folderPages[folder];
