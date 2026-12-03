@@ -82,6 +82,11 @@ class StudioService(SceneConfigService):
         for asset in await self.assets(source.id):
             self.db.add(ModelAsset(scene_id=row.id, file_url=asset.file_url, format=asset.format,
                 lod_level=asset.lod_level, compression=asset.compression, file_size_bytes=asset.file_size_bytes))
+        # Consume the source signature so a repeated create request cannot append a second shot.
+        if workspace:
+            workspace.version += 1
+        else:
+            self.db.add(AdminSceneWorkspace(scene_id=source.id, version=1, settings={}))
         await self.db.flush()
         await record_event(self.db, self.actor_id, 'studio.shot_create', 'scene', row.id,
             metadata={'source_scene_id':source.id, 'heritage_id':source.heritage_id})

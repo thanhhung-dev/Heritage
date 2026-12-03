@@ -165,3 +165,34 @@ class StudioTests(unittest.TestCase):
         response = self.client.put(self.url+'/studio', headers=self.admin, json=data)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'), [])
+
+    def test_storyboard_and_new_shot_reuse_model_references_and_consume_signature(self):
+        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/shared.glb','glb',0)")
+        saved = self.client.put(self.url+'/studio', headers=self.admin, json=self.payload())
+        self.assertEqual(saved.status_code, 200, saved.text)
+        data = dict(expected_signature=saved.json()['signature'], title='Second story shot', description='An authored scene')
+        created = self.client.post(self.url+'/studio/shots', headers=self.admin, json=data)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()['scene']['sequence'], 1)
+        self.assertEqual(created.json()['models'][0]['file_url'], 'heritage/shared.glb')
+        self.assertNotEqual(created.json()['models'][0]['id'], saved.json()['models'][0]['id'])
+        self.assertEqual(created.json()['audio']['tracks'], [])
+        self.assertEqual(self.client.post(self.url+'/studio/shots', headers=self.admin, json=data).status_code, 409)
+        board = self.client.get(self.url+'/studio/storyboard', headers=self.admin)
+        self.assertEqual(board.status_code, 200, board.text)
+        self.assertEqual([item['title'] for item in board.json()['scenes']], ['Scene', 'Second story shot'])
+        self.assertEqual(board.json()['scenes'][1]['duration_sec'], 12)
+
+    def test_verified_r2_selection_changes_reference_without_deleting_objects(self):
+        class Store:
+            def verify_model(self, key):
+                return dict(file_url='https://assets.example.com/'+key, size_bytes=120, etag='version')
+        self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        payload = dict(expected_signature=state['signature'], object_key='storage/real.glb', purpose='world')
+        saved = self.client.post(self.url+'/studio/model-reference', headers=self.admin, json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['models'][0]['file_size_bytes'], 120)
+        self.assertNotEqual(saved.json()['signature'], state['signature'])
+        self.assertEqual(self.client.post(self.url+'/studio/model-reference', headers=self.admin, json=payload).status_code, 409)
+        self.assertEqual(len(self.sql('SELECT id FROM model_asset')), 1)
