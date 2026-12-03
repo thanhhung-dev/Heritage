@@ -1,6 +1,25 @@
 import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import type { R2Space } from '@/features/knowledge/r2-browser-types';
 
+let cachedClient: { key: string; client: S3Client } | null = null;
+
+function getSharedS3Client(endpoint: string, accessKeyId: string, secretAccessKey: string): S3Client {
+  const key = `${endpoint}|${accessKeyId}|${secretAccessKey}`;
+  if (cachedClient && cachedClient.key === key) {
+    return cachedClient.client;
+  }
+  const client = new S3Client({
+    endpoint,
+    region: 'auto',
+    forcePathStyle: true,
+    maxAttempts: 3,
+    credentials: { accessKeyId, secretAccessKey },
+    requestHandler: { connectionTimeout: 10000, requestTimeout: 20000 },
+  });
+  cachedClient = { key, client };
+  return client;
+}
+
 export function parseR2Space(value: unknown): R2Space {
   if (value === undefined || value === null || value === 'knowledge') return 'knowledge';
   if (value === 'heritage') return 'heritage';
@@ -14,8 +33,7 @@ export function r2Storage(space: R2Space) {
   const accessKeyId = process.env.R2_ACCESS_KEY_ID;
   const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
   if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) throw new Error('R2 server configuration is missing');
-  const client = new S3Client({ endpoint, region: 'auto', forcePathStyle: true, maxAttempts: 1,
-    credentials: { accessKeyId, secretAccessKey }, requestHandler: { connectionTimeout: 5000, requestTimeout: 15000 } });
+  const client = getSharedS3Client(endpoint, accessKeyId, secretAccessKey);
   return { bucket, client };
 }
 
@@ -32,9 +50,9 @@ export function validFolderPrefix(prefix: unknown): prefix is string {
 
 export async function rawListing(space: R2Space, prefix: string, cursor: string | undefined, signal: AbortSignal) {
   const { client, bucket } = r2Storage(space);
-  try {
-    const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix,
-      Delimiter: '/', MaxKeys: 100, ContinuationToken: cursor }), { abortSignal: signal });
-    return { page, bucket };
-  } finally { client.destroy(); }
+  const page = await client.send(
+    new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, Delimiter: '/', MaxKeys: 100, ContinuationToken: cursor }),
+    { abortSignal: signal },
+  );
+  return { page, bucket };
 }

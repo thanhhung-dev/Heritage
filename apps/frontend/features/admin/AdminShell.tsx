@@ -3,20 +3,19 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { App, Button, ConfigProvider, Dropdown, Modal, Result, theme } from 'antd';
+import { App, Button, ConfigProvider, Modal, Result, theme } from 'antd';
 import { AUTH_CHANGE_EVENT, updateStoredUser, type User } from '@/lib/auth';
 import { adminToken, clearAdminSession, signOutAdmin } from '@/features/admin-auth/admin-session';
 import { AdminIdentityError, readAdminIdentity, type AdminIdentity } from '@/features/admin-auth/admin-identity';
 import { adminLandingPath } from '@/features/admin-auth/landing';
 import { isAdminLoginPath } from '@/features/admin-auth/admin-gate';
-import { KnowledgeBrand } from '@/features/knowledge/DesignIcon';
-import { DashboardIcon } from './DashboardIcon';
-import { AdminIcon } from './AdminIcon';
-import { adminNavigation, hasPermissions, isNavItemActive, routePermissions } from './navigation';
-import { useAdminQuery } from './use-admin-query';
-import { AdminApiError } from './api';
-import { QueryState } from './AdminPage';
-import styles from './admin-shell.module.css';
+import { AdminIcon } from '@/features/admin/AdminIcon';
+import AdminSidebar from '@/features/admin/AdminSidebar';
+import { adminNavigation, hasPermissions, isNavItemActive, routePermissions } from '@/features/admin/navigation';
+import { useAdminQuery } from '@/features/admin/use-admin-query';
+import { AdminApiError } from '@/features/admin/api';
+import { QueryState } from '@/features/admin/AdminPage';
+import styles from '@/features/admin/admin-shell.module.css';
 
 interface AccessContextValue {
   user: User | null;
@@ -188,112 +187,27 @@ function Workspace({ children }: { children: ReactNode }) {
     <Access.Provider value={{ user, legacy }}>
       <div className={styles['shell']} data-sidebar-collapsed={collapsed}>
         <a className={styles['skip-link']} href="#admin-main">Skip to content</a>
-        <aside className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ''}`}>
-          <div className={styles['brand']}>
-            {collapsed ? (
-              <button type="button" className={styles['brand-link']} onClick={() => changeSidebarCollapsed(false)}
-                aria-label="Expand navigation" aria-expanded={false} aria-controls="admin-navigation" title="Expand navigation">
-                <KnowledgeBrand large />
-              </button>
-            ) : (
-              <Link className={styles['brand-link']} href="/admin" aria-label="Heritage Admin">
-                <KnowledgeBrand large />
-              </Link>
-            )}
-            {!collapsed && (
-              <>
-                <button
-                  type="button"
-                  className={styles['icon-button']}
-                  onClick={() => {
-                    setSearchOpen(value => !value);
-                    setSearch('');
-                  }}
-                  aria-label="Search navigation"
-                  aria-expanded={searchOpen}
-                >
-                  <DashboardIcon name="library-SearchIcon" />
-                </button>
-                <button
-                  type="button"
-                  className={styles['icon-button']}
-                  onClick={() => {
-                    changeSidebarCollapsed(true);
-                    setSearchOpen(false);
-                    setSearch('');
-                  }}
-                  aria-label="Collapse navigation"
-                  aria-expanded={true}
-                  aria-controls="admin-navigation"
-                >
-                  <AdminIcon name="collapse" />
-                </button>
-              </>
-            )}
-          </div>
-
-          {searchOpen && (
-            <div className={styles['search']}>
-              <input
-                autoFocus
-                type="search"
-                aria-label="Find an admin page"
-                placeholder="Find a page…"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Escape') {
-                    setSearchOpen(false);
-                    setSearch('');
-                  }
-                }}
-              />
-            </div>
-          )}
-
-          <nav id="admin-navigation" className={styles['navigation']} aria-label="Admin navigation">
-            {groups
-              .filter(group => group.items.length > 0)
-              .map(group => (
-                <div className={styles['group']} key={group.label}>
-                  {!collapsed && <div className={styles['nav-label']}>{group.label}</div>}
-                  {group.items.map(item => (
-                    <Link
-                      className={styles['nav-item']}
-                      key={item.href}
-                      href={item.href}
-                      title={item.label}
-                      aria-label={item.label}
-                      aria-current={isNavItemActive(item, pathname) ? 'page' : undefined}
-                    >
-                      {item.href === '/admin/heritages' ? <AdminIcon name="heritage" />
-                        : item.href === '/admin/roles' ? <AdminIcon name="roles" />
-                        : <DashboardIcon name={item.icon} />}
-                      {!collapsed && <span>{item.label}</span>}
-                    </Link>
-                  ))}
-                </div>
-              ))}
-
-            {!visibleItems.length && <p className={styles['no-results']}>No pages found.</p>}
-          </nav>
-
-          <div className={styles['account']}>
-            <Dropdown menu={accountMenu} trigger={['click']} placement="topLeft">
-              <button className={styles['account-button']} aria-label="Open account menu">
-                <span className={styles['avatar']} aria-hidden="true">
-                  {initials}
-                </span>
-                {!collapsed && (
-                  <span className={styles['account-info']}>
-                    <strong>{name}</strong>
-                    <small>Heritage workspace</small>
-                  </span>
-                )}
-              </button>
-            </Dropdown>
-          </div>
-        </aside>
+        <AdminSidebar
+          collapsed={collapsed}
+          onChangeCollapsed={changeSidebarCollapsed}
+          searchOpen={searchOpen}
+          onToggleSearch={() => {
+            setSearchOpen(value => !value);
+            setSearch('');
+          }}
+          search={search}
+          onSearchChange={setSearch}
+          onCloseSearch={() => {
+            setSearchOpen(false);
+            setSearch('');
+          }}
+          pathname={pathname}
+          groups={groups}
+          hasVisibleItems={visibleItems.length > 0}
+          accountMenu={accountMenu}
+          initials={initials}
+          userName={name}
+        />
 
         <div className={styles['main-column']}>
           <header className={styles['topbar']}>
