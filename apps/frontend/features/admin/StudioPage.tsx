@@ -325,7 +325,10 @@ export default function StudioPage() {
           </aside>
 
           <section className={styles['viewport-col']}>
-            <div className={styles['viewport-toolbar']}><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
+            <div className={styles['viewport-toolbar']}><label>Camera motion <select aria-label="Camera motion" value={bundle.camera.mode}
+              onChange={event => updateBundle({camera:{...bundle.camera,mode:event.target.value as StudioSceneBundle['camera']['mode']}})}>
+              <option value="ab">A/B with easing</option><option value="keyframes">Keyframes</option><option value="path">Registered GLB</option>
+            </select></label><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
             <iframe ref={iframeRef} key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
           </section>
 

@@ -171,7 +171,10 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
           });
         } else {
           engine?.stopCameraPath();
-          startWithPreset();
+          if (engine?.setAuthoredCamera(currentScene.studio?.camera ?? null)) {
+            engine.applyCameraPathStart(duration);
+            waitForArrival(duration,changingScene && duration > 0);
+          } else startWithPreset();
         }
       };
       void worldReady.then((shown) => {
@@ -319,6 +322,8 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
           void engine.setCameraPath(url).then((ready) => {
             if (ready) engine.resumeCameraPath(1.2);
           });
+        } else if (engine.setAuthoredCamera(currentScene.studio?.camera ?? null)) {
+          engine.resumeCameraPath(1.2);
         } else if (narration.duration) {
           if (engine.startCameraTimeline(currentScene.camera, narration.duration)) {
             timelineSceneKey.current = currentSceneKey;

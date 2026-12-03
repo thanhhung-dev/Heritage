@@ -1,3 +1,5 @@
+import { createAuthoredCameraPath } from './authored-camera-path';
+import type { StudioCameraConfig } from '@/types/studio';
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type {
@@ -823,6 +825,14 @@ export function createTourEngine(
      *
      * Nạp lại cùng một URL là no-op: đổi cảnh rồi quay lại không tải lại file.
      */
+    setAuthoredCamera(config: StudioCameraConfig | null) {
+      cameraPathToken++;
+      releaseCameraPath();
+      cameraController.stopTimeline();
+      cameraPath = createAuthoredCameraPath(config);
+      invalidate();
+      return cameraPath !== null;
+    },
     async setCameraPath(url: string | null): Promise<boolean> {
       if (!url) {
         cameraPathToken += 1;

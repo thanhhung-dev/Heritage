@@ -181,15 +181,16 @@ export default function StudioInspector({
               const lastTime = camera.keyframes[camera.keyframes.length - 1]?.time_sec ?? 0;
               onChangeCamera({
                 ...camera,
-                mode: 'path',
+                mode: 'keyframes',
+                duration_sec: Math.max(camera.duration_sec,lastTime + 4),
                 keyframes: [
                   ...camera.keyframes,
                   {
                     id: `kf-${Date.now()}`,
                     label: `Keyframe ${camera.keyframes.length + 1}`,
-                    time_sec: lastTime + 4,
-                    position: { x: 2.0, y: 3.2, z: -4.0 },
-                    target: { x: 0, y: 1.5, z: 0 },
+                    time_sec: camera.keyframes.length ? lastTime + 4 : 0,
+                    position: { ...camera.start_pos },
+                    target: { ...camera.start_target },
                     fov: camera.fov,
                     easing: 'easeInOut',
                   },
