@@ -7,7 +7,7 @@ export function keyframeFromPose(id: string, label: string, time_sec: number, po
   return { id, label, time_sec, position: vector(pose.position), target: vector(pose.target), fov: pose.fov, easing };
 }
 
-export function useKeyframeMotion(camera: StudioCameraConfig): StudioCameraConfig {
+export function toKeyframeMotion(camera: StudioCameraConfig): StudioCameraConfig {
   if (camera.keyframes.length >= 2) return { ...camera, mode: 'keyframes' };
   return { ...camera, mode: 'keyframes', keyframes: [
     keyframeFromPose(crypto.randomUUID(), 'Góc đầu', 0, getStudioPose(camera, 'start'), camera.easing),
