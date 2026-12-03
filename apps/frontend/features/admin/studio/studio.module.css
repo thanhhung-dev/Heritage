@@ -817,3 +817,6 @@
   .viewport-col { min-height: 0; }
   .editor-stage { min-height: 260px; }
 }
+.shot-markers { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0; }
+.shot-markers button { white-space: nowrap; flex-shrink: 0; }
+.shot-markers button[aria-pressed="true"] { background: #fff0e8; color: #b63e0a; border-color: #edb99d; }

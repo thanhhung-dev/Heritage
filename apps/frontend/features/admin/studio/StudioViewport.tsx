@@ -111,6 +111,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     elapsed.current = 0;
     setSeconds(0);
     if (camera.mode === 'ab' && issues.length === 0) applyPose(getStudioPose(camera, endpoint));
+    if (camera.mode === 'keyframes') { const pose = sampleCamera(0); if (pose) applyPose(pose); }
   // Editing camera values should reposition only the active authored endpoint.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, endpoint, applyPose, stop]);
@@ -145,7 +146,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     stop();
     const clamped = Math.max(0, Math.min(duration, next));
     elapsed.current = clamped; setSeconds(clamped);
-    if (audio.current && audioDuration > 0) audio.current.currentTime = clamped;
+    if (audio.current && audioDuration > 0) audio.current.currentTime = Math.min(clamped, audioDuration);
     sample(clamped);
   }
 
@@ -209,15 +210,18 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
         {content && !modelUrl && !loadError && <p>Gán model trong Tour Manager hoặc tải model phân cảnh ở cột tài nguyên bên trái.</p>}
         {(loadError || modelError) && <button type="button" className={styles['btn']} onClick={() => { setModelError(''); setProgress(0); setAttempt(value => value + 1); }}>Thử lại</button>}
       </div>}
-      {engine && <div className={styles['editor-hud']}><span>{camera.mode === 'path' ? 'GLB camera path' : `Đang chỉnh góc ${endpoint === 'start' ? 'A' : 'B'}`}</span><span>{water ? 'Mặt nước bật' : 'Mặt nước tắt'}</span></div>}
+      {engine && <div className={styles['editor-hud']}><span>{camera.mode === 'path' ? 'GLB camera path' : camera.mode === 'keyframes' ? `${camera.keyframes.length} góc quay` : `Đang chỉnh góc ${endpoint === 'start' ? 'A' : 'B'}`}</span><span>{water ? 'Mặt nước bật' : 'Mặt nước tắt'}</span></div>}
       {(playing || busy) && <div className={styles['canvas-lock']} aria-hidden="true" />}
     </div>
     <div className={styles['vp-timeline']} aria-label="Timeline preview camera">
-      <div className={styles['timeline-top']}><strong>{camera.mode === 'path' ? 'CAMERA PATH' : 'CAMERA A → B'}</strong><span>{time(seconds)} / {time(duration)} · {audioDuration > 0 ? 'Theo thuyết minh' : 'Thời lượng camera'}</span></div>
+      <div className={styles['timeline-top']}><strong>{camera.mode === 'path' ? 'CAMERA PATH' : camera.mode === 'keyframes' ? 'KEYFRAMES' : 'CAMERA A → B'}</strong><span>{time(seconds)} / {time(duration)} · {audioDuration > 0 ? 'Camera + thuyết minh' : 'Thời lượng camera'}</span></div>
       <div className={styles['transport-row']}><button type="button" className={styles['vp-btn']} disabled={!canPreview} aria-label={playing ? 'Tạm dừng preview' : 'Phát preview'} onClick={() => void play()}>{playing ? 'Ⅱ Dừng' : '▶ Phát'}</button>
         <input className={styles['timeline-slider']} type="range" aria-label="Thời điểm preview" min={0} max={Number.isFinite(duration) && duration > 0 ? duration : 12} step="any"
           value={Math.min(seconds, duration || 12)} disabled={!canPreview} onChange={event => seek(Number(event.target.value))} />
         <button type="button" className={styles['vp-btn']} disabled={!canPreview} onClick={() => seek(0)}>Về đầu</button></div>
+      {camera.mode === 'keyframes' && <div className={styles['shot-markers']} aria-label="Các góc quay trên timeline">{camera.keyframes.map((shot, index) =>
+        <button type="button" key={shot.id} className={styles['vp-btn']} disabled={!canPreview} aria-label={`Tua tới góc quay ${index + 1}`}
+          aria-pressed={Math.abs(seconds - shot.time_sec) < 0.05} onClick={() => seek(shot.time_sec)}>◆ {shot.label || `Góc ${index + 1}`} · {shot.time_sec}s</button>)}</div>}
       <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || message || (audioError ? 'Không tải được audio; vẫn có thể preview camera.' : 'Preview bản đang chỉnh · Chưa lưu sẽ chưa cập nhật database')}</p>
     </div>
     <div className={styles['vp-statusbar']}><span>Kéo: xoay · Chuột phải: di chuyển · Cuộn: zoom</span><span>{engine ? 'Model sẵn sàng' : 'Đang chờ model'}</span></div>
