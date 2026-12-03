@@ -1,6 +1,7 @@
 import type { StudioCameraConfig, Vector3Tuple } from '../content-adapter';
 import type { TourContent } from '@/lib/heritage';
-import { interpolateEditorPose, type EditorPose } from '@/features/tour/dev/scene-draft';
+import type { EditorPose } from '@/features/tour/dev/scene-draft';
+import { createAuthoredCameraPath } from '@/features/tour/three/authored-camera-path';
 import { resolveWorldUrl } from '@/features/tour/three/world-model';
 
 export type CameraEndpoint = 'start' | 'end';
@@ -56,11 +57,17 @@ export function studioCameraIssues(camera: StudioCameraConfig, pathUrl?: string 
 }
 
 export function sampleStudioCamera(camera: StudioCameraConfig, seconds: number): EditorPose | null {
-  if (camera.mode !== 'ab' || studioCameraIssues(camera).length || !Number.isFinite(seconds)) return null;
-  const t = Math.max(0, Math.min(1, seconds / camera.duration_sec));
-  const eased = camera.easing === 'smoothstep' ? t * t * (3 - 2 * t)
-    : camera.easing === 'easeInOut' ? (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) : t;
-  return interpolateEditorPose(getStudioPose(camera, 'start'), getStudioPose(camera, 'end'), eased);
+  return createStudioCameraSampler(camera)(seconds);
+}
+
+/** Build once per editor revision; use the same easing and timeline as the tour player. */
+export function createStudioCameraSampler(camera: StudioCameraConfig): (seconds: number) => EditorPose | null {
+  const path = studioCameraIssues(camera).length ? null : createAuthoredCameraPath(camera);
+  return seconds => {
+    if (!path || !Number.isFinite(seconds)) return null;
+    const pose = path.sample(seconds);
+    return pose ? { position: pose.position.toArray(), target: pose.target.toArray(), up: pose.up?.toArray() ?? [0, 1, 0], fov: pose.fov ?? camera.fov } : null;
+  };
 }
 
 export function resolveStudioModel(content: TourContent, sceneId: number, selectedPathUrl?: string | null): string | null {

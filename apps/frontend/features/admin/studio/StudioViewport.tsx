@@ -1,5 +1,5 @@
 'use client';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import HeritageCanvas from '@/features/tour/three/HeritageCanvas';
 import type { TourEngine } from '@/features/tour/three/tour-engine';
@@ -8,7 +8,7 @@ import type { TourContent } from '@/lib/heritage';
 import type { HeritageSkyPreset, HeritageWater } from '@/types/heritage';
 import { studioClient } from '../heritages/studio-client';
 import type { StudioCameraConfig, StudioEnvironmentConfig } from '../content-adapter';
-import { getStudioPose, resolveStudioModel, sampleStudioCamera, studioCameraIssues, type CameraEndpoint } from './studio-editor';
+import { createStudioCameraSampler, getStudioPose, resolveStudioModel, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
 
 export interface StudioViewportHandle { capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void }
@@ -41,11 +41,12 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const playbackToken = useRef(0);
   const elapsed = useRef(0);
   const playingRef = useRef(false);
-  const duration = audioDuration > 0 ? audioDuration : camera.duration_sec;
+  const duration = camera.mode === 'path' && audioDuration > 0 ? audioDuration : camera.duration_sec;
+  const sampleCamera = useMemo(() => createStudioCameraSampler(camera), [camera]);
   const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl) : null;
   const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
   const issues = studioCameraIssues(camera, pathUrl);
-  const canPreview = !!engine && !busy && !modelError && !loadError && issues.length === 0 && (camera.mode === 'ab' || pathReady);
+  const canPreview = !!engine && !busy && !modelError && !loadError && issues.length === 0 && (camera.mode !== 'path' || pathReady);
 
   const stop = useCallback(() => {
     playbackToken.current += 1;
@@ -132,7 +133,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     if (!engine) return;
     if (camera.mode === 'path') { engine.setPlaybackTime(next, false); engine.applyCameraPathStart(0); }
     else {
-      const pose = sampleStudioCamera({ ...camera, duration_sec: duration }, next);
+      const pose = sampleCamera(next);
       if (pose) applyPose(pose);
     }
   }
@@ -151,7 +152,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     const token = ++playbackToken.current;
     const start = elapsed.current >= duration ? 0 : elapsed.current;
     const player = audio.current;
-    const useAudio = !!player && audioDuration > 0 && !audioError;
+    const useAudio = !!player && audioDuration > start && !audioError;
     playingRef.current = true;
     setPlaying(true);
     if (useAudio) {
@@ -165,9 +166,9 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     const started = performance.now();
     const tick = (now: number) => {
       if (token !== playbackToken.current) return;
-      const next = Math.min(duration, useAudio ? player.currentTime : start + (now - started) / 1000);
+      const next = Math.min(duration, useAudio && audioDuration >= duration ? player.currentTime : start + (now - started) / 1000);
       elapsed.current = next; setSeconds(next); sample(next);
-      if (next >= duration || (useAudio && player.ended)) {
+      if (next >= duration) {
         if (camera.loop) { elapsed.current = 0; if (useAudio) player.currentTime = 0; stop(); void play(); }
         else stop();
         return;

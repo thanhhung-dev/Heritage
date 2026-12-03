@@ -34,7 +34,7 @@ test('absolute timeline seeks, clamps and uses per-endpoint FOV', () => {
 });
 
 test('easing matches the selected transition without changing captured endpoints', () => {
-  assert.equal(sampleStudioCamera({ ...camera(), easing: 'easeInOut' }, 2)?.position[0], 1);
+  assert.equal(sampleStudioCamera({ ...camera(), easing: 'easeInOut' }, 2)?.position[0], 0.5);
   assert.equal(sampleStudioCamera({ ...camera(), easing: 'smoothstep' }, 2)?.position[0], 1.25);
   assert.equal(sampleStudioCamera({ ...camera(), duration_sec: 0 }, 1), null);
 });
