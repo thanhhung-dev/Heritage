@@ -37,6 +37,16 @@ def _passage(pid: str, text: str, *, area: str = "lang-tu-duc", url: str = "") -
 
 
 class EvidenceCompactionTests(unittest.TestCase):
+    def test_fact_in_later_passage_survives_raw_context_over_4800(self) -> None:
+        first = _passage('scenery', '\n'.join(
+            f'Cảnh quan khu vực {i} gồm hồ nước và hàng cây xanh ven đường.' for i in range(100)))
+        second = _passage('ticket', 'Giá vé tham quan Lăng Tự Đức là 150.000 đồng mỗi người lớn.')
+        pack = compact_evidence([first, second], 'Giá vé Lăng Tự Đức bao nhiêu?', budget=1600)
+        self.assertIn('150.000 đồng', pack.context)
+        self.assertIn('[Passage ticket]', pack.context)
+        self.assertEqual([item.id for item in pack.evidence], ['scenery', 'ticket'])
+        self.assertLessEqual(len(pack.context), 1600)
+
     def test_short_context_is_untouched_and_uncompacted(self) -> None:
         item = _passage("PSG-1", "Chùa Thiên Mụ được dựng năm 1601 bên bờ sông Hương.")
         pack = compact_evidence([item], "Chùa Thiên Mụ xây năm nào?", budget=ASSESS_CONTEXT_BUDGET)

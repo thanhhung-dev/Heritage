@@ -51,15 +51,21 @@ class PassageRerankingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source['score'], 0.8)
         self.assertIn('cross_encoder_rerank', source['retrieval_methods'])
 
-    async def test_rerank_precedes_character_budget_and_graph_uses_selected_ids(self):
+    async def test_rerank_keeps_top_k_whole_passages_even_above_old_character_cap(self):
         rows = [row(str(i), 'Nội dung kiến trúc. ' * 100) for i in range(5)]
         self.scorer.return_value = [0.1, 0.2, 0.3, 0.4, 0.99]
         with patch('apps.backend.ai.retrieval.passages.graph_for_passages', return_value=[]) as graph:
             result = await self.search(rows)
         self.assertEqual(result.evidence[0].id, '4')
-        self.assertLessEqual(sum(len(item.text) for item in result.evidence), 4800)
+        self.assertEqual(len(result.evidence), 4)
+        self.assertGreater(sum(len(item.text) for item in result.evidence), 4800)
         self.assertTrue(all(item.text == rows[0]['text'] for item in result.evidence))
         graph.assert_called_once_with({item.id for item in result.evidence}, active_area_id=AREA)
+
+    async def test_single_long_passage_is_available_to_excerpt_selection(self):
+        content = 'Mô tả cảnh quan. ' * 400 + 'Giá vé là 150.000 đồng.'
+        result = await self.search([row('long', content)])
+        self.assertEqual(result.evidence[0].text, content)
 
     async def test_invalid_scope_blank_and_duplicate_ids_never_reach_reranker(self):
         good = row('good')
