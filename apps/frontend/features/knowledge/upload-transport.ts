@@ -75,7 +75,7 @@ export function createBackendUpload({ baseUrl = API_BASE_URL, getToken = getAcce
     if (ticket.uploadTransport === 'server' && ticket.uploadUrl !== serverPath) {
       reject(new R2TransferError('Invalid server upload destination.', 0)); return;
     }
-    const destination = ticket.uploadTransport === 'server' ? serverPath : buildApiUrl(baseUrl, `/admin/knowledge/uploads/${encodeURIComponent(ticket.uploadId)}/content`);
+    const destination = ticket.uploadTransport === 'server' ? serverPath : buildApiUrl(baseUrl, `/admin/uploads/${encodeURIComponent(ticket.uploadId)}/content`);
     const url = new URL(destination, typeof window === 'undefined' ? 'http://localhost' : window.location.origin);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hostname.endsWith(".r2.cloudflarestorage.com")) {
       reject(new R2TransferError("The configured backend upload destination is invalid.", 0)); return;

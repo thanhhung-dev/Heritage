@@ -31,11 +31,11 @@ export function DocumentReplacement({ document, file: original, onSaved }: { doc
         await knowledgeApi.complete(ticket.uploadId, current.signal);
         setOpen(false); onSaved?.(); return;
       }
-      const multipart=file.size>8*1024*1024,path='/uploads'+(multipart?'/multipart':'');
+      const path='/uploads';
       const ticket=await adminApi<{upload_id:string;object_key:string;upload_url?:string;headers?:Record<string,string>;expires_at:string;part_size?:number;part_count?:number}>(path,
         {method:'POST',...jsonBody({parent_prefix:document.object_key.slice(0,document.object_key.lastIndexOf('/')+1),filename:file.name,content_type:contentType,size_bytes:file.size,document_id:document.id}),signal:current.signal});
       const transfer:KnowledgeUploadTicket={uploadId:ticket.upload_id,objectKey:ticket.object_key,uploadUrl:ticket.upload_url??'',requiredHeaders:ticket.headers??{},method:'PUT',expiresIn:600,sessionExpiresAt:ticket.expires_at,
-        uploadTransport:multipart?'multipart':'direct',...(multipart?{multipart:{partSize:ticket.part_size!,partCount:ticket.part_count!}}:{})};
+        uploadTransport:'backend'};
       await uploadKnowledgeFile(transfer,file,current.signal,event=>setPercent(Math.min(95,Math.round(event.loaded/file.size*95))));
       const result=await adminApi<DocumentRecord>(path+'/'+ticket.upload_id+'/complete',{method:'POST',signal:current.signal});
       setOpen(false);onSaved?.();router.replace('/admin/documents/details?'+new URLSearchParams({key:result.object_key}));

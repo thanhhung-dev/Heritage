@@ -54,3 +54,21 @@ class DocumentPatch(AdminInput):
 
 class DocumentRegister(DocumentPatch):
     object_key: str = Field(min_length=1, max_length=1024)
+
+
+class SourceContentWrite(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    content: str = Field(min_length=1, max_length=131072)
+    expected_revision: int = Field(gt=0, strict=True)
+    expected_etag: str = Field(pattern=r'^"[^"\r\n]{1,256}"$')
+
+
+class SourceContentOut(BaseModel):
+    document_id: str
+    key: str
+    filename: str
+    content: str
+    content_type: str
+    size_bytes: int
+    etag: str
+    revision: int
