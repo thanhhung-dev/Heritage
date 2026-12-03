@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from apps.backend.ai.providers.embedding import embed_texts
-from apps.backend.common.observability import rag_observation
+from apps.backend.core.observability import rag_observation
 from apps.backend.common.utils.text import strip_accents
 from apps.backend.services.tour_scope import resolve_area
 from apps.backend.services.graph_index import graph_for_passages
+from apps.backend.services.tour_passages import matches_reviewed_passage
 
 
 class EmbeddingError(RuntimeError):
@@ -30,6 +32,7 @@ class PassageEvidence:
     def to_source(self) -> dict:
         return {'passage_id': self.id, 'chunk_id': self.id,
                 'url': self.source_url, 'object_key': self.object_key,
+                **({'doc': self.location_note} if self.location_note else {}),
                 'retrieval_methods': list(self.retrieval_methods), 'score': self.score,
                 **({'active_area_id': self.active_area_id} if self.active_area_id else {})}
 
@@ -57,6 +60,7 @@ class PassageRepository:
     async def search_evidence(
         self, question: str, limit: int = 6, *, active_area_id: str | None = None,
         artifact_key: str | None = None, passage_links: dict[str, dict[str, str]] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> PassageSearch:
         question = question.strip()
         intent = frozenset({'relation'} if re.search(r'\b(lien quan|quan he|so sanh|khac nhau)\b',
@@ -76,6 +80,8 @@ class PassageRepository:
             )
 
         with rag_observation('retrieval', as_type='retriever', input={'query': question}) as observation:
+            if on_status:
+                on_status('searching')
             with rag_observation('query.embedding', as_type='embedding'):
                 try:
                     vectors = await asyncio.to_thread(self.embedder, [retrieval_text])

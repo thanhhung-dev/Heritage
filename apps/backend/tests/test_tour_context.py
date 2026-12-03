@@ -120,6 +120,8 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             ("Lăng Tự Đức xây năm nào?", "overview"),
             ("Ở đây có gì?", "scene"),
             ("o day co gi?", "scene"),
+            ("Đây là địa điểm gì?", "scene"),
+            ("đây là địa điểm gì ?", "scene"),
             ("Công trình này là gì?", "scene"),
             ("Cảnh này có gì đặc biệt?", "scene"),
         ):
@@ -396,7 +398,7 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
                                     reply_context=snapshot or self.snapshot,
                                     answer_cache=kwargs.pop("answer_cache", self.cache), **kwargs)
 
-    async def test_hit_rebuilds_current_sources_and_skips_generation_and_suggestions(self):
+    async def test_hit_rebuilds_current_sources_and_skips_generation(self):
         first = await self.ask()
         self.assertEqual(first["answer"], self.text)
         self.assertTrue(self.redis.entries)
@@ -408,7 +410,7 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["answer"], self.text)
         self.assertEqual(second["sources"], [self.source])
         self.assertEqual(second["reply_context"]["highlight_id"], 61)
-        self.assertEqual(second["follow_up_questions"], [])
+        self.assertEqual(second["follow_up_questions"], first["follow_up_questions"])
         self.assertNotIn("synthesizing", stages)
 
     async def test_pipeline_hit_does_not_extend_ttl_and_expiry_generates_fresh_answer(self):
@@ -509,11 +511,14 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual((await self.ask(request))["answer"], self.text)
         self.assertEqual((await self.ask(answer_cache=None))["answer"], self.text)
-        for result in (ResearchResult(status="unavailable"), ResearchResult(status="not_found"),
-                       ResearchResult((WebEvidence("w1", "Tư liệu web", "Web", "https://example.org", "lang-tu-duc"),),
-                                      status="available")):
-            self.research.return_value = result
-            self.assertIn(self.text, (await self.ask())["answer"])
+        with patch("apps.backend.services.tour_chat.web_search_requested", return_value=True):
+            for result in (ResearchResult(status="unavailable"), ResearchResult(status="not_found"),
+                           ResearchResult((WebEvidence("w1", "Tư liệu web", "Web", "https://example.org", "lang-tu-duc"),),
+                                          status="available")):
+                self.research.reset_mock()
+                self.research.return_value = result
+                self.assertIn(self.text, (await self.ask())["answer"])
+                self.research.assert_awaited_once()
         self.assertEqual(self.redis.calls, before)
         self.research.return_value = ResearchResult()
         from apps.backend.services.tour_chat import answer_in_area
@@ -641,3 +646,42 @@ class FollowupRewriteTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             rewrite_followup("bia á?", history, Mock(side_effect=RuntimeError()))
+
+    def test_direct_scene_deixis_skips_rewrite_when_view_is_verified_and_normalizes_ui_refs(self):
+        from apps.backend.ai.answering.conversation import rewrite_followup, rewrite_messages
+
+        history = [{"role": "user", "content": "Vua Tự Đức là ai?"},
+                   {"role": "assistant", "content": "Nhà bia lưu giữ văn bia Khiêm Cung Ký."}]
+        verified_view = {"area_title": "Lăng Tự Đức", "scene_title": "Bi Đình"}
+        no_call = Mock(side_effect=AssertionError("Direct scene question must not call rewrite LLM"))
+        for question in ("đây là địa điểm gì ?", "Đây là cái gì?", "Ở đây có gì?", "Công trình này là gì?"):
+            with self.subTest(question=question):
+                res = rewrite_followup(question, history, no_call, viewing=verified_view)
+                self.assertEqual(res.decision, "keep")
+                self.assertEqual(res.standalone_question, question)
+
+        # Without server-verified view, "đây" must still use rewrite_followup.
+        clarify = Mock(return_value=json.dumps({
+            "decision": "clarify", "standalone_question": "",
+            "context_refs": [], "clarification_question": "Bạn đang hỏi địa điểm nào?",
+        }))
+        self.assertEqual(rewrite_followup("đây là địa điểm gì ?", history, clarify, viewing={}).decision, "clarify")
+
+        # Case-insensitive quote and bare verified UI key alias succeed while unverified keys still fail.
+        prompt = rewrite_messages("Ông ấy làm gì ở đây?", [], dialogue=history,
+                                  viewing_context=json.dumps(verified_view, ensure_ascii=False))
+        self.assertIn("ui_scene_title: Bi Đình", prompt[-1]["content"])
+        resolved = rewrite_followup(
+            "Ông ấy làm gì ở đây?", history,
+            Mock(return_value=json.dumps({
+                "decision": "resolved",
+                "standalone_question": "Vua Tự Đức làm gì tại Bi Đình và nhà bia?",
+                "context_refs": [
+                    {"source": "turn_1", "quote": "nhà bia"},
+                    {"source": "scene_title", "quote": "bi đình"},
+                ],
+                "clarification_question": "",
+            })),
+            viewing=verified_view,
+        )
+        self.assertEqual([r.source for r in resolved.context_refs], ["turn_1", "ui_scene_title"])
