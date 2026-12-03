@@ -38,6 +38,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const [seconds, setSeconds] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioError, setAudioError] = useState(false);
+  const [environmentError, setEnvironmentError] = useState('');
   const [message, setMessage] = useState('');
   const audio = useRef<HTMLAudioElement>(null);
   const frame = useRef(0);
@@ -82,6 +83,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   useEffect(() => {
     if (!engine) return;
+    let active = true; setEnvironmentError('');
     engine.stopCameraTimeline();
     engine.releaseHighlightDolly();
     engine.exitExplore();
@@ -123,7 +125,10 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
       ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
       light_settings: { ...sourceScene?.sky?.light_settings, hemi: { intensity: environment.ambient_intensity },
         fog: { color: environment.fog_color, density: environment.fog_enabled ? 2 / environment.fog_far : 0 } } };
-    engine.setSky(sky);
+    void engine.setSky(sky, environment).catch(error => {
+      if (active) setEnvironmentError(error instanceof Error ? error.message : 'Không tải được môi trường HDRI.');
+    });
+    return () => { active = false; };
   }, [engine, environment, sourceScene]);
   useEffect(() => { engine?.setWater(water); }, [engine, water]);
   useEffect(() => { if (busy) stop(); }, [busy, stop]);
@@ -222,7 +227,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
       {camera.mode === 'keyframes' && <div className={styles['shot-markers']} aria-label="Các góc quay trên timeline">{camera.keyframes.map((shot, index) =>
         <button type="button" key={shot.id} className={styles['vp-btn']} disabled={!canPreview} aria-label={`Tua tới góc quay ${index + 1}`}
           aria-pressed={Math.abs(seconds - shot.time_sec) < 0.05} onClick={() => seek(shot.time_sec)}>◆ {shot.label || `Góc ${index + 1}`} · {shot.time_sec}s</button>)}</div>}
-      <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || message || (audioError ? 'Không tải được audio; vẫn có thể preview camera.' : 'Preview bản đang chỉnh · Chưa lưu sẽ chưa cập nhật database')}</p>
+      <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || environmentError || message || (audioError ? 'Không tải được audio; vẫn có thể preview camera.' : 'Preview bản đang chỉnh · Chưa lưu sẽ chưa cập nhật database')}</p>
     </div>
     <div className={styles['vp-statusbar']}><span>Kéo: xoay · Chuột phải: di chuyển · Cuộn: zoom</span><span>{engine ? 'Model sẵn sàng' : 'Đang chờ model'}</span></div>
     {narrationUrl && <audio ref={audio} src={narrationUrl} preload="metadata" onLoadedMetadata={event => {

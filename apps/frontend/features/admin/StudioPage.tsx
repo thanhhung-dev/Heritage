@@ -157,6 +157,22 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (!controller.signal.aborted && mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Tải model thất bại.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
   }
+  async function uploadEnvironment(file: File) {
+    if (!bundle || busy) return;
+    const controller = new AbortController(); uploader.current = controller;
+    setAssetBusy(true); setSaveError(false);
+    try {
+      const asset = await uploadHeritageAsset(file, 'environment', controller.signal, percent => {
+        if (mounted.current) setMessage(`Đang tải HDRI: ${percent}%`);
+      });
+      if (mounted.current && !controller.signal.aborted) {
+        update({ environment: { ...bundle.environment, hdri_url: asset.public_url, sky_preset: 'custom_hdri' } });
+        setMessage('Đã tải HDRI. Lưu phân cảnh để áp dụng cho tour.');
+      }
+    } catch (error) {
+      if (mounted.current && !controller.signal.aborted) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không tải được HDRI.'); }
+    } finally { if (mounted.current) setAssetBusy(false); }
+  }
 
   if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Đang mở 3D Studio</h1><p>Đang tải phân cảnh và cấu hình đã lưu…</p></section>;
   if (loadError || !bundle || !scene || !heritage) return <section className={styles['workspace-state']} role="alert">
@@ -223,6 +239,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
           : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
+            assetBusy={assetBusy} onUploadEnvironment={file => void uploadEnvironment(file)}
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />

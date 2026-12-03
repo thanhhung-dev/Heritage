@@ -79,7 +79,7 @@ export default function StudioInspector({
       <aside className={styles['inspector']}>
         <div className={styles['inspector-head']}>
           <h2 className={styles['inspector-title']}>Camera A → B</h2>
-          <span className={styles['live-pill']}>Save to apply</span>
+          <span className={styles['live-pill']}>Xem trực tiếp</span>
         </div>
 
         <div className={styles['section-box']}>
@@ -301,7 +301,7 @@ export default function StudioInspector({
       <aside className={styles['inspector']}>
         <div className={styles['inspector-head']}>
           <h2 className={styles['inspector-title']}>Môi trường &amp; Bầu trời</h2>
-          <span className={styles['live-pill']}>Save to apply</span>
+          <span className={styles['live-pill']}>Xem trực tiếp</span>
         </div>
 
         <div className={styles['section-box']}>
