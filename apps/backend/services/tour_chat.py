@@ -85,7 +85,11 @@ async def _answer_in_area(
     if dialogue_turns(history):
         viewing = {"area_title": area.title}
         if reply_context:
-            viewing.update(scene_title=reply_context.scene_title, highlight_title=reply_context.highlight_title)
+            viewing.update(
+                scene_title=reply_context.scene_title,
+                selected_point_title=reply_context.highlight_title,
+                selected_point_description=reply_context.highlight_description,
+            )
         try:
             with stage_timer("rewrite"):
                 resolution = await asyncio.to_thread(
@@ -256,7 +260,8 @@ async def _answer_in_area(
     if reply_context:
         viewing_context = json.dumps({
             "scene_title": reply_context.scene_title,
-            "highlight_title": reply_context.highlight_title,
+            "selected_point_title": reply_context.highlight_title,
+            "selected_point_description": reply_context.highlight_description,
         }, ensure_ascii=False)
 
     def grounded(answer):
@@ -334,7 +339,7 @@ async def _answer_in_area(
             retrieval_status="available" if evidence else "not_found",
             active_area_id=area.id, user_history=[] if grounded_question else user_history,
             dialogue=[] if grounded_question else dialogue,
-            artifact_title=focus.title if focus else None, viewing_context=viewing_context,
+            selected_point_title=focus.title if focus else None, viewing_context=viewing_context,
             **({'relation_groups': evidence_relation_groups(evidence)}
                if evidence_relation_groups(evidence) else {}),
         )

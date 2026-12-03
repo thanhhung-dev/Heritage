@@ -85,6 +85,24 @@ class ScopeContractTests(unittest.TestCase):
         for name in ("khiem-lang", "lang-tu-duc", "Tu Duc Tomb"):
             self.assertEqual(resolve_area(name), area)
 
+    def test_selected_point_prompt_is_neutral_and_uses_description_only_as_ui_context(self):
+        messages = conversation_messages(
+            "[Passage 42] Tư liệu về khu lăng mộ.", "đây là cổ vật gì?",
+            active_area_id=AREA,
+            selected_point_title="Khiêm Lăng – Bí ẩn nơi an nghỉ cuối cùng",
+            viewing_context=json.dumps({
+                "scene_title": "Lăng mộ – Bí ẩn nơi an nghỉ",
+                "selected_point_title": "Khiêm Lăng – Bí ẩn nơi an nghỉ cuối cùng",
+                "selected_point_description": "Điểm tham quan về khu lăng mộ vua Tự Đức.",
+            }, ensure_ascii=False),
+        )
+        system = messages[0]["content"]
+        self.assertIn("Điểm đang chọn", system)
+        self.assertIn("selected_point_description", system)
+        self.assertIn("chỉ để hiểu ngữ cảnh", system)
+        self.assertIn("ưu tiên đối tượng được nêu rõ trong câu hỏi", system)
+        self.assertNotIn("Cổ vật đang chọn", system)
+
     def test_an_dinh_tour_has_its_own_scope(self):
         area = resolve_area("cung-an-dinh")
         self.assertEqual(area.id, "cung-an-dinh")

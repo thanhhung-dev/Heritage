@@ -29,7 +29,7 @@ from apps.backend.services.tour_scope import normalized, referenced_areas
 log = logging.getLogger(__name__)
 DEFAULT_DOMAINS: tuple[str, ...] = ()
 _API = "https://api.tavily.com"
-_CACHE: OrderedDict[tuple, tuple[float, tuple["WebEvidence", ...]]] = OrderedDict()
+_CACHE: OrderedDict[tuple, tuple[float, ResearchResult]] = OrderedDict()
 CACHE_TTL = 3600
 CACHE_LIMIT = 128
 WEB_LABEL = "Nguồn web bổ sung — chưa được HeritageGraph thẩm định."
@@ -52,6 +52,7 @@ hay điểm đang chọn trừ khi câu hỏi thực sự hỏi đối tượng 
 Nếu không xác định chắc chắn đối tượng thì để subject_names rỗng, không tự đoán.
 Khi nguồn rỗng, coverage vẫn là none cho câu hỏi cần tra cứu và vẫn tạo truy vấn.
 queries: tối đa 3 truy vấn hoàn chỉnh, độc lập, tìm kiếm web ngắn gọn để tìm phần thông tin còn thiếu. Nếu câu hỏi dùng đại từ (như "ông ấy", "nơi đó"), hãy dựa vào lịch sử chat để thay bằng tên nhân vật/địa danh cụ thể. Để mảng rỗng [] nếu coverage là sufficient, out_of_scope hoặc no_retrieval.
+previous_queries: các truy vấn đã thử, chỉ là thông tin điều khiển, không phải bằng chứng. Nếu còn thiếu thông tin, đề xuất truy vấn khác nhắm đúng ý còn thiếu; không lặp truy vấn cũ, không đổi đối tượng, không thêm tên hay dữ kiện chưa được xác nhận.
 /no_think"""
 
 GRADE_SCHEMA = {
@@ -151,6 +152,8 @@ def search_assessment(
 class ResearchResult:
     evidence: tuple[WebEvidence, ...] = ()
     status: str = "disabled"
+    internal_source_ids: tuple[str, ...] | None = None
+    attempted_urls: tuple[str, ...] = ()
 
 
 def web_search_requested(question: str) -> bool:
@@ -248,16 +251,17 @@ def _relevant_excerpt(text: str, queries: list[str], budget: int = 1100) -> str:
     return " … ".join(windows[i] for i in sorted(chosen))
 
 
-async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> ResearchResult:
+async def _lookup(queries, *, area_id, names, focus, domains, api_key, excluded_urls=()) -> ResearchResult:
     counts = Counter(dict.fromkeys((
         'search_results', 'search_failures', 'url_rejected', 'subject_rejected',
         'invalid_fields', 'extract_results', 'short_content', 'excerpt_empty', 'excerpts',
     ), 0))
+    urls = []
 
     def finish(reason: str, status: str, evidence=()) -> ResearchResult:
         log.info('web_lookup_result reason=%s status=%s %s', reason, status,
                  ' '.join(f'{key}={value}' for key, value in counts.items()))
-        return ResearchResult(tuple(evidence), status)
+        return ResearchResult(tuple(evidence), status, attempted_urls=tuple(urls))
 
     async with httpx.AsyncClient(timeout=8.0) as client:
         async def search(query):
@@ -288,6 +292,9 @@ async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> Resear
                 url = _allowed_url(row.get("url", ""), domains)
                 if not url:
                     counts['url_rejected'] += 1
+                    continue
+                if url in excluded_urls:
+                    counts['previously_extracted'] += 1
                     continue
                 title = row.get("title", "")
                 content = row.get("content", "")
@@ -380,15 +387,16 @@ def _allow_no_retrieval(question: str, resolved_question: str, subject_names: tu
 
 async def assess_evidence(
     question: str, *, context: str, area_title: str = "", focus: str = "",
-    generate, generation_details,
+    generate, generation_details, previous_queries: tuple[str, ...] = (),
 ) -> EvidenceAssessment:
     """Evaluate answer coverage independently of whether a web provider is configured."""
-    if not context.strip() and not (area_title or focus):
+    if not context.strip() and not (area_title or focus or previous_queries):
         return EvidenceAssessment("none")
 
     def grade():
         raw = generate(
-            question=json.dumps({"question": question, "area": area_title, "focus": focus}, ensure_ascii=False),
+            question=json.dumps({"question": question, "area": area_title, "focus": focus,
+                                 "previous_queries": previous_queries}, ensure_ascii=False),
             context=context[:4800], research_grade=True, max_tokens=512,
         )
         if generation_details().truncated:
@@ -427,13 +435,20 @@ async def assess_evidence(
         return EvidenceAssessment("unknown")
 
 
-async def assess_web_evidence(
-    question: str, evidence: tuple[WebEvidence, ...], *, area_title: str,
+@dataclass(frozen=True)
+class _SourceAssessment:
+    retained: tuple = ()
+    sufficient_ids: tuple[str, ...] = ()
+    available: bool = True
+
+
+async def _assess_sources(
+    question: str, evidence: tuple, *, area_title: str,
     generate, generation_details,
-) -> tuple[WebEvidence, ...]:
-    """Grade web excerpts in one inference, retaining only independently supported IDs."""
+) -> _SourceAssessment:
+    """Assess internal and web evidence together, without one inference per source."""
     if not evidence:
-        return ()
+        return _SourceAssessment()
     ids = {item.id for item in evidence}
     schema = {
         "type": "object",
@@ -456,7 +471,7 @@ async def assess_web_evidence(
             question=json.dumps({"question": question, "area": area_title}, ensure_ascii=False),
             context=json.dumps([{"source_id": item.id, "text": item.text} for item in evidence],
                                ensure_ascii=False),
-            web_grade_schema=schema, max_tokens=256,
+            web_grade_schema=schema, max_tokens=min(768, max(256, len(evidence) * 80)),
         )
         if generation_details().truncated:
             raise ValueError("Truncated web grades")
@@ -471,18 +486,30 @@ async def assess_web_evidence(
                     or row.get("coverage") not in ("sufficient", "partial", "none")):
                 raise ValueError("Invalid web grade")
             grades[row["source_id"]] = row["coverage"]
-        return tuple(item for item in evidence if grades[item.id] in {"sufficient", "partial"})
+        return _SourceAssessment(
+            tuple(item for item in evidence if grades[item.id] in {"sufficient", "partial"}),
+            tuple(item.id for item in evidence if grades[item.id] == 'sufficient'),
+        )
 
     try:
         async with llama_abort_scope():
-            retained = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
+            result = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
         log.info('web_evidence_grading before=%d after=%d rejected=%d reason=%s',
-                 len(evidence), len(retained), len(evidence) - len(retained),
-                 'grader_retained' if retained else 'grader_rejected_all')
-        return retained
+                 len(evidence), len(result.retained), len(evidence) - len(result.retained),
+                 'grader_retained' if result.retained else 'grader_rejected_all')
+        return result
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
-        return ()
+        return _SourceAssessment(available=False)
+
+
+async def assess_web_evidence(
+    question: str, evidence: tuple[WebEvidence, ...], *, area_title: str,
+    generate, generation_details,
+) -> tuple[WebEvidence, ...]:
+    result = await _assess_sources(question, evidence, area_title=area_title,
+                                   generate=generate, generation_details=generation_details)
+    return result.retained
 
 
 async def research_heritage(
@@ -491,8 +518,9 @@ async def research_heritage(
     on_status: Callable[[str], None] | None = None, force: bool = False,
     assessment: EvidenceAssessment | None = None,
     residual_context: str = "",
+    internal_evidence: tuple = (),
 ) -> ResearchResult:
-    """Use missing-information queries from the assessment; search at most once per request."""
+    """Search at most twice, one query per round, and retain independently supported evidence."""
     force = force or web_search_requested(question)
     if not research_enabled():
         return ResearchResult()
@@ -503,12 +531,32 @@ async def research_heritage(
     hash_input = context[:4800] + ("\n--residual--\n" + residual_context[:4800] if residual_context else "")
     context_key = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()
     key = (area_id, area_title, aliases, assessment, normalized(question),
-           normalized(focus_name), context_key, "vi", domains, force)
+           normalized(focus_name), context_key, "vi", domains, force,
+           tuple((item.id, hashlib.sha256(item.text.encode()).hexdigest()) for item in internal_evidence))
     now = time.monotonic()
     cached = _CACHE.get(key)
     if cached and cached[0] > now:
         _CACHE.move_to_end(key)
-        return ResearchResult(cached[1], "cached")
+        return ResearchResult(cached[1].evidence, 'cached', cached[1].internal_source_ids)
+
+    accepted = {}
+    sufficient_ids = set()
+    attempted_urls = set()
+    internal_ids = {item.id for item in internal_evidence}
+    assessed_internal = False
+
+    def selected_result(status: str) -> ResearchResult:
+        supported_web = [item for identity, item in accepted.items() if identity not in internal_ids]
+        complete_web = [item for item in supported_web if item.id in sufficient_ids]
+        supported_internal = tuple(identity for identity in internal_ids if identity in accepted)
+        if complete_web:
+            # A complete web source makes partial internal evidence unnecessary.
+            supported_web, supported_internal = complete_web[:1], ()
+        elif sufficient_ids & internal_ids:
+            supported_web = []
+            supported_internal = tuple(item.id for item in internal_evidence if item.id in sufficient_ids)
+        return ResearchResult(tuple(supported_web[:3]), 'available' if supported_web else status,
+            supported_internal if assessed_internal else None, tuple(sorted(attempted_urls)))
 
     async def run():
         coverage = assessment
@@ -520,44 +568,70 @@ async def research_heritage(
             )
         if coverage.coverage in {"out_of_scope", "no_retrieval"} or (coverage.coverage == "sufficient" and not force):
             return ResearchResult(status="not_needed")
-        queries = list(dict.fromkeys(
-            query.strip()[:400]
-            for query in coverage.queries
-        ))[:3]
-        if not queries:
-            queries = [(coverage.resolved_question or question).strip()[:400]]
-        if on_status:
-            on_status("web_search")
-        result = await _lookup(
-            queries, area_id=area_id,
-            names=coverage.subject_names, focus="",
-            domains=domains, api_key=os.environ["TAVILY_API_KEY"].strip(),
-        )
-        if result.evidence:
-            # Page-level identity matches cannot establish who an excerpt is about.
-            # One inference still yields a separate verdict for every source ID.
-            retained = await assess_web_evidence(
-                coverage.resolved_question or question, result.evidence, area_title=area_title,
-                generate=generate, generation_details=generation_details,
-            )
-            log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
-                     len(result.evidence), len(retained), len(result.evidence) - len(retained),
-                     'web_evidence_retained' if retained else 'no_web_evidence_retained')
-            result = ResearchResult(retained, "available" if retained else "not_found")
-        log.info("web_research_result coverage=%s assessment_mode=%s status=%s sources=%d",
-                 coverage.coverage, 'provided' if assessment is not None else 'model',
-                 result.status, len(result.evidence))
-        if result.evidence:
-            _CACHE[key] = (time.monotonic() + CACHE_TTL, result.evidence)
-            _CACHE.move_to_end(key)
-            while len(_CACHE) > CACHE_LIMIT:
-                _CACHE.popitem(last=False)
-        return result
+        nonlocal assessed_internal
+        answer_question = coverage.resolved_question or question
+        queries = [query.strip()[:400] for query in coverage.queries if query.strip()]
+        queries = queries[:1] or [answer_question.strip()[:400]]
+        searched_queries = []
+        for round_number in (1, 2):
+            if on_status:
+                on_status('web_search')
+            searched_queries.extend(queries)
+            lookup_options = {'excluded_urls': tuple(sorted(attempted_urls))} if attempted_urls else {}
+            result = await _lookup(queries, area_id=area_id, names=coverage.subject_names, focus='',
+                domains=domains, api_key=os.environ['TAVILY_API_KEY'].strip(), **lookup_options)
+            attempted_urls.update(result.attempted_urls)
+            log.info('web_research_round round=%d query_count=%d status=%s candidates=%d',
+                     round_number, len(queries), result.status, len(result.evidence))
+            if result.status == 'unavailable':
+                return selected_result('unavailable')
+            candidates = dict(accepted)
+            if not assessed_internal:
+                candidates.update((item.id, item) for item in internal_evidence)
+            candidates.update((item.id, item) for item in result.evidence if item.id not in internal_ids)
+            if candidates:
+                graded = await _assess_sources(answer_question, tuple(candidates.values()),
+                    area_title=area_title, generate=generate, generation_details=generation_details)
+                if not graded.available:
+                    return selected_result('unavailable')
+                assessed_internal = bool(internal_evidence)
+                accepted.clear()
+                accepted.update((item.id, item) for item in graded.retained)
+                sufficient_ids.clear()
+                sufficient_ids.update(graded.sufficient_ids)
+                log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
+                    len(candidates), len(accepted), len(candidates) - len(accepted),
+                    'web_evidence_retained' if accepted else 'no_web_evidence_retained')
+                if sufficient_ids:
+                    return selected_result('not_found')
+            if round_number == 2:
+                break
+            combined_context = '\n\n'.join(f'[Passage {item.id}]\n{item.text}' for item in accepted.values())
+            followup = await assess_evidence(answer_question, context=combined_context,
+                area_title=area_title, focus='', generate=generate, generation_details=generation_details,
+                previous_queries=tuple(searched_queries))
+            if followup.coverage not in {'none', 'partial'}:
+                break
+            tried = {normalized(query) for query in searched_queries}
+            queries = list(dict.fromkeys(query.strip()[:400] for query in followup.queries
+                if query.strip() and normalized(query.strip()[:400]) not in tried))[:1]
+            if not queries:
+                break
+        return selected_result('not_found')
 
     try:
         if on_status and assessment is None:
             on_status("analyzing")
-        return await asyncio.wait_for(run(), timeout=35.0)
+        result = await asyncio.wait_for(run(), timeout=35.0)
     except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         log.warning("web_research_unavailable error_type=%s", type(error).__name__)
-        return ResearchResult(status="unavailable")
+        result = selected_result('unavailable')
+    log.info('web_research_result status=%s sources=%d internal_selected=%s',
+             result.status, len(result.evidence),
+             len(result.internal_source_ids) if result.internal_source_ids is not None else 'unassessed')
+    if result.evidence:
+        _CACHE[key] = (time.monotonic() + CACHE_TTL, result)
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > CACHE_LIMIT:
+            _CACHE.popitem(last=False)
+    return result

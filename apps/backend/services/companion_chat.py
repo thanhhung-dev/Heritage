@@ -90,9 +90,15 @@ async def answer_as_companion(
     area = resolve_area(area_id) if area_id else None
     viewing = {"area_title": area.title} if area else {}
     if reply_context:
-        viewing.update(reply_context.model_dump(include={
-            "scene_id", "scene_key", "scene_title", "mode", "highlight_id", "highlight_title",
-        }))
+        viewing.update({
+            "scene_id": reply_context.scene_id,
+            "scene_key": reply_context.scene_key,
+            "scene_title": reply_context.scene_title,
+            "mode": reply_context.mode,
+            "highlight_id": reply_context.highlight_id,
+            "selected_point_title": reply_context.highlight_title,
+            "selected_point_description": reply_context.highlight_description,
+        })
     elif isinstance(request.scene_context, dict):
         viewing["client_scene_hint"] = request.scene_context
 
@@ -175,6 +181,7 @@ async def answer_as_companion(
                     "question": unicodedata.normalize("NFC", question),
                     "heritage_id": request.heritage_id, "area": area.id, "use_rag": request.use_rag,
                     "snapshot": reply_context.model_dump(mode="json"),
+                    "selected_point_description": reply_context.highlight_description,
                     "passage_links": reply_context.passage_links,
                     "story": public_story.model_dump(mode="json"),
                 }
@@ -237,8 +244,19 @@ async def answer_as_companion(
                         scene_title=reply_context.scene_title if reply_context else "",
                         artifact_title=focus,
                     ),
+                    internal_evidence=tuple(evidence),
                 )
             research_status = research.status
+            if research.internal_source_ids is not None:
+                retained_ids = set(research.internal_source_ids)
+                # Preserve atomic relation bundles when at least one supported link is retained.
+                for item in evidence:
+                    group = set(getattr(item, 'relation_group', ()))
+                    if group & retained_ids:
+                        retained_ids.update(group)
+                evidence = [item for item in evidence if item.id in retained_ids]
+                evidence, context = _assemble_evidence(evidence, (), question,
+                    focus=effective_focus, area_title=area_title)
             if research.evidence:
                 evidence, context = _assemble_evidence(
                     evidence, research.evidence, question, focus=effective_focus, area_title=area_title,
@@ -272,7 +290,7 @@ async def answer_as_companion(
                                          'available' if evidence else 'not_required'),
                        active_area_id=area_id, user_history=prior_user_questions(answer_history),
                        dialogue=dialogue_turns(answer_history),
-                       artifact_title=reply_context.highlight_title if reply_context else None,
+                       selected_point_title=reply_context.highlight_title if reply_context else None,
                        viewing_context=json.dumps(viewing, ensure_ascii=False) if viewing else None,
                        **({'relation_groups': groups} if groups else {}))
         # Providers keep details in thread-local state; read them in the generating thread.

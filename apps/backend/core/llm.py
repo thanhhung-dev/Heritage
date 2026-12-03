@@ -310,7 +310,7 @@ def generate_response_with_details(
     conversation: bool = False, retrieval_status: str = "available",
     active_area_id: str | None = None, rewrite: bool = False,
     user_history: list[str] | None = None, dialogue: list[dict] | None = None,
-    artifact_title: str | None = None,
+    selected_point_title: str | None = None,
     viewing_context: str | None = None,
     resolved_question: str | None = None, dialogue_recall: bool | None = None,
     research_grade: bool = False,
@@ -352,7 +352,7 @@ def generate_response_with_details(
         if conversation:
             messages = conversation_messages(
                 source, question, retrieval_status, active_area_id=active_area_id,
-                user_history=user_history, dialogue=dialogue, artifact_title=artifact_title,
+                user_history=user_history, dialogue=dialogue, selected_point_title=selected_point_title,
                 viewing_context=viewing_context, resolved_question=resolved_question, dialogue_recall=dialogue_recall,
             )
             present = set(re.findall(r'^\[Passage ([^\]\n]+)\]', source, flags=re.MULTILINE))
@@ -368,7 +368,7 @@ def generate_response_with_details(
     if follow_up_schema is not None:
         schema, max_tokens = follow_up_schema, min(max_tokens, 896)
     elif web_grade_schema is not None:
-        schema, max_tokens = web_grade_schema, min(max_tokens, 256)
+        schema, max_tokens = web_grade_schema, min(max_tokens, 768)
     elif research_grade:
         from apps.backend.services.web_research import GRADE_SCHEMA
 
@@ -440,7 +440,7 @@ def generate_response(
     conversation: bool = False, retrieval_status: str = "available",
     active_area_id: str | None = None, rewrite: bool = False,
     user_history: list[str] | None = None, dialogue: list[dict] | None = None,
-    artifact_title: str | None = None,
+    selected_point_title: str | None = None,
     viewing_context: str | None = None,
     resolved_question: str | None = None, dialogue_recall: bool | None = None,
     research_grade: bool = False,
@@ -452,7 +452,7 @@ def generate_response(
     return generate_response_with_details(
         question, context, max_tokens, conversation=conversation, retrieval_status=retrieval_status,
         active_area_id=active_area_id, rewrite=rewrite, user_history=user_history, dialogue=dialogue,
-        artifact_title=artifact_title, viewing_context=viewing_context, research_grade=research_grade,
+        selected_point_title=selected_point_title, viewing_context=viewing_context, research_grade=research_grade,
         resolved_question=resolved_question, dialogue_recall=dialogue_recall,
         web_grade_schema=web_grade_schema, follow_up_schema=follow_up_schema, generation_timeout=generation_timeout,
         relation_groups=relation_groups,

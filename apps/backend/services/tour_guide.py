@@ -47,7 +47,9 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
     passage_links = {}
     if context.mode != "scene":
         if context.highlight_id is not None:
-            query = select(Interactive.mode, InteractiveHighlight.popup_title).join(
+            query = select(
+                Interactive.mode, InteractiveHighlight.popup_title, InteractiveHighlight.popup_text,
+            ).join(
                 InteractiveHighlight, InteractiveHighlight.interactive_id == Interactive.id,
             ).where(
                 Interactive.scene_id == row.id,
@@ -56,7 +58,7 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
             points = (await db.execute(query)).all()
         else:
             query = select(Interactive.mode).where(Interactive.scene_id == row.id)
-            points = [(mode, None) for (mode,) in (await db.execute(query)).all()]
+            points = [(mode, None, None) for (mode,) in (await db.execute(query)).all()]
         matching = [point for point in points if (
             "walk" if point[0] == "free_explore" else "free" if point[0] == "free" else "standard"
         ) == context.mode]
@@ -64,6 +66,7 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
             raise ValueError("Chế độ hoặc điểm được chọn không thuộc cảnh đang tham quan.")
         if context.highlight_id is not None:
             title = matching[0][1]
+            description = (matching[0][2] or "").strip()[:1000] or None
             links = (await db.execute(select(
                 InteractiveHighlightPassage.passage_id, InteractiveHighlightPassage.content_hash,
                 InteractiveHighlightPassage.object_key, InteractiveHighlightPassage.bucket,
@@ -71,6 +74,10 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
             passage_links = {passage_id: {"content_hash": content_hash,
                                            "object_key": object_key, "bucket": bucket}
                              for passage_id, content_hash, object_key, bucket in links}
+        else:
+            description = None
+    else:
+        description = None
     stories = guide_stories(request.active_area_id, row.title, title)
     if context.story_id is not None:
         story = next((story for story in stories if story.id == context.story_id), None)
@@ -78,7 +85,7 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
             raise ValueError("Câu chuyện chưa được duyệt cho yêu cầu và điểm đang tham quan.")
     return TourReplyContext(
         scene_id=row.id, scene_key=f"s{row.sequence + 1}", scene_title=row.title[:200],
-        mode=context.mode, highlight_id=context.highlight_id,
+        mode=context.mode, highlight_id=context.highlight_id, highlight_description=description,
         highlight_title=title[:200] if title else None, passage_links=passage_links,
         story_id=context.story_id,
     )

@@ -128,7 +128,7 @@ class CompanionSourceSelectionTests(unittest.IsolatedAsyncioTestCase):
         generate = Mock(return_value=json.dumps({'answer_type': 'answered', 'answer': 'Thông tin vé.',
                                                 'source_ids': ['ticket']}))
         with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock(return_value=result)):
-            response = await answer_as_companion(ChatRequest(message='Giá vé Lăng Tự Đức bao nhiêu?'),
+            response = await answer_as_companion(ChatRequest(message='Giá vé bao nhiêu?'),
                 generate, lambda: SimpleNamespace(truncated=False), repository=repository)
         self.assertNotIn('[Passage internal]', generate.call_args.kwargs['context'])
         self.assertIn('[Passage ticket]', generate.call_args.kwargs['context'])

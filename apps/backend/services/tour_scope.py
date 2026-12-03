@@ -140,7 +140,7 @@ def follow_up_questions(
     return defaults[:3] if fallback else []
 
 
-def area_system_policy(area: TourArea, *, artifact_title: str | None = None) -> str:
+def area_system_policy(area: TourArea, *, selected_point_title: str | None = None) -> str:
     policy = (
         f"\n\nPhạm vi do máy chủ ấn định: {area.title} (active_area_id={area.id}). "
         "Tập trung vào địa điểm này. Hỏi rõ sang địa điểm khác thì out_of_scope "
@@ -153,10 +153,12 @@ def area_system_policy(area: TourArea, *, artifact_title: str | None = None) -> 
         "Nếu không có bằng chứng cho điều đang hỏi thì insufficient_evidence. "
         "Không tự bổ sung dữ kiện ngoài Passage."
     )
-    if artifact_title:
+    if selected_point_title:
         policy += (
-            f"\nCổ vật đang chọn: {artifact_title}. Dùng để giải nghĩa khi câu hỏi nói cổ vật này. "
-            "Nếu câu hỏi nêu rõ đối tượng khác, ưu tiên đối tượng trong câu hỏi và kiểm tra "
-            "phạm vi di sản ở trên; không tự đổi đối tượng thành cổ vật đang chọn."
+            f"\nĐiểm đang chọn trong tour: {selected_point_title}. "
+            "Dùng tên này để hiểu tham chiếu ngầm tới điểm đang xem; tên điểm không tự xác định loại đối tượng. "
+            "Ngữ cảnh điểm chỉ để hiểu ngữ cảnh, không phải bằng chứng lịch sử. "
+            "Nếu người dùng nêu rõ đối tượng khác, ưu tiên đối tượng được nêu rõ trong câu hỏi; "
+            "nếu dữ liệu điểm không xác định được vật thể cụ thể thì nói rõ giới hạn, không đoán."
         )
     return policy
