@@ -200,6 +200,14 @@ def _content_out(data) -> HeritageContentOut:
         else None
     )
     scenes_out = [_scene_detail_out(sc, policy) for sc in data["scenes"]]
+    from apps.backend.schemas.studio_playback import StudioPlayback
+    for scene in ([overview_out] if overview_out else []) + scenes_out:
+        settings = data.get('studio_settings', {}).get(scene.id)
+        if settings:
+            scene.studio = StudioPlayback.model_validate(settings)
+            if scene.studio.environment and scene.studio.environment.hdri_url:
+                scene.studio.environment.hdri_url = policy.resolve(scene.studio.environment.hdri_url) or ''
+
     try:
         area_id = resolve_area(heritage_out.slug).id
     except ValueError:

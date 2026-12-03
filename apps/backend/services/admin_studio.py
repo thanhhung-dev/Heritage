@@ -101,7 +101,7 @@ class StudioService(SceneConfigService):
         interactives, highlights = await self.components(scene_id)
         config = await self.output(scene)
         camera = dict(settings.get('camera') or {'duration_sec':12,'easing':'easeInOut','fov':45,'loop':False,'keyframes':[]})
-        camera.update(mode='path' if scene.camera_path_url else 'ab', start_pos=vector(scene.cam_start_pos),
+        camera.update(mode='path' if scene.camera_path_url else settings.get('camera',{}).get('mode','ab'), start_pos=vector(scene.cam_start_pos),
             start_target=vector(scene.cam_start_target),end_pos=vector(scene.cam_zoom_pos),end_target=vector(scene.cam_zoom_target))
         environment = settings.get('environment') or {'sky_preset':'morning_hue','hdri_url':'',
             'sun_elevation':config.sky.elevation if config.sky and config.sky.elevation is not None else 45,

@@ -105,3 +105,20 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url+'/model-assets',headers=self.admin,json=payload).status_code,409)
         self.assertEqual(self.client.delete(self.url+'/media/'+str(media.json()['id']),headers=self.admin).status_code,204)
         self.assertEqual(self.sql('SELECT id FROM media_item'),[])
+
+    def test_saved_advanced_settings_reach_authenticated_tour_payload(self):
+        data=self.payload()
+        data['camera']['mode']='keyframes'
+        data['camera']['easing']='smoothstep'
+        data['camera']['keyframes']=[dict(id='a',label='A',time_sec=0,position={'x':1,'y':2,'z':3},target={'x':0,'y':0,'z':0},fov=40,easing='linear'),
+            dict(id='b',label='B',time_sec=12,position={'x':4,'y':5,'z':6},target={'x':0,'y':1,'z':0},fov=65,easing='smoothstep')]
+        data['exploreArea'].update(enabled=True,mode='orbit',min_distance=2,max_distance=9,max_polar_deg=75)
+        saved=self.client.put(self.url+'/studio',headers=self.admin,json=data)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(saved.json()['camera']['mode'],'keyframes')
+        preview=self.client.get(self.url+'/preview',headers=self.admin)
+        self.assertEqual(preview.status_code,200,preview.text)
+        runtime=preview.json()['payload']['scenes'][0]['studio']
+        self.assertEqual(runtime['camera']['keyframes'][1]['fov'],65)
+        self.assertEqual(runtime['exploreArea']['max_distance'],9)
+        self.assertNotIn('hotspot_extras',runtime)
