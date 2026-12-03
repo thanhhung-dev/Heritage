@@ -11,7 +11,8 @@ export interface StudioNarrative {
   use_ambient_audio_alt: boolean;
 }
 
-export interface StudioStoryScene extends StudioNarrative {
+export interface StudioStoryScene extends Omit<StudioNarrative, 'description'> {
+  description: string | null;
   id: number;
   heritage_id: number;
   sequence: number;

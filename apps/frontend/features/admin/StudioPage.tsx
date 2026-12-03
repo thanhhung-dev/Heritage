@@ -21,6 +21,7 @@ import StudioKeyframePanel from './studio/StudioKeyframePanel';
 import { appendStudioKeyframe, captureStudioKeyframe } from './studio/studio-keyframes';
 import StudioModelPicker from './studio/StudioModelPicker';
 import { studioClient } from './heritages/studio-client';
+import StudioStoryboardPanel from './studio/StudioStoryboardPanel';
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -216,8 +217,8 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         <select aria-label="Chuyển phân cảnh" className={styles['scene-switcher']} value={sceneId} disabled={busy}
           onChange={event => { if (!dirty || window.confirm('Đổi phân cảnh và bỏ các thay đổi chưa lưu?')) router.push(`/admin/studio/${event.target.value}`); }}>
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
-        <div className={styles['scene-list']}>{siblings.map(item => <Link key={item.id} href={`/admin/studio/${item.id}`} className={`${styles['scene-link']} ${item.id === sceneId ? styles['scene-link-active'] : ''}`} aria-current={item.id === sceneId ? 'page' : undefined}>
-          <span>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')}</span><span>{item.title}<small>{item.id === sceneId ? 'Đang chỉnh sửa' : 'Mở phân cảnh'}</small></span></Link>)}</div>
+        <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
+          onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Đổi phân cảnh và bỏ thay đổi chưa lưu?'))) router.push(`/admin/studio/${id}`); }} />
         <div className={styles['tree-heading']}><span>TÀI NGUYÊN 3D</span></div>
         {[{ label: 'Exterior · Ngoại thất', url: heritage.exterior_model_url }, { label: 'Interior · Nội thất', url: heritage.interior_model_url }].map(asset => <div key={asset.label} className={styles['asset-card']}>
           <strong className={styles['asset-card-title']}>{asset.label}</strong><span className={styles['asset-card-file']} title={asset.url ?? undefined}>{filename(asset.url)}</span>

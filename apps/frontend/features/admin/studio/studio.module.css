@@ -820,3 +820,8 @@
 .shot-markers { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0; }
 .shot-markers button { white-space: nowrap; flex-shrink: 0; }
 .shot-markers button[aria-pressed="true"] { background: #fff0e8; color: #b63e0a; border-color: #edb99d; }
+.storyboard { min-width: 0; width: 100%; }
+.story-row { display: flex; flex-direction: column; min-width: 0; }
+.story-row > button { width: 100%; border: 0; text-align: left; font: inherit; cursor: pointer; }
+.story-order { display: flex; gap: 4px; justify-content: flex-end; }
+.story-order button { padding: 2px 7px; min-height: 22px; }
