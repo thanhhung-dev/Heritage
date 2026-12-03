@@ -115,6 +115,17 @@ class PassageRerankingTests(unittest.IsolatedAsyncioTestCase):
         await self.search([row('a')])
         self.assertNotEqual(threads, [loop_thread])
 
+    async def test_default_provider_receives_the_scoped_question_and_settings(self):
+        store = SimpleNamespace(search=AsyncMock(return_value=[row('a')]))
+        repository = PassageRepository(store, embedder=lambda _: [[1.0]])
+        with patch('apps.backend.ai.retrieval.passages.score_passages_async',
+                   new_callable=AsyncMock, return_value=[0.9]) as score:
+            result = await repository.search_evidence('Ai soạn bia?', active_area_id=AREA)
+        self.assertEqual([item.id for item in result.evidence], ['a'])
+        self.assertIn('Lăng Tự Đức', score.call_args.args[0])
+        self.assertEqual(score.call_args.args[1], ['Tư liệu a.'])
+        self.assertTrue(score.call_args.kwargs['settings'].enabled)
+
     async def test_disabled_mode_preserves_legacy_ranking_and_similarity_gate(self):
         with patch.dict(os.environ, {'PASSAGE_RERANK_ENABLED': 'false'}):
             result = await self.search([row('a'), row('b')])
@@ -192,6 +203,45 @@ class RerankerProviderTests(unittest.TestCase):
         with patch.object(self.provider, '_model') as load:
             self.assertEqual(self.provider.score_passages('Question', []), [])
         load.assert_not_called()
+
+    def test_missing_weights_raise_a_safe_provider_error(self):
+        with (patch.object(self.provider, '_model', side_effect=OSError('private model path')),
+              self.assertRaises(self.provider.RerankError) as error):
+            self.provider.score_passages('Question', ['Evidence'])
+        self.assertNotIn('private model path', str(error.exception))
+
+
+class RerankerQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_queued_request_does_not_run_inference(self):
+        provider = importlib.import_module('apps.backend.ai.providers.reranker')
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def score(question, texts, **kwargs):
+            calls.append(question)
+            if question == 'first':
+                started.set()
+                if not release.wait(2):
+                    raise TimeoutError('Test did not release the first inference.')
+            return [0.9]
+
+        with patch.object(provider, 'score_passages', side_effect=score):
+            first = asyncio.create_task(provider.score_passages_async('first', ['a']))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                cancelled = asyncio.create_task(provider.score_passages_async('cancelled', ['b']))
+                await asyncio.sleep(0)
+                cancelled.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancelled
+                release.set()
+                self.assertEqual(await first, [0.9])
+                self.assertEqual(await provider.score_passages_async('last', ['c']), [0.9])
+                self.assertEqual(calls, ['first', 'last'])
+            finally:
+                release.set()
+                await asyncio.gather(first, return_exceptions=True)
 
 
 if __name__ == '__main__':
