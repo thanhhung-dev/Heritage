@@ -6,7 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.ai.answering.conversation import conversation_messages
-from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, TourReplyContext
+from apps.backend.api.public.chat.schemas import (
+    ChatRequest,
+    ChatResponse,
+    TourReplyContext,
+)
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.services.web_research import ResearchResult
 
@@ -98,6 +102,17 @@ class CompanionKnowledgeFallbackTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(error.exception.status, 503)
                 self.assertNotIn('PRIVATE', error.exception.detail)
                 generate.assert_called_once()
+
+    async def test_direct_strict_service_call_does_not_enable_model_only_fallback(self):
+        generate = Mock(return_value=output('Nội dung không có nguồn.'))
+        with patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'true'}), \
+                patch('apps.backend.services.companion_chat.research_heritage',
+                      AsyncMock(return_value=ResearchResult(status='not_found'))):
+            result = await answer_as_companion(ChatRequest(message='Lăng là gì?'), generate,
+                self.details, repository=self.repository)
+        generate.assert_not_called()
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['sources'], [])
 
 
 class CompanionKnowledgeFallbackPromptTests(unittest.TestCase):

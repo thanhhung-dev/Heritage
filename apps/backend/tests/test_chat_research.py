@@ -70,15 +70,16 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.generate.call_count, 2)
         self.assertIn('[Passage WEB-test]', self.generate.call_args.kwargs['context'])
 
-    async def test_web_unavailable_is_reported_without_model_invention(self):
+    async def test_web_unavailable_uses_uncited_model_knowledge(self):
         for status in ('disabled', 'unavailable', 'not_found'):
             with self.subTest(status=status), patch('apps.backend.services.companion_chat.research_heritage',
                     AsyncMock(return_value=ResearchResult(status=status))):
                 result = await self.answer(ChatRequest(message='Tìm trên mạng vua Tự Đức mất khi nào?'))
-            self.assertEqual(result['answer_type'], 'insufficient_evidence')
+            self.assertEqual(result['answer_type'], 'conversation')
+            self.assertEqual(result['resolution_status'], 'unverified')
             self.assertEqual(result['sources'], [])
             self.assertNotIn('Bạn thử hỏi rõ hơn', result['answer'])
-        self.generate.assert_not_called()
+        self.assertEqual(self.generate.call_count, 3)
 
     async def test_social_turn_skips_rag_web_and_generation(self):
         with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as research:

@@ -21,7 +21,9 @@ class CompanionWebContextTests(unittest.IsolatedAsyncioTestCase):
         for history in ([], [{'role': 'user', 'content': 'Đây là gì?'},
                              {'role': 'assistant', 'content': 'Đây là nhà bia.'}]):
             with self.subTest(history=bool(history)):
-                generate = Mock()
+                generate = Mock(return_value=json.dumps({'answer_type': 'insufficient_evidence',
+                    'answer': 'Mình chưa xác nhận được giá vé hiện tại của Lăng Tự Đức. '
+                              'Bạn nên kiểm tra bảng giá chính thức trước khi mua vé.', 'source_ids': []}))
                 repository = SimpleNamespace(search_evidence=AsyncMock(
                     return_value=SimpleNamespace(evidence=[])))
                 request = ChatRequest(message='Giá vé ở đây bao nhiêu tiền?',
@@ -35,7 +37,8 @@ class CompanionWebContextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('Lăng Tự Đức', assessment.queries[0])
                 self.assertNotIn('Bia Khiêm Cung Ký', assessment.queries[0])
                 self.assertEqual(assessment.resolved_question, assessment.queries[0])
-                generate.assert_not_called()
+                generate.assert_called_once()
+                self.assertEqual(generate.call_args.kwargs['retrieval_status'], 'knowledge_fallback')
                 self.assertEqual(result['answer_type'], 'insufficient_evidence')
 
     async def test_client_scene_hint_is_not_used_as_verified_web_context(self):
@@ -45,7 +48,9 @@ class CompanionWebContextTests(unittest.IsolatedAsyncioTestCase):
             return_value=SimpleNamespace(evidence=[])))
         with patch('apps.backend.services.companion_chat.research_heritage',
                    AsyncMock(return_value=ResearchResult(status='not_found'))) as research:
-            await answer_as_companion(request, Mock(), lambda: SimpleNamespace(truncated=False),
+            await answer_as_companion(request, Mock(return_value=json.dumps({
+                'answer_type': 'conversation', 'answer': 'Bạn đang xem cảnh nào?', 'source_ids': []})),
+                                      lambda: SimpleNamespace(truncated=False),
                                       repository=repository)
         self.assertNotIn('Cảnh chưa xác thực', research.call_args.kwargs['assessment'].queries[0])
 
@@ -456,7 +461,8 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                 lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
                     'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
                 self.details, reply_context=self.snapshot, repository=self.repository)
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['answer_type'], 'conversation')
+        self.assertEqual(result['resolution_status'], 'unverified')
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [])
 
