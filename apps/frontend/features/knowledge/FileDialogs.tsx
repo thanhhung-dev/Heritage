@@ -62,7 +62,7 @@ export function DeleteFileDialog({ file, close, deleted }: { file: KnowledgeFile
 export function ManageFolderDialog({ folder, mode, close, saved }: { folder: KnowledgeFolder | null; mode: 'rename' | 'delete'; close: () => void; saved: () => void }) {
   const [form] = Form.useForm<{ name: string }>();
   const [error, setError] = useState(''), [busy, setBusy] = useState(false); const lock = useRef(false);
-  useEffect(() => { if (folder) { form.setFieldsValue({ name: folder.name }); setError(''); } }, [folder, form]);
+  useEffect(() => { if (folder) { if (mode === 'rename') form.setFieldsValue({ name: folder.name }); setError(''); } }, [folder, mode, form]);
   async function submit(name?: string) {
     if (!folder || lock.current) return; lock.current = true; setBusy(true); setError('');
     try { await changeR2Folder(folder.prefix, mode === 'rename' ? name : undefined); saved(); close(); }
