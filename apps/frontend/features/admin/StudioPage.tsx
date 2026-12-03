@@ -16,9 +16,11 @@ import StudioWaterPanel from './studio/StudioWaterPanel';
 import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewport';
 import { captureStudioPose, studioCameraIssues, type CameraEndpoint } from './studio/studio-editor';
 import styles from './studio/studio.module.css';
+import StudioNarrativePanel from './studio/StudioNarrativePanel';
 
-type StudioModule = StudioInspectorTab | 'water' | 'hotspots' | 'audio' | 'preview';
+type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
+  { id: 'story', label: 'Câu chuyện' },
   { id: 'camera_ab', label: 'Camera A → B' }, { id: 'camera_path', label: 'Camera Path' },
   { id: 'environment', label: 'Môi trường' }, { id: 'water', label: 'Mặt nước' },
   { id: 'explore', label: 'Vùng khám phá' }, { id: 'hotspots', label: 'Hotspot' },
@@ -150,7 +152,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     <div className={styles['asset-card-actions']}><button type="button" className={styles['btn']} onClick={() => setLoadVersion(value => value + 1)}>Thử lại</button><Link className={styles['btn']} href="/admin/heritages">Về danh sách di sản</Link></div></section>;
 
   const settingsTab = activeModule === 'camera_path' || activeModule === 'environment' || activeModule === 'explore';
-  const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water';
+  const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story';
   const cameraIssues = studioCameraIssues(bundle.camera, scene.camera_path_url);
   const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
   const filename = (url: string | null | undefined) => url?.split('/').pop() || 'Chưa gán model';
@@ -158,7 +160,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   return <div className={styles['studio']}>
     <header className={styles['topbar']}>
       <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Chi tiết Tour</Link>
-        <div><div className={styles['breadcrumb']}>{heritage.title} / {scene.code} / 3D Studio</div><h1 className={styles['title']}>{scene.title}</h1></div></div>
+        <div><div className={styles['breadcrumb']}>{heritage.title} / {scene.code} / 3D Studio</div><h1 className={styles['title']}>{bundle.narrative?.title || scene.title}</h1></div></div>
       <div className={styles['topbar-right']}><span className={dirty ? styles['dirty-badge'] : styles['saved-badge']}>{dirty ? '● Chưa lưu thay đổi' : '✓ Đã đồng bộ'}</span>
         <button type="button" className={styles['btn']} disabled={busy} onClick={reload}>Tải lại</button>
         <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy || !dirty || conflict || cameraIssues.length > 0} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu phân cảnh'}</button></div>
@@ -200,7 +202,9 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
-        {activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
+        {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
+          hasInterior={Boolean(heritage.interior_model_url)} hasSceneModel={Boolean(bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url))} />
+          : activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
           onSelect={target => { setEndpoint(target); viewport.current?.show(target); }} onCapture={target => viewport.current?.capture(target)} onChange={camera => update({ camera })} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
           : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
