@@ -38,6 +38,8 @@ class StudioCamera(AdminWrite):
         times = [frame.time_sec for frame in self.keyframes]
         if times != sorted(set(times)) or any(time > self.duration_sec for time in times):
             raise ValueError('Keyframe times must be unique, ordered and within camera duration.')
+        if any(frame.position == frame.target for frame in self.keyframes):
+            raise ValueError('Keyframe position and target must differ.')
         return self
 
 
@@ -60,6 +62,8 @@ class Environment(AdminWrite):
 
     @model_validator(mode='after')
     def fog(self):
+        if self.sky_preset == 'custom_hdri' and not self.hdri_url:
+            raise ValueError('Custom HDRI requires an asset URL.')
         if self.fog_far <= self.fog_near: raise ValueError('Fog far must exceed fog near.')
         return self
 

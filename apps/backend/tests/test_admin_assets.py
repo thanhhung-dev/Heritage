@@ -82,3 +82,13 @@ class AssetTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 validate_svg(data)
+
+    def test_environment_upload_validates_radiance_header_and_resolution(self):
+        body=b'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n'+bytes([128,128,128,129])*2
+        ticket=self.ticket(purpose='environment',filename='studio.hdr',content_type='image/vnd.radiance',body=body)
+        complete=self.complete(ticket)
+        self.assertEqual(complete.status_code,200,complete.text)
+        invalid=self.ticket(purpose='environment',filename='bad.hdr',content_type='image/vnd.radiance',body=b'PNG not HDR')
+        self.assertEqual(self.complete(invalid).status_code,422)
+        huge=self.ticket(purpose='environment',filename='huge.hdr',content_type='image/vnd.radiance',body=body.replace(b'+X 2',b'+X 9000'))
+        self.assertEqual(self.complete(huge).status_code,422)
