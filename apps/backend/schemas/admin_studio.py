@@ -89,3 +89,28 @@ class StudioState(BaseModel):
 class ModelRegister(AdminWrite):
     upload_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
     lod_level: int = Field(default=0,ge=0,le=10,strict=True)
+
+
+class StudioModelReference(AdminWrite):
+    expected_signature: str = Field(pattern=r'^[a-f0-9]{64}$')
+    object_key: str = Field(min_length=1, max_length=1024)
+    purpose: Literal['world', 'camera_path'] = 'world'
+
+
+class StudioAssetFolder(BaseModel):
+    name: str
+    prefix: str
+
+
+class StudioAssetFile(BaseModel):
+    key: str
+    name: str
+    size_bytes: int
+
+
+class StudioAssetPage(BaseModel):
+    bucket: str
+    prefix: str
+    folders: list[StudioAssetFolder]
+    files: list[StudioAssetFile]
+    next_cursor: str | None
