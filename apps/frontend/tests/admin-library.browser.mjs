@@ -43,21 +43,45 @@ assert.ok(target, 'Open a blank page in the dedicated test browser.');
 const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(resolve => { ws.onopen = resolve; });
 let id = 0; const pending = new Map(), errors = [];
 ws.onmessage = event => { const message = JSON.parse(event.data); if (message.id) { const item = pending.get(message.id); pending.delete(message.id); message.error ? item.reject(Error(JSON.stringify(message.error))) : item.resolve(message.result); }
+  if (message.method === 'Fetch.requestPaused') {
+    const blocked = new URL(message.params.request.url).searchParams.get('prefix') === '__antd_unavailable__/';
+    void call(blocked ? 'Fetch.fulfillRequest' : 'Fetch.continueRequest', blocked ? { requestId: message.params.requestId, responseCode: 503,
+      responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify({ detail: 'Controlled R2 unavailable' })).toString('base64') }
+      : { requestId: message.params.requestId }).catch(error => errors.push(error.message));
+  }
   if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text); };
 const call = (method, params = {}) => new Promise((resolve, reject) => { const requestId = ++id; pending.set(requestId, { resolve, reject }); ws.send(JSON.stringify({ id: requestId, method, params })); });
 async function evaluate(expression) { const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text); return result.result.value; }
-async function wait(expression) { const until = Date.now() + 80000; while (Date.now() < until) { if (await evaluate(expression)) return; await pause(200); } throw Error('UI timeout: ' + expression + '\n' + await evaluate('document.body.innerText.slice(-1600)')); }
+async function wait(expression) {
+  await call('Page.bringToFront');
+  const until = Date.now() + 80000; let readRetries = 0;
+  while (Date.now() < until) {
+    try {
+      if (!await evaluate('Boolean(document.body)')) { await pause(200); continue; }
+      if (await evaluate('document.visibilityState==="hidden"')) await call('Page.bringToFront');
+      if (await evaluate(expression)) return;
+    } catch (error) { if (!/context|innerText/i.test(error.message)) throw error; await pause(200); continue; }
+    // Exercise the visible retry control for transient real R2 read failures.
+    // The controlled outage below has a different message and is not retried.
+    if (readRetries < 2 && await evaluate('document.body.innerText.includes("Cannot read R2 storage")')) {
+      await evaluate('Array.from(document.querySelectorAll("button")).find(e=>e.textContent.trim()==="Try again")?.click()'); readRetries += 1;
+    }
+    await pause(200);
+  }
+  throw Error('UI timeout: ' + expression + '\n' + await evaluate('document.body.innerText.slice(-1600)'));
+}
 const button = text => 'Array.from(document.querySelectorAll("button")).find(e=>e.textContent.trim()===' + JSON.stringify(text) + '&&e.getClientRects().length)';
 const named = label => 'Array.from(document.querySelectorAll("button")).find(e=>e.getAttribute("aria-label")===' + JSON.stringify(label) + '&&e.getClientRects().length)';
 const modal = 'Array.from(document.querySelectorAll(".ant-modal-wrap")).find(e=>getComputedStyle(e).display!=="none")';
 const modalPrimary = '(' + modal + ')?.querySelector(".ant-modal-footer .ant-btn-primary")';
+const menuItem = text => 'Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.textContent.trim()===' + JSON.stringify(text) + '&&e.getClientRects().length)';
 async function click(expression) { await wait('!!(' + expression + ')&&!(' + expression + ').disabled'); await call('Runtime.evaluate', { expression: '(' + expression + ').click()', userGesture: true, returnByValue: true }); }
 async function input(selector, value) { await wait('!!document.querySelector(' + JSON.stringify(selector) + ')'); await evaluate('(()=>{const e=document.querySelector(' + JSON.stringify(selector) + ');e.focus();e.select()})()'); await call('Input.insertText', { text: value }); }
 async function screenshot(name) { if (!output) return; const shot = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); fs.writeFileSync(path.join(output, name + '.png'), Buffer.from(shot.data, 'base64')); }
 async function navigate(url) { await call('Page.navigate', { url: origin + url }); }
 async function noOverflow() { assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'), false, 'The layout overflows the viewport'); }
 try {
-  await call('Page.enable'); await call('Runtime.enable'); await call('Network.enable');
+  await call('Page.enable'); await call('Runtime.enable'); await call('Network.enable'); await call('Network.setCacheDisabled', { cacheDisabled: true }); await call('Page.bringToFront');
   await call('Network.setCookie', { name: 'heritage_admin_access_token', value: token, url: origin, path: '/' });
   await call('Page.addScriptToEvaluateOnNewDocument', { source: 'sessionStorage.setItem("heritage_access_token","preview-only-token");sessionStorage.setItem("heritage_user",JSON.stringify({account_id:"r2-test-admin",username:"R2 Test Admin",email:"test@example.invalid",role:"ADMIN"}))' });
   await call('Emulation.setDeviceMetricsOverride', { width: 1536, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -71,6 +95,13 @@ try {
   await input('input[aria-label="Search this folder"]', 'there-is-no-matching-file-' + name); await wait('document.body.innerText.includes("No matching items")');
   await click(button('Clear filters')); await wait('!document.body.innerText.includes("No matching items")');
   console.log('PASS grid/list toggle, search empty state and reset');
+  await call('Fetch.enable', { patterns: [{ urlPattern: origin + '/api/admin/r2/entries*' }] });
+  await navigate('/admin/documents?' + new URLSearchParams({ prefix: '__antd_unavailable__/' }));
+  await wait('document.body.innerText.includes("Controlled R2 unavailable")');
+  assert.equal(await evaluate('document.body.innerText.includes("This folder is empty")'), false);
+  assert.equal(await evaluate('(' + button('Upload documents') + ').disabled'), true);
+  await call('Fetch.disable'); await navigate('/admin/documents'); await wait('document.body.innerText.includes("Connected to R2")&&!!document.querySelector(".ant-table")');
+  console.log('PASS folder load errors cannot be mistaken for an empty folder');
   await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await navigate('/admin/documents'); await wait('document.body.innerText.includes("Connected to R2")'); await pause(300); await noOverflow();
   await click(button('Folders')); await wait('Array.from(document.querySelectorAll(".ant-drawer-title")).some(e=>e.textContent==="Browse folders")');
@@ -96,7 +127,23 @@ try {
     await input('input[aria-label="Search this folder"]', 'di san thu'); await wait('document.querySelectorAll(".ant-table-row").length===1');
     await click(button('Di sản thử.md')); await wait('!!document.querySelector(".ant-drawer-open pre")');
     assert.equal(await evaluate('window.untrustedSourceRan'), undefined); assert.equal(await evaluate('document.querySelector(".ant-drawer-open pre").textContent'), content);
-    await screenshot('library-antd-preview'); await click(button('Edit content'));
+    await screenshot('library-antd-preview');
+    if (output) {
+      const downloadPath = path.resolve(output, 'downloads-' + name); fs.mkdirSync(downloadPath);
+      const previousPages = new Set((await fetch(cdp + '/json/list').then(response => response.json())).map(page => page.id));
+      await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath }); await click(button('Download'));
+      const until = Date.now() + 20000;
+      while (!fs.readdirSync(downloadPath).some(file => file.endsWith('.md')) && Date.now() < until) await pause(200);
+      const downloaded = fs.readdirSync(downloadPath).find(file => file.endsWith('.md')); assert.ok(downloaded, 'Download from preview failed');
+      assert.equal(fs.readFileSync(path.join(downloadPath, downloaded), 'utf8'), content); fs.unlinkSync(path.join(downloadPath, downloaded));
+      for (const page of await fetch(cdp + '/json/list').then(response => response.json())) {
+        if (!previousPages.has(page.id) && page.type === 'page' && (page.url === 'about:blank' || page.url.startsWith(origin + '/api/admin/r2/library'))) await call('Target.closeTarget', { targetId: page.id });
+      }
+      // The download opens a new tab. Restore the app tab so exit animations run.
+      await call('Page.bringToFront');
+      console.log('PASS download from the preview drawer matches uploaded bytes');
+    }
+    await click(button('Edit content'));
     await wait('!!document.querySelector(".ant-modal textarea")'); await input('.ant-modal textarea', '# Updated from preview\nDi sản được chỉnh sửa.'); await click(modalPrimary);
     await wait('!(' + modal + ')&&document.querySelector(".ant-drawer-open pre")?.textContent.includes("Updated from preview")');
     assert.equal(await evaluate('location.pathname'), '/admin/documents', 'Inline editing must keep users in the library');
@@ -109,6 +156,15 @@ try {
     await wait('!(' + modal + ')&&!document.querySelector(".ant-drawer-open")');
     const missing = await fetch(origin + library('object', key), { headers }); assert.equal(missing.status, 404);
     console.log('PASS safe preview, inline edit, mobile preview, cancel/confirm deletion');
+    await click(button('Clear filters')); await wait('document.body.innerText.includes("inventory.json")');
+    await click(named('Actions for inventory.json')); await click(menuItem('Delete file')); await click(modalPrimary);
+    await wait('document.body.innerText.includes("This folder is empty")');
+    await navigate('/admin/documents?' + new URLSearchParams({ prefix: 'qa-library/' }));
+    await click(named('Actions for ' + name)); await click(menuItem('Rename empty folder')); await input('#rename-r2-folder', name + '-renamed');
+    ownedFolders.add(renamed); await click(modalPrimary); await wait('!(' + modal + ')&&!!(' + named('Actions for ' + name + '-renamed') + ')');
+    await click(named('Actions for ' + name + '-renamed')); await click(menuItem('Delete empty folder')); await click(modalPrimary);
+    await wait('!(' + modal + ')&&!(' + named('Actions for ' + name + '-renamed') + ')');
+    console.log('PASS row action menu, empty folder rename and confirmed deletion');
   }
   assert.deepEqual(errors, []); console.log('PASS no browser runtime exceptions');
-} finally { if (writes) { await cleanup(); console.log('CLEANUP: only owned test objects and folders removed'); } ws.close(); }
+} finally { if (writes && ownedFolders.size) { await cleanup(); console.log('CLEANUP: only owned test objects and folders removed'); } ws.close(); }
