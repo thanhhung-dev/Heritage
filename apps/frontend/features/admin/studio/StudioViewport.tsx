@@ -7,7 +7,7 @@ import type { EditorPose } from '@/features/tour/dev/scene-draft';
 import type { TourContent } from '@/lib/heritage';
 import type { HeritageSkyPreset, HeritageWater } from '@/types/heritage';
 import { studioClient } from '../heritages/studio-client';
-import type { StudioCameraConfig, StudioEnvironmentConfig } from '../content-adapter';
+import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConfig } from '../content-adapter';
 import { createStudioCameraSampler, getStudioPose, resolveStudioModel, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
 
@@ -18,6 +18,7 @@ export interface StudioViewportHandle {
 interface Props {
   sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
   environment: StudioEnvironmentConfig; water: HeritageWater | null;
+  exploreArea: StudioExploreAreaConfig;
   endpoint: CameraEndpoint; narrationUrl: string | null; busy: boolean;
   onEndpoint: (endpoint: CameraEndpoint) => void;
   onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
@@ -26,7 +27,7 @@ interface Props {
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
-  environment, water, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
+  environment, water, exploreArea, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
   const [content, setContent] = useState<TourContent | null>(null);
   const [loadError, setLoadError] = useState('');
   const [modelError, setModelError] = useState('');
@@ -39,6 +40,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioError, setAudioError] = useState(false);
   const [environmentError, setEnvironmentError] = useState('');
+  const [explorePreview, setExplorePreview] = useState(false);
   const [message, setMessage] = useState('');
   const audio = useRef<HTMLAudioElement>(null);
   const frame = useRef(0);
@@ -58,6 +60,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     audio.current?.pause();
     playingRef.current = false;
     setPlaying(false);
+    setExplorePreview(false);
   }, []);
 
   useEffect(() => {
@@ -131,6 +134,16 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     return () => { active = false; };
   }, [engine, environment, sourceScene]);
   useEffect(() => { engine?.setWater(water); }, [engine, water]);
+  useEffect(() => {
+    if (!engine || !explorePreview || !exploreArea.enabled) return;
+    engine.setExploreSettings(exploreArea);
+    engine.setExploreArea({ center: (['x', 'y', 'z'] as const).map(axis => (exploreArea.min_bounds[axis] + exploreArea.max_bounds[axis]) / 2) as [number, number, number],
+      extents: (['x', 'y', 'z'] as const).map(axis => (exploreArea.max_bounds[axis] - exploreArea.min_bounds[axis]) / 2) as [number, number, number], rotation: [0, 0, 0, 1] });
+    applyPose({ position: [exploreArea.spawn_pos.x, exploreArea.spawn_pos.y, exploreArea.spawn_pos.z],
+      target: [exploreArea.spawn_target.x, exploreArea.spawn_target.y, exploreArea.spawn_target.z], up: [0, 1, 0], fov: camera.fov });
+    engine.enterExplore(exploreArea.mode === 'walk' ? 'walk' : 'orbit');
+    return () => { engine.exitExplore(); engine.setExploreArea(null); engine.setExploreSettings(null); };
+  }, [engine, explorePreview, exploreArea, applyPose, camera.fov]);
   useEffect(() => { if (busy) stop(); }, [busy, stop]);
   useEffect(() => { stop(); setAudioDuration(0); setAudioError(false); }, [narrationUrl, stop]);
   useEffect(() => {
@@ -204,7 +217,8 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   return <section className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
     <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
-      <div className={styles['vp-group']}>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
+      <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !exploreArea.enabled || busy || playing} aria-pressed={explorePreview}
+        onClick={() => { const next = !explorePreview; stop(); setExplorePreview(next); }}>{explorePreview ? 'Thoát khám phá' : 'Thử khám phá'}</button>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
         disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={endpoint === target} onClick={() => { stop(); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
         Góc {target === 'start' ? 'A' : 'B'}</button>)}</div></div>
     <div className={styles['editor-stage']}>

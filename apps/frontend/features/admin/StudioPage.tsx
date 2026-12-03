@@ -226,7 +226,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         <p className={styles['editor-note']}>1. Di chuyển camera<br />2. Lấy góc A và B<br />3. Phát preview<br />4. Lưu phân cảnh</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
-        environment={bundle.environment} water={bundle.water ?? null} endpoint={endpoint} narrationUrl={narration} busy={busy}
+        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
