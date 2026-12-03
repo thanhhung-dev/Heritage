@@ -48,6 +48,10 @@ export default function StudioPage() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const captureAbort = useRef<AbortController | null>(null);
   useEffect(() => () => captureAbort.current?.abort(), [sceneId]);
+  const [previewSeconds,setPreviewSeconds]=useState(0);
+  const [previewPlaying,setPreviewPlaying]=useState(false);
+  const previewAbort=useRef<AbortController|null>(null);
+  useEffect(()=>()=>previewAbort.current?.abort(),[sceneId]);
   const [audioBusy, setAudioBusy] = useState(false);
   const [assetBusy, setAssetBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -99,6 +103,37 @@ export default function StudioPage() {
     finally { setAssetBusy(false); }
   }
 
+  async function uploadEnvironment(file:File) {
+    if(assetBusy || saving)return;
+    uploadController.current?.abort();const controller=new AbortController();uploadController.current=controller;
+    setAssetBusy(true);
+    try {
+      const receipt=await uploadHeritageAsset(file,'environment',controller.signal,percent=>setSavedMsg(`Uploading HDRI: ${percent}%`));
+      if(!controller.signal.aborted){
+        setBundle(previous=>previous?{...previous,environment:{...previous.environment,sky_preset:'custom_hdri',hdri_url:receipt.public_url}}:previous);
+        setDirty(true);setSavedMsg('HDRI uploaded. Save the scene to apply it.');
+      }
+    } catch(error){if(!controller.signal.aborted)setSavedMsg(error instanceof Error?error.message:'HDRI upload failed.');}
+    finally {if(uploadController.current===controller)setAssetBusy(false);}
+  }
+
+  function controlPreview(seconds:number|null,playing:boolean) {
+    const frame=iframeRef.current?.contentWindow;if(!frame)return;
+    previewAbort.current?.abort();const controller=new AbortController();previewAbort.current=controller;
+    const requestId=crypto.randomUUID();
+    const timer=setTimeout(()=>{controller.abort();setSavedMsg('Wait for the saved 3D scene to finish loading.');setPreviewPlaying(false);},4000);
+    controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+    window.addEventListener('message',(event:MessageEvent)=>{
+      if(event.origin!==window.location.origin || event.source!==frame || event.data?.type!=='heritage-admin:preview-clock-result' || event.data.requestId!==requestId)return;
+      controller.abort();
+      setPreviewPlaying(event.data.ready && playing);
+      if(Number.isFinite(event.data.seconds))setPreviewSeconds(Math.min(bundle?.camera.duration_sec ?? 86400,Math.max(0,event.data.seconds)));
+      if(!event.data.ready)setSavedMsg('Load a saved authored camera before starting preview.');
+    },{signal:controller.signal});
+    if(seconds!==null)setPreviewSeconds(seconds);
+    frame.postMessage({type:'heritage-admin:preview-clock',requestId,sceneId:String(sceneId),seconds,playing},window.location.origin);
+  }
+
   function captureStartCamera() {
     if (!bundle || !iframeRef.current?.contentWindow) return;
     captureAbort.current?.abort();
@@ -129,6 +164,7 @@ export default function StudioPage() {
       });
       const loaded = await loadStudioSceneBundle(sceneId);
       setBundle(loaded.bundle);
+      setPreviewPlaying(false);setPreviewSeconds(0);
       setScene(loaded.scene);
       setDirty(false);
       setSavedMsg('Studio configuration saved to the database.');
@@ -329,12 +365,20 @@ export default function StudioPage() {
               onChange={event => updateBundle({camera:{...bundle.camera,mode:event.target.value as StudioSceneBundle['camera']['mode']}})}>
               <option value="ab">A/B with easing</option><option value="keyframes">Keyframes</option><option value="path">Registered GLB</option>
             </select></label><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
+            <div className={styles['viewport-toolbar']}>
+              <button type="button" className={styles['btn']} disabled={dirty || saving || assetBusy} onClick={()=>controlPreview(null,!previewPlaying)}>{previewPlaying?'Pause camera preview':'Play camera preview'}</button>
+              <label>Seek camera (seconds)<input aria-label="Seek camera preview" type="range" min="0" max={bundle.camera.duration_sec} step="0.05" value={previewSeconds} disabled={dirty || saving || assetBusy}
+                onChange={event=>controlPreview(Number(event.target.value),false)} /></label>
+              <span>Camera preview; narration paused</span>
+            </div>
             <iframe ref={iframeRef} key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
           </section>
 
           <StudioInspector
             activeTab={activeModule}
             onCaptureStart={captureStartCamera}
+            onUploadEnvironment={file=>void uploadEnvironment(file)}
+            assetBusy={assetBusy || saving}
             camera={bundle.camera}
             environment={bundle.environment}
             exploreArea={bundle.exploreArea}

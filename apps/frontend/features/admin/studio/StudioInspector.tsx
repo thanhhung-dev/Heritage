@@ -13,6 +13,8 @@ export type StudioInspectorTab = 'camera_ab' | 'camera_path' | 'environment' | '
 interface StudioInspectorProps {
   activeTab: StudioInspectorTab;
   onCaptureStart?: () => void;
+  onUploadEnvironment?: (file: File) => void;
+  assetBusy?: boolean;
   camera: StudioCameraConfig;
   environment: StudioEnvironmentConfig;
   exploreArea: StudioExploreAreaConfig;
@@ -63,6 +65,8 @@ const SKY_PRESETS: { id: StudioEnvironmentConfig['sky_preset']; label: string; d
 export default function StudioInspector({
   activeTab,
   onCaptureStart,
+  onUploadEnvironment,
+  assetBusy,
   camera,
   environment,
   exploreArea,
@@ -202,6 +206,11 @@ export default function StudioInspector({
           </button>
         </div>
 
+        <div className={styles['field']}>
+          <label>Authored motion duration (seconds)</label><input aria-label="Authored motion duration" className={styles['input']} type="number" min="0.1" step="0.1" value={camera.duration_sec}
+            onChange={event => onChangeCamera({...camera,duration_sec:Number(event.target.value)})} />
+          <label><input type="checkbox" checked={camera.loop} disabled={camera.mode==='path'} onChange={event=>onChangeCamera({...camera,loop:event.target.checked})} /> Loop authored motion</label>
+        </div>
         {hasOverlapError && (
           <div className={styles['warn-banner']}>
             ! Cần sửa 1 lỗi: Thời điểm keyframe phải tăng dần theo thời gian.
@@ -297,6 +306,16 @@ export default function StudioInspector({
 
         <div className={styles['section-box']}>
           <div className={styles['section-label']}>Sky Preset</div>
+          <div className={styles['field']}>
+            <label>Environment source</label><select aria-label="Environment source" className={styles['select']} value={environment.sky_preset==='custom_hdri'?'hdr':'sky'}
+              onChange={event=>onChangeEnvironment({...environment,sky_preset:event.target.value==='hdr'?'custom_hdri':'morning_hue'})}>
+              <option value="sky">Procedural sky</option><option value="hdr">Custom Radiance HDRI</option>
+            </select>
+            <label>HDRI asset URL</label><input aria-label="HDRI asset URL" className={styles['input']} value={environment.hdri_url} placeholder="https://your-media-domain/storage/environment.hdr"
+              onChange={event=>onChangeEnvironment({...environment,hdri_url:event.target.value,sky_preset:'custom_hdri'})} />
+            <label>Upload .hdr (max 32 MiB, 4096 x 2048)<input aria-label="Upload HDRI" type="file" accept=".hdr" disabled={assetBusy || !onUploadEnvironment}
+              onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)onUploadEnvironment?.(file);}} /></label>
+          </div>
           <div className={styles['preset-grid']}>
             {SKY_PRESETS.map(preset => (
               <button
@@ -437,6 +456,9 @@ export default function StudioInspector({
 
       <div className={styles['section-box']}>
         <div className={styles['section-label']}>Vùng giới hạn (Bounding Box · m)</div>
+        <Vec3Editor label="Explore spawn position" value={exploreArea.spawn_pos} onChange={spawn_pos=>onChangeExploreArea({...exploreArea,spawn_pos})} />
+        <Vec3Editor label="Explore spawn target" value={exploreArea.spawn_target} onChange={spawn_target=>onChangeExploreArea({...exploreArea,spawn_target})} />
+        <label><input type="checkbox" checked={exploreArea.collision_enabled} onChange={event=>onChangeExploreArea({...exploreArea,collision_enabled:event.target.checked})} /> Walk collision</label>
         <Vec3Editor
           label="Min Bounds (X / Y / Z)"
           value={exploreArea.min_bounds}
@@ -459,7 +481,7 @@ export default function StudioInspector({
               className={styles['input']}
               value={exploreArea.min_distance}
               onChange={event =>
-                onChangeExploreArea({ ...exploreArea, min_distance: Number(event.target.value) || 2 })
+                onChangeExploreArea({ ...exploreArea, min_distance: Number(event.target.value) })
               }
             />
           </div>
@@ -481,7 +503,7 @@ export default function StudioInspector({
               className={styles['input']}
               value={exploreArea.max_polar_deg}
               onChange={event =>
-                onChangeExploreArea({ ...exploreArea, max_polar_deg: Number(event.target.value) || 80 })
+                onChangeExploreArea({ ...exploreArea, max_polar_deg: Number(event.target.value) })
               }
             />
           </div>
