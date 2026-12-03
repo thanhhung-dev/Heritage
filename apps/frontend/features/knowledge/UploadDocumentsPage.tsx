@@ -81,7 +81,7 @@ export function UploadDocumentsPage() {
       <div className={styles.contextBar}>
         <span className={styles.contextBadge}>CLOUDFLARE R2</span>
         <span className={styles.contextText}>
-          Original documents in <code>{listing.page?.bucket ?? 'Loading'}</code> · Folder: <code>{listing.prefix || "/"}</code> · Formats: .md, .txt, .json
+          Original documents in <code>{listing.page?.bucket ?? 'Loading'}</code> · Folder: <code>{listing.prefix || "/"}</code> · Formats: .md, .txt, .json, .html, .pdf
         </span>
       </div>
 
@@ -111,6 +111,7 @@ export function UploadDocumentsPage() {
           <UploadDropzone
             folder={listing.prefix}
             variant="page"
+            disabled={summary.active > 0}
             onErrors={errors => setValidationErrors(errors)}
           />
 
@@ -140,7 +141,7 @@ export function UploadDocumentsPage() {
                   <DesignIcon name="upload-page-FileText" />
                   <h2>No files in the upload queue</h2>
                   <p className={styles.muted}>
-                    Choose Markdown (.md), TXT (.txt), or JSON (.json) files above, then click Upload to store them in Cloudflare R2.
+                    Choose files or a folder above, then click Upload. Subfolders are preserved. Wait for Stored in R2 before reloading.
                   </p>
                 </div>
               ) : (
@@ -151,6 +152,7 @@ export function UploadDocumentsPage() {
                       <DesignIcon name="upload-page-FileText" />
                       <div className={`${styles.queueColFile} ${styles.fileIdentityText}`}>
                         <span className={styles.fileIdentityTitle}>{entry.file.name}</span>
+                        {entry.relativePath.includes('/') && <span className={styles.fileIdentitySub}>{entry.relativePath}</span>}
                         <span className={styles.fileIdentitySub}>
                           {ext} · {formatFileSize(entry.file.size)}
                         </span>
