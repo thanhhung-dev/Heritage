@@ -1,0 +1,221 @@
+'use client';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import * as THREE from 'three';
+import HeritageCanvas from '@/features/tour/three/HeritageCanvas';
+import type { TourEngine } from '@/features/tour/three/tour-engine';
+import type { EditorPose } from '@/features/tour/dev/scene-draft';
+import type { TourContent } from '@/lib/heritage';
+import type { HeritageSkyPreset, HeritageWater } from '@/types/heritage';
+import { studioClient } from '../heritages/studio-client';
+import type { StudioCameraConfig, StudioEnvironmentConfig } from '../content-adapter';
+import { getStudioPose, resolveStudioModel, sampleStudioCamera, studioCameraIssues, type CameraEndpoint } from './studio-editor';
+import styles from './studio.module.css';
+
+export interface StudioViewportHandle { capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void }
+interface Props {
+  sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
+  environment: StudioEnvironmentConfig; water: HeritageWater | null;
+  endpoint: CameraEndpoint; narrationUrl: string | null; busy: boolean;
+  onEndpoint: (endpoint: CameraEndpoint) => void;
+  onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
+  onReadyChange: (ready: boolean) => void;
+}
+const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
+  environment, water, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
+  const [content, setContent] = useState<TourContent | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [modelError, setModelError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [engine, setEngine] = useState<TourEngine | null>(null);
+  const [pathReady, setPathReady] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [audioError, setAudioError] = useState(false);
+  const [message, setMessage] = useState('');
+  const audio = useRef<HTMLAudioElement>(null);
+  const frame = useRef(0);
+  const playbackToken = useRef(0);
+  const elapsed = useRef(0);
+  const playingRef = useRef(false);
+  const duration = audioDuration > 0 ? audioDuration : camera.duration_sec;
+  const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl) : null;
+  const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
+  const issues = studioCameraIssues(camera, pathUrl);
+  const canPreview = !!engine && !busy && !modelError && !loadError && issues.length === 0 && (camera.mode === 'ab' || pathReady);
+
+  const stop = useCallback(() => {
+    playbackToken.current += 1;
+    cancelAnimationFrame(frame.current);
+    audio.current?.pause();
+    playingRef.current = false;
+    setPlaying(false);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadError('');
+    void studioClient.preview(sceneId, controller.signal).then(data => {
+      if (!controller.signal.aborted) setContent(data);
+    }).catch(error => { if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Không tải được dữ liệu 3D.'); });
+    return () => controller.abort();
+  }, [sceneId, revision, attempt]);
+
+  const ready = useCallback((value: TourEngine | null) => { setEngine(value); }, []);
+  const failed = useCallback((error: string) => { setModelError(error === 'WEBGL_UNSUPPORTED' ? 'Trình duyệt không hỗ trợ WebGL.' : error); }, []);
+  const applyPose = useCallback((pose: EditorPose) => engine?.restoreCameraPose({
+    position: new THREE.Vector3(...pose.position), target: new THREE.Vector3(...pose.target),
+    up: new THREE.Vector3(...pose.up), fov: pose.fov,
+  }), [engine]);
+
+  useEffect(() => {
+    onReadyChange(!!engine && !busy && !modelError && !loadError && !playing);
+    return () => onReadyChange(false);
+  }, [engine, busy, modelError, loadError, playing, onReadyChange]);
+
+  useEffect(() => {
+    if (!engine) return;
+    engine.stopCameraTimeline();
+    engine.releaseHighlightDolly();
+    engine.exitExplore();
+    engine.setInteractiveHighlights([]);
+    const restore = engine.enableCameraEditing();
+    return () => { stop(); restore(); };
+  }, [engine, stop]);
+
+  useEffect(() => {
+    stop();
+    if (!engine) return;
+    let cancelled = false;
+    setPathReady(false);
+    if (camera.mode === 'path' && pathUrl) {
+      void engine.setCameraPath(pathUrl).then(loaded => {
+        if (cancelled) return;
+        setPathReady(loaded);
+        setMessage(loaded ? '' : 'Không đọc được camera/animation trong GLB path. Chọn lại file hoặc chuyển sang A → B.');
+        if (loaded) { engine.setPlaybackTime(0, false); engine.applyCameraPathStart(0); }
+      });
+    } else { engine.stopCameraPath(); setMessage(''); }
+    return () => { cancelled = true; engine.stopCameraPath(); };
+  }, [engine, camera.mode, pathUrl, stop]);
+
+  useEffect(() => {
+    stop();
+    elapsed.current = 0;
+    setSeconds(0);
+    if (camera.mode === 'ab' && issues.length === 0) applyPose(getStudioPose(camera, endpoint));
+  // Editing camera values should reposition only the active authored endpoint.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, endpoint, applyPose, stop]);
+
+  useEffect(() => {
+    if (!engine) return;
+    const sky: HeritageSkyPreset = { id: sourceScene?.sky?.id ?? 0, name: environment.sky_preset,
+      turbidity: sourceScene?.sky?.turbidity ?? null, rayleigh: sourceScene?.sky?.rayleigh ?? null,
+      ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
+      light_settings: { ...sourceScene?.sky?.light_settings, hemi: { intensity: environment.ambient_intensity },
+        fog: { color: environment.fog_color, density: environment.fog_enabled ? 2 / environment.fog_far : 0 } } };
+    engine.setSky(sky);
+  }, [engine, environment, sourceScene]);
+  useEffect(() => { engine?.setWater(water); }, [engine, water]);
+  useEffect(() => { if (busy) stop(); }, [busy, stop]);
+  useEffect(() => { stop(); setAudioDuration(0); setAudioError(false); }, [narrationUrl, stop]);
+  useEffect(() => {
+    const element = audio.current;
+    return () => { playbackToken.current += 1; cancelAnimationFrame(frame.current); element?.pause(); };
+  }, []);
+
+  function sample(next: number) {
+    if (!engine) return;
+    if (camera.mode === 'path') { engine.setPlaybackTime(next, false); engine.applyCameraPathStart(0); }
+    else {
+      const pose = sampleStudioCamera({ ...camera, duration_sec: duration }, next);
+      if (pose) applyPose(pose);
+    }
+  }
+
+  function seek(next: number) {
+    stop();
+    const clamped = Math.max(0, Math.min(duration, next));
+    elapsed.current = clamped; setSeconds(clamped);
+    if (audio.current && audioDuration > 0) audio.current.currentTime = clamped;
+    sample(clamped);
+  }
+
+  async function play() {
+    if (playingRef.current) { stop(); return; }
+    if (!canPreview) return;
+    const token = ++playbackToken.current;
+    const start = elapsed.current >= duration ? 0 : elapsed.current;
+    const player = audio.current;
+    const useAudio = !!player && audioDuration > 0 && !audioError;
+    playingRef.current = true;
+    setPlaying(true);
+    if (useAudio) {
+      player.currentTime = start;
+      try { await player.play(); } catch {
+        if (token === playbackToken.current) { setMessage('Không phát được audio. Bấm phát lại sau khi kiểm tra quyền âm thanh.'); stop(); }
+        return;
+      }
+    }
+    if (token !== playbackToken.current) return;
+    const started = performance.now();
+    const tick = (now: number) => {
+      if (token !== playbackToken.current) return;
+      const next = Math.min(duration, useAudio ? player.currentTime : start + (now - started) / 1000);
+      elapsed.current = next; setSeconds(next); sample(next);
+      if (next >= duration || (useAudio && player.ended)) {
+        if (camera.loop) { elapsed.current = 0; if (useAudio) player.currentTime = 0; stop(); void play(); }
+        else stop();
+        return;
+      }
+      frame.current = requestAnimationFrame(tick);
+    };
+    frame.current = requestAnimationFrame(tick);
+  }
+
+  useImperativeHandle(ref, () => ({ stop, show(target) {
+    stop();
+    if (!engine || camera.mode !== 'ab' || issues.length) return;
+    onEndpoint(target); applyPose(getStudioPose(camera, target));
+  }, capture(target) {
+    if (!engine || busy || camera.mode !== 'ab' || playingRef.current) return;
+    const pose = engine.getCameraPose();
+    onCapture(target, { position: pose.position.toArray(), target: pose.target.toArray(), up: pose.up.toArray(), fov: pose.fov });
+    setMessage(`Đã lấy góc ${target === 'start' ? 'A' : 'B'}. Bấm Lưu phân cảnh để ghi dữ liệu.`);
+  } }));
+
+  return <section className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
+    <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
+      <div className={styles['vp-group']}>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
+        disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={endpoint === target} onClick={() => { stop(); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
+        Góc {target === 'start' ? 'A' : 'B'}</button>)}</div></div>
+    <div className={styles['editor-stage']}>
+      {content && !loadError && modelUrl && <HeritageCanvas key={attempt} modelUrl={modelUrl} onReady={ready} onError={failed}
+        onProgress={value => setProgress(value.ratio)} viewportClassName={styles['editor-canvas']} />}
+      {(!content || loadError || !modelUrl || modelError || !engine) && <div className={styles['stage-overlay']} role={loadError || modelError ? 'alert' : 'status'}>
+        <strong>{loadError || modelError || (!content ? 'Đang tải dữ liệu phân cảnh…' : !modelUrl ? 'Chưa có model cho phân cảnh' : `Đang tải model… ${Math.round(progress * 100)}%`)}</strong>
+        {content && !modelUrl && !loadError && <p>Gán model trong Tour Manager hoặc tải model phân cảnh ở cột tài nguyên bên trái.</p>}
+        {(loadError || modelError) && <button type="button" className={styles['btn']} onClick={() => { setModelError(''); setProgress(0); setAttempt(value => value + 1); }}>Thử lại</button>}
+      </div>}
+      {engine && <div className={styles['editor-hud']}><span>{camera.mode === 'path' ? 'GLB camera path' : `Đang chỉnh góc ${endpoint === 'start' ? 'A' : 'B'}`}</span><span>{water ? 'Mặt nước bật' : 'Mặt nước tắt'}</span></div>}
+      {(playing || busy) && <div className={styles['canvas-lock']} aria-hidden="true" />}
+    </div>
+    <div className={styles['vp-timeline']} aria-label="Timeline preview camera">
+      <div className={styles['timeline-top']}><strong>{camera.mode === 'path' ? 'CAMERA PATH' : 'CAMERA A → B'}</strong><span>{time(seconds)} / {time(duration)} · {audioDuration > 0 ? 'Theo thuyết minh' : 'Thời lượng camera'}</span></div>
+      <div className={styles['transport-row']}><button type="button" className={styles['vp-btn']} disabled={!canPreview} aria-label={playing ? 'Tạm dừng preview' : 'Phát preview'} onClick={() => void play()}>{playing ? 'Ⅱ Dừng' : '▶ Phát'}</button>
+        <input className={styles['timeline-slider']} type="range" aria-label="Thời điểm preview" min={0} max={Number.isFinite(duration) && duration > 0 ? duration : 12} step="any"
+          value={Math.min(seconds, duration || 12)} disabled={!canPreview} onChange={event => seek(Number(event.target.value))} />
+        <button type="button" className={styles['vp-btn']} disabled={!canPreview} onClick={() => seek(0)}>Về đầu</button></div>
+      <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || message || (audioError ? 'Không tải được audio; vẫn có thể preview camera.' : 'Preview bản đang chỉnh · Chưa lưu sẽ chưa cập nhật database')}</p>
+    </div>
+    <div className={styles['vp-statusbar']}><span>Kéo: xoay · Chuột phải: di chuyển · Cuộn: zoom</span><span>{engine ? 'Model sẵn sàng' : 'Đang chờ model'}</span></div>
+    {narrationUrl && <audio ref={audio} src={narrationUrl} preload="metadata" onLoadedMetadata={event => {
+      const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setAudioDuration(value);
+    }} onError={() => { stop(); setAudioError(true); }} />}
+  </section>;
+});
+export default StudioViewport;

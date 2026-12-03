@@ -11,6 +11,7 @@ import type {
   PublicSceneDetailOut,
 } from './heritages/contracts';
 import type { Page } from './types';
+import type { HeritageWater } from '@/types/heritage';
 
 export type PublishState = 'draft' | 'pending_review' | 'published';
 export type Model3DStatus = 'ready' | 'review' | 'missing';
@@ -124,6 +125,10 @@ export interface StudioCameraConfig {
   end_target: Vector3Tuple;
   loop: boolean;
   keyframes: CameraKeyframe[];
+  start_up?: Vector3Tuple;
+  end_up?: Vector3Tuple;
+  start_fov?: number | null;
+  end_fov?: number | null;
 }
 
 export interface StudioEnvironmentConfig {
@@ -487,6 +492,7 @@ export const INITIAL_MOCK_SCENES: Record<number, TourSceneItem[]> = {
 };
 
 export interface StudioSceneBundle {
+  water?: HeritageWater | null;
   studio_signature?: string;
   audio_signature?: string;
   voices?: VoiceChoice[];
@@ -1197,27 +1203,29 @@ export async function loadStudioSceneBundle(
     status: hasModel ? 'ready' : 'draft', signature: state.signature,
   }, bundle: { camera: state.camera, environment: state.environment, exploreArea: state.exploreArea,
     hotspots: state.hotspots, audioTracks, studio_signature: state.signature, audio_signature: state.audio.signature,
-    voices: state.audio.voices, models: state.models } };
+    voices: state.audio.voices, models: state.models, water: state.water ?? null } };
 }
 
 export async function saveStudioSceneBundle(
   sceneId: number,
   bundle: StudioSceneBundle,
-  options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null },
+  options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null; includeAudio?: boolean },
 ): Promise<{ source: DataSourceMode; warning?: string; signature?: string }> {
-  if (!bundle.studio_signature || !bundle.audio_signature) throw new Error('Reload the scene before saving.');
+  const includeAudio = options?.includeAudio !== false;
+  if (!bundle.studio_signature || (includeAudio && !bundle.audio_signature)) throw new Error('Reload the scene before saving.');
   const stamp = (seconds: number) => {
     const ms = Math.round(seconds * 1000);
     return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;
   };
   const state = await studioClient.save(sceneId, { expected_signature: bundle.studio_signature,
     camera: bundle.camera, environment: bundle.environment, exploreArea: bundle.exploreArea, hotspots: bundle.hotspots,
+    ...(bundle.water !== undefined ? { water: bundle.water } : {}),
     camera_path_url: options?.cameraPathUrl ?? null, instant_move: options?.instantMove ?? false,
-    audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
+    ...(includeAudio ? { audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
       id: track.id > 0 ? track.id : null, voice_id: track.voice_id, audio_url: track.audio_url || null,
       captions_url: track.captions_url || null, bubble_text: track.bubble_text || null, sort_order: track.sort_order,
       vtt_content: ['WEBVTT', '', ...track.cues.flatMap((cue,index) => [String(index+1), `${stamp(cue.start_sec)} --> ${stamp(cue.end_sec)}`, cue.text_vi, ''])].join('\n'),
-    })) },
+    })) } } : {}),
   });
   return { source: 'api', signature: state.signature };
 }

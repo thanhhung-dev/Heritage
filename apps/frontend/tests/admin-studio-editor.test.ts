@@ -61,3 +61,14 @@ test('editor resolves the actual world and never treats a camera-only GLB as the
   assert.equal(resolveStudioModel(content, scene.id), 'models/interior.glb');
   assert.equal(resolveStudioModel(content, 999999), null);
 });
+
+test('editor excludes an unsaved camera-path selection from world models', () => {
+  const content = structuredClone(TEST_TOUR);
+  const scene = content.payload.scenes[0];
+  scene.camera.path_url = null;
+  scene.models = [
+    { id: 1, file_url: 'models/camera-path.glb', format: 'glb', lod_level: 0, compression: null, file_size_bytes: null },
+    { id: 2, file_url: 'models/scene-world.glb', format: 'glb', lod_level: 1, compression: null, file_size_bytes: null },
+  ];
+  assert.equal(resolveStudioModel(content, scene.id, 'models/camera-path.glb'), 'models/scene-world.glb');
+});

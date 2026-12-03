@@ -1,369 +1,219 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import {
-  formatVttTime,
-  listTourScenes,
-  loadStudioSceneBundle,
-  saveStudioSceneBundle,
-  type DataSourceMode,
-  type HeritageAdminItem,
-  type StudioSceneBundle,
-  type TourSceneItem,
-} from './content-adapter';
+import { listTourScenes, loadStudioSceneBundle, saveStudioSceneBundle,
+  type HeritageAdminItem, type StudioSceneBundle, type TourSceneItem } from './content-adapter';
 import AudioPanel from './AudioPanel';
-import { uploadHeritageAsset } from './heritages/asset-client';
-import { adminApi, jsonBody } from './api';
-import { useRef } from 'react';
 import HotspotPanel from './HotspotPanel';
+import { uploadHeritageAsset } from './heritages/asset-client';
+import { adminApi, AdminApiError, jsonBody } from './api';
 import DraftPreviewPanel from './studio/DraftPreviewPanel';
 import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspector';
+import StudioCameraPanel from './studio/StudioCameraPanel';
+import StudioWaterPanel from './studio/StudioWaterPanel';
+import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewport';
+import { captureStudioPose, studioCameraIssues, type CameraEndpoint } from './studio/studio-editor';
 import styles from './studio/studio.module.css';
 
-type TopStudioModule = StudioInspectorTab | 'hotspots' | 'audio' | 'preview';
+type StudioModule = StudioInspectorTab | 'water' | 'hotspots' | 'audio' | 'preview';
+const modules: { id: StudioModule; label: string }[] = [
+  { id: 'camera_ab', label: 'Camera A → B' }, { id: 'camera_path', label: 'Camera Path' },
+  { id: 'environment', label: 'Môi trường' }, { id: 'water', label: 'Mặt nước' },
+  { id: 'explore', label: 'Vùng khám phá' }, { id: 'hotspots', label: 'Hotspot' },
+  { id: 'audio', label: 'Audio & Transcript' }, { id: 'preview', label: 'Bản đã lưu' },
+];
 
 export default function StudioPage() {
   const params = useParams<{ sceneId: string }>();
-  const searchParams = useSearchParams();
-  const router = useRouter();
   const sceneId = Number(params.sceneId);
-  const valid = Number.isSafeInteger(sceneId) && sceneId > 0 && sceneId <= 2147483647;
+  if (!Number.isSafeInteger(sceneId) || sceneId <= 0) return <section className={styles['panel-workspace']}>
+    <h1>Không tìm thấy phân cảnh</h1><p>ID phân cảnh không hợp lệ.</p><Link href="/admin/heritages">Về danh sách di sản</Link></section>;
+  return <StudioWorkspace key={sceneId} sceneId={sceneId} />;
+}
 
-  const initialTab = searchParams.get('tab');
-  const [activeModule, setActiveModule] = useState<TopStudioModule>(
-    initialTab === 'preview'
-      ? 'preview'
-      : initialTab === 'hotspots'
-        ? 'hotspots'
-        : initialTab === 'audio'
-          ? 'audio'
-          : 'camera_ab'
-  );
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const uploadController = useRef<AbortController | null>(null);
-  useEffect(() => () => uploadController.current?.abort(), []);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const captureAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => captureAbort.current?.abort(), [sceneId]);
-  const [audioBusy, setAudioBusy] = useState(false);
-  const [assetBusy, setAssetBusy] = useState(false);
-  const [savedMsg, setSavedMsg] = useState('');
-
+function StudioWorkspace({ sceneId }: { sceneId: number }) {
+  const router = useRouter();
+  const search = useSearchParams();
+  const [activeModule, setActiveModule] = useState<StudioModule>(() => modules.find(item => item.id === search.get('tab'))?.id ?? 'camera_ab');
   const [scene, setScene] = useState<TourSceneItem | null>(null);
   const [heritage, setHeritage] = useState<HeritageAdminItem | null>(null);
-  const [siblingScenes, setSiblingScenes] = useState<TourSceneItem[]>([]);
   const [bundle, setBundle] = useState<StudioSceneBundle | null>(null);
-  const [source, setSource] = useState<DataSourceMode>('api');
+  const [siblings, setSiblings] = useState<TourSceneItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [loadVersion, setLoadVersion] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [assetBusy, setAssetBusy] = useState(false);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [saveError, setSaveError] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
+  const [modelReady, setModelReady] = useState(false);
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const savedBundle = useRef<StudioSceneBundle | null>(null);
+  const viewport = useRef<StudioViewportHandle>(null);
+  const uploader = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  const busy = saving || assetBusy || audioBusy;
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; uploader.current?.abort(); }; }, []);
+  useEffect(() => {
+    let active = true;
+    setLoading(true); setLoadError('');
+    void (async () => {
+      const loaded = await loadStudioSceneBundle(sceneId);
+      const scenes = await listTourScenes(loaded.heritage.id);
+      if (!active) return;
+      setScene(loaded.scene); setHeritage(loaded.heritage); setBundle(loaded.bundle);
+      setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
+      savedBundle.current = structuredClone(loaded.bundle);
+      setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);
+    })().catch(error => {
+      if (active) { setLoadError(error instanceof Error ? error.message : 'Không tải được Studio.'); setLoading(false); }
+    });
+    return () => { active = false; };
+  }, [sceneId, loadVersion]);
 
   useEffect(() => {
-    if (!valid) return;
-    let active = true;
-    async function load() {
-      const result = await loadStudioSceneBundle(sceneId);
-      if (!active) return;
-      setScene(result.scene);
-      setHeritage(result.heritage);
-      setBundle(result.bundle);
-      setSource(result.source);
-      setDirty(false);
-      setSavedMsg('');
-      const siblings = await listTourScenes(result.heritage.id);
-      if (active) setSiblingScenes(siblings.items);
-    }
-    void load().catch(error => { if (active) setSavedMsg(error instanceof Error ? error.message : 'Studio could not be loaded.'); });
-    return () => {
-      active = false;
-    };
-  }, [sceneId, valid]);
-
-  function updateBundle(patch: Partial<StudioSceneBundle>) {
-    setBundle(prev => (prev ? { ...prev, ...patch } : prev));
-    setDirty(true);
-    setSavedMsg('');
-  }
-
-  async function uploadModel(file: File) {
-    if (dirty) { setSavedMsg('Save your scene edits before registering an asset.'); return; }
-    uploadController.current?.abort();
-    const controller = new AbortController(); uploadController.current = controller;
-    setAssetBusy(true);
-    try {
-      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => setSavedMsg(`Uploading model: ${percent}%`));
-      await adminApi(`/scenes/${sceneId}/model-assets`, { method: 'POST', ...jsonBody({ upload_id: uploaded.upload_id }), signal: controller.signal });
-      const loaded = await loadStudioSceneBundle(sceneId);
-      if (!controller.signal.aborted) { setBundle(loaded.bundle); setSavedMsg('Model registered. Select its GLB as the camera path when appropriate.'); }
-    } catch (error) { if (!controller.signal.aborted) setSavedMsg(error instanceof Error ? error.message : 'Model upload failed.'); }
-    finally { setAssetBusy(false); }
-  }
-
-  function captureStartCamera() {
-    if (!bundle || !iframeRef.current?.contentWindow) return;
-    captureAbort.current?.abort();
-    const controller = new AbortController(); captureAbort.current=controller;
-    const requestId=crypto.randomUUID();
-    const timer=setTimeout(() => { if (!controller.signal.aborted) setSavedMsg('The 3D scene is not ready to capture a camera pose.'); controller.abort(); },4000);
-    controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
-    window.addEventListener('message',(event:MessageEvent) => {
-      if (event.origin!==window.location.origin || event.source!==iframeRef.current?.contentWindow ||
-          event.data?.type!=='heritage-admin:camera-response' || event.data.requestId!==requestId || event.data.sceneId!==String(sceneId)) return;
-      controller.abort();
-      const pose=event.data.pose;
-      if (!pose || ![pose.position?.x,pose.position?.y,pose.position?.z,pose.target?.x,pose.target?.y,pose.target?.z,pose.fov].every(Number.isFinite)) {
-        setSavedMsg('Load a 3D model before capturing the camera.'); return;
+    function unload(event: BeforeUnloadEvent) { if (dirty || busy) { event.preventDefault(); event.returnValue = ''; } }
+    function navigate(event: MouseEvent) {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+      if (!link || link.target === '_blank' || link.origin !== location.origin || link.href === location.href || event.defaultPrevented) return;
+      if (busy || (dirty && !window.confirm('Phân cảnh còn thay đổi chưa lưu. Bạn muốn rời Studio và bỏ thay đổi?'))) {
+        event.preventDefault(); event.stopPropagation();
       }
-      updateBundle({camera:{...bundle.camera,start_pos:pose.position,start_target:pose.target,fov:pose.fov}});
-    },{signal:controller.signal});
-    iframeRef.current.contentWindow.postMessage({type:'heritage-admin:camera-request',requestId,sceneId:String(sceneId)},window.location.origin);
-  }
-
-  async function handleSaveStudio() {
-    if (!bundle || saving) return;
-    setSaving(true);
-    try {
-      await saveStudioSceneBundle(sceneId, bundle, {
-        instantMove: scene?.instant_move ?? false,
-        cameraPathUrl: scene?.camera_path_url ?? null,
-      });
-      const loaded = await loadStudioSceneBundle(sceneId);
-      setBundle(loaded.bundle);
-      setScene(loaded.scene);
-      setDirty(false);
-      setSavedMsg('Studio configuration saved to the database.');
-    } catch (error) {
-      setSavedMsg(error instanceof Error ? error.message : 'Save failed. Your edits remain open.');
-    } finally {
-      setSaving(false);
     }
+    window.addEventListener('beforeunload', unload);
+    document.addEventListener('click', navigate, true);
+    return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', navigate, true); };
+  }, [dirty, busy]);
+
+  function update(patch: Partial<StudioSceneBundle>) {
+    viewport.current?.stop();
+    setBundle(current => current ? { ...current, ...patch } : current);
+    setDirty(true); setMessage(''); setSaveError(false);
+  }
+  function reload() {
+    if (busy || (dirty && !window.confirm('Tải lại sẽ bỏ các thay đổi chưa lưu. Tiếp tục?'))) return;
+    viewport.current?.stop(); setLoadVersion(value => value + 1);
+  }
+  async function save() {
+    if (!bundle || !scene || busy || conflict) return;
+    const issues = studioCameraIssues(bundle.camera, scene.camera_path_url);
+    if (issues.length) { setSaveError(true); setMessage(issues.join(' ')); return; }
+    viewport.current?.stop(); setSaving(true); setSaveError(false); setMessage('');
+    let persisted = false;
+    try {
+      await saveStudioSceneBundle(sceneId, bundle, { instantMove: scene.instant_move, cameraPathUrl: scene.camera_path_url,
+        includeAudio: JSON.stringify(bundle.audioTracks) !== JSON.stringify(savedBundle.current?.audioTracks) });
+      persisted = true;
+      const loaded = await loadStudioSceneBundle(sceneId);
+      if (!mounted.current) return;
+      setBundle(loaded.bundle); setScene(loaded.scene); savedBundle.current = structuredClone(loaded.bundle);
+      setDirty(false); setMessage('Đã lưu phân cảnh vào database.');
+    } catch (error) {
+      if (!mounted.current) return;
+      setSaveError(true);
+      const stale = error instanceof AdminApiError && error.status === 409;
+      setConflict(stale || persisted);
+      setMessage(persisted ? 'Lệnh lưu đã thành công nhưng chưa tải lại được dữ liệu. Bản đang chỉnh vẫn được giữ; tải lại để xác nhận trước khi lưu tiếp.'
+        : stale ? 'Dữ liệu đã được thay đổi ở nơi khác. Bản đang chỉnh được giữ lại; tải lại sau khi đối chiếu để tránh ghi đè.'
+        : error instanceof Error ? error.message : 'Không lưu được. Các thay đổi vẫn được giữ trong editor.');
+    } finally { if (mounted.current) setSaving(false); }
+  }
+  async function uploadModel(file: File) {
+    if (dirty || busy) { setSaveError(true); setMessage('Lưu thay đổi phân cảnh trước khi tải model.'); return; }
+    uploader.current?.abort();
+    const controller = new AbortController(); uploader.current = controller;
+    setAssetBusy(true); setSaveError(false);
+    let registered = false;
+    try {
+      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Đang tải model: ${percent}%`); });
+      await adminApi(`/scenes/${sceneId}/model-assets`, { method: 'POST', ...jsonBody({ upload_id: uploaded.upload_id }), signal: controller.signal });
+      registered = true;
+      if (mounted.current) setPreviewVersion(version => version + 1);
+      const loaded = await loadStudioSceneBundle(sceneId);
+      if (!controller.signal.aborted && mounted.current) {
+        setBundle(loaded.bundle); savedBundle.current = structuredClone(loaded.bundle);
+        setMessage('Đã đăng ký model. File camera path cần có camera và animation GLB.');
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && mounted.current) {
+        setSaveError(true);
+        setMessage(registered ? 'Model đã đăng ký nhưng chưa tải lại được dữ liệu Studio. Tải lại để xác nhận.'
+          : error instanceof Error ? error.message : 'Tải model thất bại.');
+      }
+    } finally { if (mounted.current) setAssetBusy(false); }
   }
 
-  if (!valid) {
-    return (
-      <div className={styles['panel-workspace']}>
-        <div className={styles['warn-banner']}>Invalid scene identity.</div>
-      </div>
-    );
-  }
+  if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Đang mở 3D Studio</h1><p>Đang tải phân cảnh và cấu hình đã lưu…</p></section>;
+  if (loadError || !bundle || !scene || !heritage) return <section className={styles['workspace-state']} role="alert">
+    <span className={styles['state-eyebrow']}>3D STUDIO</span><h1>Chưa mở được phân cảnh</h1><p>{loadError || 'Không có dữ liệu phân cảnh.'}</p>
+    <div className={styles['asset-card-actions']}><button type="button" className={styles['btn']} onClick={() => setLoadVersion(value => value + 1)}>Thử lại</button><Link className={styles['btn']} href="/admin/heritages">Về danh sách di sản</Link></div></section>;
 
-  if (!scene || !heritage || !bundle) {
-    return (
-      <div className={styles['panel-workspace']}>
-        <div className={styles['card']}>Đang tải 3D Studio workspace…</div>
-      </div>
-    );
-  }
+  const settingsTab = activeModule === 'camera_path' || activeModule === 'environment' || activeModule === 'explore';
+  const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water';
+  const cameraIssues = studioCameraIssues(bundle.camera, scene.camera_path_url);
+  const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
+  const filename = (url: string | null | undefined) => url?.split('/').pop() || 'Chưa gán model';
 
-  const isInspectorModule =
-    activeModule === 'camera_ab' ||
-    activeModule === 'camera_path' ||
-    activeModule === 'environment' ||
-    activeModule === 'explore';
-
-  const iframeUrl = `/content/${encodeURIComponent(heritage.slug)}/s${scene.sequence + 1}?adminPreviewScene=${scene.id}`;
-
-  const moduleTitleMap: Record<TopStudioModule, string> = {
-    camera_ab: 'Camera A → B',
-    camera_path: 'Camera Path',
-    environment: 'Môi trường & Bầu trời',
-    explore: 'Explore Area',
-    hotspots: 'Hotspot Editor',
-    audio: 'Audio & Transcript · Cue Editor',
-    preview: 'Draft Preview',
-  };
-
-  return (
-    <div className={styles['studio']}>
-      {/* Top Action Bar (1705:9152) */}
-      <header className={styles['topbar']}>
-        <div className={styles['topbar-left']}>
-          <Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>
-            ← Chi tiết Tour
-          </Link>
-          <div>
-            <div className={styles['breadcrumb']}>
-              {heritage.title} / {scene.code} / 3D Studio
-              {source === 'mock' ? ' · Dữ liệu mẫu' : ''}
-            </div>
-            <h1 className={styles['title']}>
-              {scene.title} · {moduleTitleMap[activeModule]}
-            </h1>
-          </div>
-        </div>
-
-        <div className={styles['topbar-right']}>
-          {dirty ? (
-            <span className={styles['dirty-badge']}>Chưa lưu thay đổi</span>
-          ) : savedMsg ? (
-            <span className={styles['saved-badge']}>{savedMsg}</span>
-          ) : null}
-          <button
-            type="button"
-            className={styles['btn']}
-            onClick={() => setActiveModule(activeModule === 'preview' ? 'camera_ab' : 'preview')}
-          >
-            {activeModule === 'preview' ? 'Quay lại Studio' : 'Preview'}
-          </button>
-          <button
-            type="button"
-            className={`${styles['btn']} ${styles['btn-primary']}`}
-            disabled={saving || assetBusy || audioBusy}
-            onClick={() => void handleSaveStudio()}
-          >
-            Lưu phân cảnh
-          </button>
-        </div>
-      </header>
-
-      {/* Studio Module Switcher Tabs */}
-      <nav className={styles['module-tabs']} aria-label="Studio modules">
-        <div className={styles['tab-strip']}>
-          {(
-            [
-              ['camera_ab', '03 · Camera A → B'],
-              ['camera_path', '03 · Camera Path'],
-              ['environment', '03 · Môi trường & Bầu trời'],
-              ['explore', '03 · Explore Area'],
-              ['hotspots', `04 · Hotspot Editor (${bundle.hotspots.length})`],
-              ['audio', `05 · Audio & Transcript (${bundle.audioTracks[0]?.cues.length ?? 0})`],
-              ['preview', '06 · Draft Preview'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`${styles['tab-btn']} ${activeModule === key ? styles['tab-btn-active'] : ''}`}
-              onClick={() => setActiveModule(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      {/* Module Body */}
-      {isInspectorModule ? (
-        <div className={styles['studio-body']}>
-          {/* Left: Asset Tree (1705:9160) */}
-          <aside className={styles['asset-tree']}>
-            <div className={styles['tree-heading']}>
-              <span>PHÂN CẢNH</span>
-            </div>
-            <select
-              aria-label="Chuyển phân cảnh"
-              className={styles['scene-switcher']}
-              value={scene.id}
-              onChange={e => router.push(`/admin/studio/${e.target.value}`)}
-            >
-              {siblingScenes.map((s, idx) => (
-                <option key={s.id} value={s.id}>
-                  {String(idx + 1).padStart(2, '0')} · {s.title}
-                </option>
-              ))}
-            </select>
-
-            <div className={styles['tree-heading']}>
-              <span>3D ASSETS</span>
-              <span>4 nhóm</span>
-            </div>
-
-            <div className={styles['asset-card']}>
-              <div className={styles['asset-card-title']}>Exterior World Model</div>
-              <div className={styles['asset-card-file']}>
-                {heritage.exterior_model_url || 'Chưa gán mô hình'}
-              </div>
-              <div className={styles['asset-card-meta']}>Configured asset</div>
-              <div className={styles['asset-card-actions']}>
-                <button
-                  type="button"
-                  className={`${styles['btn']} ${styles['btn-xs']}`}
-                  onClick={() => setActiveModule('preview')}
-                >
-                  Xem
-                </button>
-                <button
-                  type="button"
-                  className={`${styles['btn']} ${styles['btn-xs']}`}
-                  onClick={() => setActiveModule('preview')}
-                >
-                  Ẩn
-                </button>
-              </div>
-            </div>
-
-            <div className={styles['asset-card']}>
-              <div className={styles['asset-card-title']}>Interior Model</div>
-              <div className={styles['asset-card-file']}>
-                {heritage.interior_model_url || 'Chưa gán mô hình'}
-              </div>
-              <div className={styles['asset-card-meta']}>Configured asset</div>
-            </div>
-
-            <div className={styles['asset-card']}>
-              <div className={styles['asset-card-title']}>Camera Path .glb</div>
-              <label>Upload scene model <input type="file" accept=".glb,.splat,.sog" disabled={assetBusy || saving || dirty}
-                onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
-              <select aria-label="Registered GLB camera path" className={styles['select']} value={scene.camera_path_url ?? ''}
-                onChange={event => { setScene({ ...scene, camera_path_url: event.target.value || null }); updateBundle({ camera: { ...bundle.camera, mode: event.target.value ? 'path' : 'ab' } }); }}>
-                <option value="">No camera path</option>
-                {bundle.models?.filter(model => model.format === 'glb').map(model => <option key={model.id} value={model.file_url}>{model.file_url.split('/').pop()}</option>)}
-              </select>
-              <div className={styles['asset-card-file']}>
-                {scene.camera_path_url || 'No camera path selected'}
-              </div>
-              <div className={styles['asset-card-meta']}>
-                {bundle.camera.keyframes.length} keyframes · 00:{String(bundle.camera.duration_sec).padStart(2, '0')}
-              </div>
-            </div>
-
-            <div className={styles['asset-card']}>
-              <div className={styles['asset-card-title']}>Scene Highlight Models</div>
-              <div className={styles['asset-card-file']}>{bundle.models?.map(model => model.file_url).join(', ') || 'No scene model registered'}</div>
-              <div className={styles['asset-card-meta']}>Configured asset</div>
-            </div>
-          </aside>
-
-          <section className={styles['viewport-col']}>
-            <div className={styles['viewport-toolbar']}><span>Saved 3D scene preview</span><span>{dirty ? 'Save to apply pending changes' : 'Database version'}</span></div>
-            <iframe ref={iframeRef} key={bundle.studio_signature} className={styles['viewport-iframe']} title={`3D scene: ${scene.title}`} src={iframeUrl} allow="autoplay; fullscreen" style={{ minHeight: 620 }} />
-          </section>
-
-          <StudioInspector
-            activeTab={activeModule}
-            onCaptureStart={captureStartCamera}
-            camera={bundle.camera}
-            environment={bundle.environment}
-            exploreArea={bundle.exploreArea}
-            onChangeCamera={camera => updateBundle({ camera })}
-            onChangeEnvironment={environment => updateBundle({ environment })}
-            onChangeExploreArea={exploreArea => updateBundle({ exploreArea })}
-          />
-        </div>
-      ) : activeModule === 'hotspots' ? (
-        <HotspotPanel
-          sceneId={scene.id}
-          hotspots={bundle.hotspots}
-          onChange={hotspots => updateBundle({ hotspots })}
-        />
-      ) : activeModule === 'audio' ? (
-        <AudioPanel
-          sceneId={scene.id}
-          heritageId={heritage.id}
-          tracks={bundle.audioTracks}
-          voices={bundle.voices}
-          onBusyChange={setAudioBusy}
-          onChange={audioTracks => updateBundle({ audioTracks })}
-        />
-      ) : (
-        <DraftPreviewPanel
-          heritage={heritage}
-          scene={scene}
-          hotspots={bundle.hotspots}
-          audioTracks={bundle.audioTracks}
-          onBackToEditor={() => setActiveModule('camera_ab')}
-        />
-      )}
-    </div>
-  );
+  return <div className={styles['studio']}>
+    <header className={styles['topbar']}>
+      <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Chi tiết Tour</Link>
+        <div><div className={styles['breadcrumb']}>{heritage.title} / {scene.code} / 3D Studio</div><h1 className={styles['title']}>{scene.title}</h1></div></div>
+      <div className={styles['topbar-right']}><span className={dirty ? styles['dirty-badge'] : styles['saved-badge']}>{dirty ? '● Chưa lưu thay đổi' : '✓ Đã đồng bộ'}</span>
+        <button type="button" className={styles['btn']} disabled={busy} onClick={reload}>Tải lại</button>
+        <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy || !dirty || conflict || cameraIssues.length > 0} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu phân cảnh'}</button></div>
+    </header>
+    <div className={styles['publication-note']}>Đang chỉnh cấu hình tour · Với di sản đã xuất bản, thay đổi có hiệu lực khi lưu.</div>
+    {message && <div role={saveError ? 'alert' : 'status'} className={`${styles['studio-message']} ${saveError ? styles['studio-message-error'] : ''}`}>{message}
+      {conflict && <button type="button" className={styles['btn']} onClick={reload}>Tải lại dữ liệu</button>}</div>}
+    {cameraIssues.length > 0 && <div className={styles['publication-note']} role="status">Chưa thể lưu: {cameraIssues[0]}</div>}
+    <nav className={styles['module-tabs']} aria-label="Công cụ 3D Studio"><div className={styles['tab-strip']}>{modules.map(item => <button key={item.id} type="button"
+      className={`${styles['tab-btn']} ${activeModule === item.id ? styles['tab-btn-active'] : ''}`} aria-pressed={activeModule === item.id} disabled={busy}
+      onClick={() => { viewport.current?.stop(); setActiveModule(item.id); }}>{item.label}</button>)}</div></nav>
+    {editing3D ? <div className={styles['studio-body']}>
+      <aside className={styles['asset-tree']} aria-label="Phân cảnh và tài nguyên">
+        <div className={styles['tree-heading']}><span>PHÂN CẢNH</span><span>{siblings.length}</span></div>
+        <select aria-label="Chuyển phân cảnh" className={styles['scene-switcher']} value={sceneId} disabled={busy}
+          onChange={event => { if (!dirty || window.confirm('Đổi phân cảnh và bỏ các thay đổi chưa lưu?')) router.push(`/admin/studio/${event.target.value}`); }}>
+          {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
+        <div className={styles['scene-list']}>{siblings.map(item => <Link key={item.id} href={`/admin/studio/${item.id}`} className={`${styles['scene-link']} ${item.id === sceneId ? styles['scene-link-active'] : ''}`} aria-current={item.id === sceneId ? 'page' : undefined}>
+          <span>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')}</span><span>{item.title}<small>{item.id === sceneId ? 'Đang chỉnh sửa' : 'Mở phân cảnh'}</small></span></Link>)}</div>
+        <div className={styles['tree-heading']}><span>TÀI NGUYÊN 3D</span></div>
+        {[{ label: 'Exterior · Ngoại thất', url: heritage.exterior_model_url }, { label: 'Interior · Nội thất', url: heritage.interior_model_url }].map(asset => <div key={asset.label} className={styles['asset-card']}>
+          <strong className={styles['asset-card-title']}>{asset.label}</strong><span className={styles['asset-card-file']} title={asset.url ?? undefined}>{filename(asset.url)}</span>
+          <span className={styles['asset-card-meta']}>{asset.url ? 'Đã gán tài nguyên' : 'Gán trong thông tin di sản'}</span></div>)}
+        <div className={styles['asset-card']}><strong className={styles['asset-card-title']}>Camera Path · GLB</strong>
+          <select aria-label="Registered GLB camera path" className={styles['select']} disabled={busy} value={scene.camera_path_url ?? ''} onChange={event => {
+            setScene({ ...scene, camera_path_url: event.target.value || null });
+            update({ camera: { ...bundle.camera, mode: event.target.value ? 'path' : 'ab' } });
+          }}><option value="">Dùng góc camera A → B</option>{bundle.models?.filter(model => model.format === 'glb').map(model => <option key={model.id} value={model.file_url}>{filename(model.file_url)}</option>)}</select>
+          <p className={styles['editor-note']}>GLB camera path phải chứa camera và animation.</p></div>
+        <div className={styles['asset-card']}><strong className={styles['asset-card-title']}>Model phân cảnh</strong>
+          {bundle.models?.length ? bundle.models.map(model => <span className={styles['asset-card-file']} key={model.id} title={model.file_url}>{filename(model.file_url)}</span>) : <span className={styles['asset-card-meta']}>Chưa có model riêng</span>}
+          <label className={styles['upload-label']}>+ Tải model<input aria-label="Tải model phân cảnh" type="file" accept=".glb,.splat,.sog" disabled={busy || dirty}
+            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
+          {dirty && <small>Lưu thay đổi trước khi tải model.</small>}</div>
+        <p className={styles['editor-note']}>1. Di chuyển camera<br />2. Lấy góc A và B<br />3. Phát preview<br />4. Lưu phân cảnh</p>
+      </aside>
+      <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
+        environment={bundle.environment} water={bundle.water ?? null} endpoint={endpoint} narrationUrl={narration} busy={busy}
+        onEndpoint={setEndpoint} onReadyChange={setModelReady}
+        onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
+      <fieldset className={styles['inspector-wrapper']} disabled={busy}>
+        {activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
+          onSelect={target => { setEndpoint(target); viewport.current?.show(target); }} onCapture={target => viewport.current?.capture(target)} onChange={camera => update({ camera })} />
+          : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
+          : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
+            onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
+      </fieldset>
+    </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
+      : activeModule === 'audio' ? <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
+        : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
+  </div>;
 }

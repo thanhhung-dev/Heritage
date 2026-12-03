@@ -98,11 +98,16 @@ export function parseSceneDraft(raw: string, heritageSlug: string, sceneKey: str
 export function sampleSceneDraft(draft: SceneDraft, seconds: number): EditorPose | null {
   if (!draft.start || !draft.end || !draft.useAB) return null;
   const t = Math.max(0, Math.min(1, seconds / draft.durationSeconds));
+  return interpolateEditorPose(draft.start, draft.end, t);
+}
+
+/** Shared absolute-time pose sampling for Dev and Admin authoring. */
+export function interpolateEditorPose(start: EditorPose, end: EditorPose, t: number): EditorPose {
   const lerp = (a: Vec3, b: Vec3): Vec3 => a.map((n, i) => n + (b[i] - n) * t) as Vec3;
   return {
-    position: lerp(draft.start.position, draft.end.position),
-    target: lerp(draft.start.target, draft.end.target),
-    up: lerp(draft.start.up, draft.end.up),
-    fov: draft.start.fov + (draft.end.fov - draft.start.fov) * t,
+    position: lerp(start.position, end.position),
+    target: lerp(start.target, end.target),
+    up: lerp(start.up, end.up),
+    fov: start.fov + (end.fov - start.fov) * t,
   };
 }
