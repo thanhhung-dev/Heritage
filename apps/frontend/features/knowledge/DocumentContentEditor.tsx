@@ -16,7 +16,7 @@ interface SourceContent {
 }
 const MAX_BYTES = 128 * 1024;
 
-export function DocumentContentEditor({ document, filename, object, onSaved }: { document?: DocumentRecord; filename: string; object?: KnowledgeObject; onSaved?: () => void }) {
+export function DocumentContentEditor({ document, filename, object, onSaved, navigateAfterSave = true }: { document?: DocumentRecord; filename: string; object?: KnowledgeObject; onSaved?: () => void; navigateAfterSave?: boolean }) {
   const { can } = useAdminAccess(), router = useRouter(), inputId = useId();
   const controller = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
@@ -54,7 +54,7 @@ export function DocumentContentEditor({ document, filename, object, onSaved }: {
         : (await saveR2Text(source.key, draft, source.etag)).key;
       setOpen(false);
       onSaved?.();
-      router.replace('/admin/documents/details?' + new URLSearchParams({ key }));
+      if (navigateAfterSave) router.replace('/admin/documents/details?' + new URLSearchParams({ key }));
     } catch (failure) {
       setError(failure instanceof ApiError && failure.status === 409
         ? 'This document changed while you were editing. Your draft is kept here; copy it before reloading the current source.'

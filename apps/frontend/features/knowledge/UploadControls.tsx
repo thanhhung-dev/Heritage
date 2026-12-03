@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { Upload } from 'antd';
+import { CloudUpload } from 'lucide-react';
 import { UPLOAD_ACCEPT } from "./file-policy";
-import { DesignIcon } from "./DesignIcon";
 import { useKnowledge } from "./KnowledgeProvider";
 import { formatEntryProgress, uploadPercent, uploadStateLabel, type UploadEntry } from "./upload-queue";
-import styles from "./knowledge.module.css";
+import styles from "./library-workspace.module.css";
 
 export { formatEntryProgress, uploadPercent, uploadStateLabel };
 
@@ -43,55 +44,21 @@ export function UploadDropzone({
   onAdded?: (count: number) => void;
 }) {
   const { queue } = useKnowledge();
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [dragging, setDragging] = useState(false);
-
-  function handleFiles(fileList: FileList | null) {
-    if (!queue || !fileList?.length || disabled) return;
-    const files = Array.from(fileList);
-    const errors = queue.add(files, folder);
-    onErrors?.(errors);
-    const addedCount = Math.max(0, files.length - errors.length);
-    if (addedCount > 0) onAdded?.(addedCount);
-  }
-
   return (
-    <div
-      className={`${styles.dropzone} ${dragging ? styles.dropzoneActive : ""} ${variant === "page" ? styles.dropzoneLarge : ""}`}
-      onDragOver={e => { e.preventDefault(); if (!disabled) setDragging(true); }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={e => {
-        e.preventDefault();
-        setDragging(false);
-        handleFiles(e.dataTransfer.files);
-      }}
-    >
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        accept={UPLOAD_ACCEPT}
-        disabled={disabled}
-        className={styles.srOnlyInput}
-        aria-label="Choose Markdown, text, or JSON files to upload"
-        onChange={e => {
-          handleFiles(e.target.files);
-          e.currentTarget.value = "";
-        }}
-      />
-      <DesignIcon name={variant === "page" ? "upload-page-CloudUpload" : "upload-modal-CloudUpload"} />
-      <p className={styles.dropzoneTitle}>Drag and drop documents here</p>
-      <p className={styles.dropzoneSubtitle}>
-        Select multiple Markdown (.md), TXT (.txt), or JSON (.json) files (up to 10 MiB each).
-      </p>
-      <button
-        type="button"
-        disabled={disabled}
-        className={`${styles.figmaBtn} ${variant === "page" ? styles.figmaBtnPrimary : ""}`}
-        onClick={() => inputRef.current?.click()}
-      >
-        {variant === "page" ? "Choose files" : "Browse files"}
-      </button>
+    <div className={styles.uploadDragger}>
+      <Upload.Dragger multiple accept={UPLOAD_ACCEPT} disabled={disabled || !queue} showUploadList={false} fileList={[]}
+        aria-label="Choose documents to upload" beforeUpload={(file, files) => {
+          // Ant calls beforeUpload for each member of a selection. Queue the batch once.
+          if (file === files[0] && queue && !disabled) {
+            const errors = queue.add(files, folder); onErrors?.(errors);
+            const added = Math.max(0, files.length - errors.length); if (added) onAdded?.(added);
+          }
+          return false; // Our authenticated R2 queue owns transfer, retry and cancellation.
+        }}>
+        <span className={styles.uploadIllustration}><CloudUpload size={27} /></span>
+        <p className={styles.dropTitle}>Drag files here or <span className={styles.dropLink}>{variant === 'page' ? 'choose files' : 'browse files'}</span></p>
+        <p className={styles.dropHint}>Markdown, TXT, JSON, HTML or PDF · Up to 25 MiB per file<br />Select several files to upload them together.</p>
+      </Upload.Dragger>
     </div>
   );
 }

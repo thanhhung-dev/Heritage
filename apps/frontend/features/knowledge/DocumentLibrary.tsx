@@ -140,8 +140,8 @@ export function DocumentLibrary() {
           {filtered && <Button type="link" size="small" onClick={() => { setFilters(initialFilters); setPage(1); }}>Clear filters</Button>}
         </div>}
         <div className={styles.itemsNote}><span>{currentFolder} · {entries.length} {entries.length === 1 ? 'item' : 'items'}{filtered ? ' matching' : ' loaded'}</span><span>Click a file to preview</span></div>
-        {indexing.error && <Alert className={styles.inlineAlert} type="warning" showIcon title="Review and ingestion status unavailable. Your R2 files are still accessible." />}
-        {listing.error && <Alert className={styles.inlineAlert} type="error" showIcon title="Could not load this folder" description={knowledgeError(listing.error)} action={<Button size="small" onClick={listing.refresh}>Try again</Button>} />}
+        {Boolean(indexing.error) && <Alert className={styles.inlineAlert} type="warning" showIcon title="Review and ingestion status unavailable. Your R2 files are still accessible." />}
+        {Boolean(listing.error) && <Alert className={styles.inlineAlert} type="error" showIcon title="Could not load this folder" description={knowledgeError(listing.error)} action={<Button size="small" onClick={listing.refresh}>Try again</Button>} />}
         {listing.loading ? <div className={styles.empty}><Skeleton active paragraph={{ rows: 5 }} /></div>
           : view === 'list' ? <Table<LibraryEntry> className={styles.table} rowKey="id" columns={columns} dataSource={visible} pagination={false} tableLayout="fixed" locale={{ emptyText: empty }}
             onRow={entry => ({ onClick: () => open(entry) })} />

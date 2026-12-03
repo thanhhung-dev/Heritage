@@ -49,7 +49,7 @@ export function LibraryPreviewDrawer({ file, document, close, onDelete, onSaved 
     <div className={styles.previewBody}>
       <div className={styles.previewActions}>
         <Button type="primary" icon={<Download size={15} />} onClick={() => void download()} disabled={!can('knowledge.read', 'storage.read')}>Download</Button>
-        {current && <><DocumentContentEditor document={document} object={current} filename={current.name} onSaved={() => { setAttempt(value => value + 1); onSaved(); }} />
+        {current && <><DocumentContentEditor document={document} object={current} filename={current.name} navigateAfterSave={Boolean(document)} onSaved={() => { setAttempt(value => value + 1); onSaved(); }} />
           <DocumentReplacement document={document} file={current} onSaved={() => { setAttempt(value => value + 1); onSaved(); }} /></>}
       </div>
       {error && <Alert type="error" showIcon title="Could not load file" description={error} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>Retry</Button>} />}

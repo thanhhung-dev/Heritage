@@ -27,7 +27,7 @@ export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSele
       try {
         const page = await readKnowledgePage(knowledgeApi, folder, more ? previous?.nextContinuationToken ?? undefined : undefined, controller.signal);
         if (!controller.signal.aborted) remember(more && previous ? appendKnowledgePage(previous, page) : page);
-      } catch (failure) { if (!isAborted(failure) && !controller.signal.aborted) setError(knowledgeError(failure)); }
+      } catch (failure) { if (!isAborted(failure) && !controller.signal.aborted) { setError(knowledgeError(failure)); throw failure; } }
       finally { controllers.current.delete(controller); pending.current.delete(folder); if (!controller.signal.aborted) setBusy(null); }
     })();
     pending.current.set(folder, request); return request;
@@ -35,14 +35,14 @@ export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSele
   useEffect(() => {
     const ancestors = [root, ...breadcrumbParts(root, prefix).map(part => part.prefix)];
     setExpanded(previous => Array.from(new Set([...previous, ...ancestors.map(nodeKey)])));
-    for (const folder of ancestors) void load(folder);
+    for (const folder of ancestors) void load(folder)?.catch(() => {});
   }, [prefix, root]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function branch(folder: string, title: string, depth = 0): TreeDataNode {
     const page = folderPages[folder];
     const children: TreeDataNode[] | undefined = page ? page.folders.map(child => branch(child.prefix, child.name, depth + 1)) : undefined;
     if (page?.nextContinuationToken) children?.push({ key: 'more:' + folder, selectable: false, isLeaf: true,
-      title: <Button type="link" size="small" loading={busy === folder} onClick={event => { event.stopPropagation(); void load(folder, true); }}>Load more folders</Button> });
+      title: <Button type="link" size="small" loading={busy === folder} onClick={event => { event.stopPropagation(); void load(folder, true).catch(() => {}); }}>Load more folders</Button> });
     const open = expanded.includes(nodeKey(folder));
     return { key: nodeKey(folder), title: <Tooltip title={title} placement="right"><span className={styles.treeTitle}>{title}</span></Tooltip>,
       icon: folder === root ? <Database size={15} /> : open ? <FolderOpen size={15} /> : <Folder size={15} />,
@@ -66,7 +66,7 @@ export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSele
         loadData={node => load(String(node.key).slice('folder:'.length))}
         onSelect={keys => { const key = String(keys[0] ?? ''); if (key.startsWith('folder:')) onSelect(key.slice('folder:'.length)); }} />
     </div>
-    {error && <Alert type="error" showIcon title="Could not load folders" description={error} action={<Button size="small" onClick={() => void load(prefix)}>Retry</Button>} />}
+    {error && <Alert type="error" showIcon title="Could not load folders" description={error} action={<Button size="small" onClick={() => void load(prefix).catch(() => {})}>Retry</Button>} />}
     <p className={styles.treeNote}>Browse folders in your knowledge library. Changes are saved to R2.</p>
   </div>;
 }
