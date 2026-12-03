@@ -1,73 +1,84 @@
-"use client";
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Form, Input, Modal, Typography } from 'antd';
+import { FolderPlus, Trash2 } from 'lucide-react';
+import { ApiError } from '@/lib/api';
+import { changeR2Folder, knowledgeApi, knowledgeError } from '@/services/knowledge.service';
+import type { KnowledgeFile, KnowledgeFolder } from './types';
+import styles from './library-workspace.module.css';
 
-import { useEffect, useRef, useState } from "react";
-import { Button, Input, Modal } from "antd";
-import { ApiError } from "../../lib/api";
-import { changeR2Folder, knowledgeApi, knowledgeError } from "../../services/knowledge.service";
-import type { KnowledgeFile, KnowledgeFolder } from "./types";
-import styles from "./knowledge.module.css";
+const folderRules = [{ required: true, whitespace: true, message: 'Enter a folder name.' }, {
+  validator: async (_: unknown, name: string) => {
+    if (!name) return;
+    if (name !== name.trim() || name !== name.normalize('NFC') || ['.', '..'].includes(name)
+      || /[/\\\p{Cc}]/u.test(name) || new TextEncoder().encode(name).length > 255) {
+      throw new Error('Use a name up to 255 UTF-8 bytes, without slashes, control characters or surrounding spaces.');
+    }
+  },
+}];
 
 export function CreateFolderDialog({ prefix, open, close, created }: { prefix: string; open: boolean; close: () => void; created: () => void }) {
-  const [name, setName] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  useEffect(() => { if (open) { setName(""); setError(""); } }, [open, prefix]);
-  async function submit() {
-    if (lock.current) return;
-    if (!name.trim()) { setError("Enter a folder name."); return; }
-    lock.current = true; setBusy(true); setError("");
-    try { await knowledgeApi.createFolder(prefix, name); setName(""); created(); close(); }
-    catch (e) { setError(knowledgeError(e)); }
+  const [form] = Form.useForm<{ name: string }>();
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false); const lock = useRef(false);
+  useEffect(() => { if (open) { form.resetFields(); setError(''); } }, [open, prefix, form]);
+  async function submit({ name }: { name: string }) {
+    if (lock.current) return; lock.current = true; setBusy(true); setError('');
+    try { await knowledgeApi.createFolder(prefix, name); created(); close(); }
+    catch (failure) { setError(knowledgeError(failure)); }
     finally { lock.current = false; setBusy(false); }
   }
-  return <Modal title="Create folder" open={open} onCancel={() => { if (!busy) close(); }} footer={null} className={styles.dialog} destroyOnHidden maskClosable={!busy} closable={!busy}>
-    <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <p className={styles.dialogDescription}>Create a logical folder in {prefix || "the library root"}.</p>
-      <label htmlFor="knowledge-folder-name">Folder name</label>
-      <Input autoFocus id="knowledge-folder-name" value={name} onChange={e => setName(e.target.value)} disabled={busy} maxLength={255} />
-      {error && <p className={styles.formError} role="alert">{error}</p>}
-      <div className={styles.dialogFooter}><Button disabled={busy} onClick={close}>Cancel</Button><Button type="primary" htmlType="submit" loading={busy}>Create folder</Button></div>
-    </form>
+  return <Modal title="Create folder" open={open} onCancel={() => { if (!busy) close(); }} onOk={() => form.submit()} okText="Create folder"
+    confirmLoading={busy} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }} destroyOnHidden className={styles.uploadModal}>
+    <div className={styles.uploadBody}>
+      <div className={styles.destination}><FolderPlus size={21} color="#b98932" /><div className={styles.destinationText}><span>LOCATION</span><strong>{prefix || 'All documents /'}</strong></div></div>
+      <Form form={form} layout="vertical" onFinish={values => void submit(values)} disabled={busy} requiredMark={false}>
+        <Form.Item name="name" label="Folder name" rules={folderRules}><Input id="knowledge-folder-name" autoFocus placeholder="e.g. Conservation reports" autoComplete="off" /></Form.Item>
+      </Form>
+      {error && <Alert type="error" showIcon title={error} />}
+    </div>
   </Modal>;
 }
 
 export function DeleteFileDialog({ file, close, deleted }: { file: KnowledgeFile | null; close: () => void; deleted: () => void }) {
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const lock = useRef(false);
-  useEffect(() => { setError(""); }, [file?.key]);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''); const lock = useRef(false);
+  useEffect(() => { setError(''); }, [file?.key]);
   async function remove() {
-    if (!file || lock.current) return;
-    lock.current = true; setBusy(true); setError("");
+    if (!file || lock.current) return; lock.current = true; setBusy(true); setError('');
     try { await knowledgeApi.deleteObject(file.key); deleted(); close(); }
-    catch (e) {
-      if (e instanceof ApiError && e.status === 404) { deleted(); close(); }
-      else setError(knowledgeError(e));
-    } finally { lock.current = false; setBusy(false); }
+    catch (failure) { if (failure instanceof ApiError && failure.status === 404) { deleted(); close(); } else setError(knowledgeError(failure)); }
+    finally { lock.current = false; setBusy(false); }
   }
-  return <Modal title="Delete this file?" open={Boolean(file)} onCancel={() => { if (!busy) close(); }} footer={null} className={styles.dialog} destroyOnHidden maskClosable={!busy} closable={!busy}>
-    <p className={styles.dialogDescription}>Delete only this original file from R2. This cannot be undone.</p>
-    <strong>{file?.name}</strong><code className={styles.exactKey}>{file?.key}</code>
-    <p className={styles.muted}>Other files and folders will be kept.</p>
-    {error && <p className={styles.formError} role="alert">{error}</p>}
-    <div className={styles.dialogFooter}><Button disabled={busy} onClick={close}>Cancel</Button><Button danger type="primary" loading={busy} onClick={() => void remove()}>Delete file</Button></div>
+  return <Modal title="Delete this file?" open={Boolean(file)} onCancel={() => { if (!busy) close(); }} onOk={() => void remove()}
+    okText="Delete file" confirmLoading={busy} okButtonProps={{ danger: true, icon: <Trash2 size={15} /> }} cancelButtonProps={{ disabled: busy }}
+    destroyOnHidden maskClosable={!busy} closable={!busy} keyboard={!busy} className={styles.uploadModal}>
+    <div className={styles.uploadBody}>
+      <Alert type="warning" showIcon title="This action cannot be undone" description="Only the selected original file will be deleted. Other files and folders will stay in your library." />
+      <div><Typography.Text strong>{file?.name}</Typography.Text><p className={styles.previewPath}>{file?.key}</p></div>
+      {error && <Alert type="error" showIcon title={error} />}
+    </div>
   </Modal>;
 }
 
 export function ManageFolderDialog({ folder, mode, close, saved }: { folder: KnowledgeFolder | null; mode: 'rename' | 'delete'; close: () => void; saved: () => void }) {
-  const [name, setName] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  useEffect(() => { setName(folder?.name ?? ''); setError(''); }, [folder]);
-  async function submit() {
-    if (!folder || lock.current) return;
-    lock.current = true; setBusy(true); setError('');
+  const [form] = Form.useForm<{ name: string }>();
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false); const lock = useRef(false);
+  useEffect(() => { if (folder) { form.setFieldsValue({ name: folder.name }); setError(''); } }, [folder, form]);
+  async function submit(name?: string) {
+    if (!folder || lock.current) return; lock.current = true; setBusy(true); setError('');
     try { await changeR2Folder(folder.prefix, mode === 'rename' ? name : undefined); saved(); close(); }
     catch (failure) { setError(knowledgeError(failure)); }
     finally { lock.current = false; setBusy(false); }
   }
   return <Modal title={mode === 'rename' ? 'Rename folder' : 'Delete folder?'} open={Boolean(folder)} onCancel={() => { if (!busy) close(); }}
-    onOk={() => void submit()} confirmLoading={busy} okText={mode === 'rename' ? 'Rename folder' : 'Delete folder'}
-    okButtonProps={{ danger: mode === 'delete', disabled: mode === 'rename' && !name.trim() }} closable={!busy} maskClosable={!busy} cancelButtonProps={{ disabled: busy }}>
-    <p>Only empty folders can be renamed or deleted. Move or remove their files first.</p>
-    <code className={styles.exactKey}>{folder?.prefix}</code>
-    {mode === 'rename' && <><label htmlFor="rename-r2-folder">Folder name</label><Input id="rename-r2-folder" value={name} onChange={event => setName(event.target.value)} disabled={busy} /></>}
-    {error && <p className={styles.formError} role="alert">{error}</p>}
+    onOk={() => { if (mode === 'rename') form.submit(); else void submit(); }} confirmLoading={busy} okText={mode === 'rename' ? 'Rename folder' : 'Delete folder'}
+    okButtonProps={{ danger: mode === 'delete' }} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }} destroyOnHidden className={styles.uploadModal}>
+    <div className={styles.uploadBody}>
+      <Alert type={mode === 'delete' ? 'warning' : 'info'} showIcon title="Only empty folders can be changed" description="Move or remove their files first. Populated folders and the bucket root are protected." />
+      <Typography.Text code className={styles.previewPath}>{folder?.prefix}</Typography.Text>
+      {mode === 'rename' && <Form form={form} layout="vertical" onFinish={({ name }) => void submit(name)} disabled={busy} requiredMark={false}>
+        <Form.Item name="name" label="Folder name" rules={folderRules}><Input id="rename-r2-folder" autoFocus autoComplete="off" /></Form.Item>
+      </Form>}
+      {error && <Alert type="error" showIcon title={error} />}
+    </div>
   </Modal>;
 }
