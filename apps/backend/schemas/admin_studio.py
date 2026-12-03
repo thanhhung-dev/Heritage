@@ -31,6 +31,13 @@ class Hotspot(AdminWrite):
         return safe_asset_reference(value) if value else value
 
 
+class StudioNarrative(AdminWrite):
+    title: str = Field(min_length=1, max_length=250, pattern=r'^\S(?:.*\S)?$')
+    description: str = Field(default='', max_length=20000)
+    use_interior_model: bool = False
+    use_ambient_audio_alt: bool = False
+
+
 class StudioWrite(AdminWrite):
     expected_signature: str = Field(pattern=r'^[a-f0-9]{64}$')
     camera: StudioCamera
@@ -41,6 +48,7 @@ class StudioWrite(AdminWrite):
     instant_move: bool = False
     audio: AudioBatchWrite | None = None
     water: SceneWater | None = None
+    narrative: StudioNarrative | None = None
 
     @field_validator('camera_path_url')
     @classmethod
@@ -61,6 +69,8 @@ class StudioSceneOut(BaseModel):
     description: str | None
     instant_move: bool
     camera_path_url: str | None
+    use_interior_model: bool = False
+    use_ambient_audio_alt: bool = False
 
 
 class StudioState(BaseModel):

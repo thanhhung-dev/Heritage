@@ -134,7 +134,8 @@ class StudioService(SceneConfigService):
                 'sort_order':row.sort_order,'visible':extra.get('visible',True),'signature':f'hs-{row.id}'})
         heritage = await self.db.get(Heritage, scene.heritage_id)
         return {'scene': {'id':scene.id,'heritage_id':scene.heritage_id,'sequence':scene.sequence,'title':scene.title,
-                'description':scene.description,'instant_move':scene.instant_move,'camera_path_url':config.camera.path_url},
+                'description':scene.description,'instant_move':scene.instant_move,'camera_path_url':config.camera.path_url,
+                'use_interior_model':scene.use_interior_model,'use_ambient_audio_alt':scene.use_ambient_audio_alt},
             'heritage': (await HeritageAdminService(self.db, self.actor_id).output(heritage)).model_dump(mode='json'),
             'signature': await self.signature(scene,workspace,interactives,highlights),
             'camera':camera,'environment':environment,'exploreArea':explore,'hotspots':hotspots,
