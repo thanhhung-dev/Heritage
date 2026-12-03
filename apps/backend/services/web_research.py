@@ -9,9 +9,10 @@ import math
 import os
 import re
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
+from ipaddress import ip_address
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -26,10 +27,7 @@ from apps.backend.core.llm import llama_abort_scope
 from apps.backend.services.tour_scope import normalized, referenced_areas
 
 log = logging.getLogger(__name__)
-DEFAULT_DOMAINS = (
-    "whc.unesco.org", "hueworldheritage.org.vn", "vi.wikipedia.org",
-    "baotangcungdinh.vn", "baotanglichsu.vn", "huetourism.gov.vn",
-)
+DEFAULT_DOMAINS: tuple[str, ...] = ()
 _API = "https://api.tavily.com"
 _CACHE: OrderedDict[tuple, tuple[float, tuple["WebEvidence", ...]]] = OrderedDict()
 CACHE_TTL = 3600
@@ -172,8 +170,22 @@ def _allowed_url(value: str, domains: tuple[str, ...]) -> str | None:
     try:
         url = urlsplit(value)
         host = (url.hostname or "").lower()
-        if (url.scheme != "https" or url.username or url.password or url.port not in (None, 443)
-                or not any(host == domain or host.endswith("." + domain) for domain in domains)):
+        if (url.scheme != "https" or not host or url.username or url.password
+                or url.port not in (None, 443)):
+            return None
+        try:
+            if not ip_address(host).is_global:
+                return None
+        except ValueError:
+            public_host = host.rstrip('.')
+            labels = public_host.split('.')
+            if (len(labels) < 2 or len(public_host) > 253
+                    or public_host.endswith(('.localhost', '.local', '.internal'))
+                    or not re.fullmatch(r'[a-z][a-z0-9-]*', labels[-1])
+                    or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+                           for label in labels)):
+                return None
+        if domains and not any(host == domain or host.endswith("." + domain) for domain in domains):
             return None
         return urlunsplit((url.scheme, url.netloc.lower(), url.path, url.query, ""))
     except (ValueError, TypeError):
@@ -237,62 +249,107 @@ def _relevant_excerpt(text: str, queries: list[str], budget: int = 1100) -> str:
 
 
 async def _lookup(queries, *, area_id, names, focus, domains, api_key) -> ResearchResult:
+    counts = Counter(dict.fromkeys((
+        'search_results', 'search_failures', 'url_rejected', 'subject_rejected',
+        'invalid_fields', 'extract_results', 'short_content', 'excerpt_empty', 'excerpts',
+    ), 0))
+
+    def finish(reason: str, status: str, evidence=()) -> ResearchResult:
+        log.info('web_lookup_result reason=%s status=%s %s', reason, status,
+                 ' '.join(f'{key}={value}' for key, value in counts.items()))
+        return ResearchResult(tuple(evidence), status)
+
     async with httpx.AsyncClient(timeout=8.0) as client:
         async def search(query):
             response = await client.post(_API + "/search", headers={"Authorization": f"Bearer {api_key}"}, json={
                 "query": query, "search_depth": "basic", "max_results": 4,
-                "include_domains": list(domains), "include_answer": False,
+                **({"include_domains": list(domains)} if domains else {}), "include_answer": False,
                 "include_raw_content": False,
             })
             response.raise_for_status()
             payload = response.json()
-            return payload.get("results", []) if isinstance(payload, dict) else []
+            if not isinstance(payload, dict) or not isinstance(payload.get('results'), list):
+                raise TypeError('Invalid web search response')
+            return payload['results']
 
         batches = await asyncio.gather(*(search(query) for query in queries), return_exceptions=True)
         candidates = {}
         for batch in batches:
             if isinstance(batch, BaseException):
+                counts['search_failures'] += 1
                 status = batch.response.status_code if isinstance(batch, httpx.HTTPStatusError) else None
                 log.warning("web_search_request_failed error_type=%s status=%s", type(batch).__name__, status)
                 continue
             for row in batch:
+                counts['search_results'] += 1
                 if not isinstance(row, dict):
+                    counts['invalid_fields'] += 1
                     continue
                 url = _allowed_url(row.get("url", ""), domains)
+                if not url:
+                    counts['url_rejected'] += 1
+                    continue
                 title = row.get("title", "")
                 content = row.get("content", "")
                 if not isinstance(title, str) or not isinstance(content, str):
+                    counts['invalid_fields'] += 1
                     continue
                 blob = title + " " + content
-                if url and (not names or _mentions(blob, names)) and (not focus or _mentions(blob, (focus,))):
-                    candidates.setdefault(url, title[:200])
+                if (names and not _mentions(blob, names)) or (focus and not _mentions(blob, (focus,))):
+                    counts['subject_rejected'] += 1
+                    continue
+                candidates.setdefault(url, title[:200])
         urls = list(candidates)[:3]
+        counts['candidates'] = len(candidates)
+        counts['extract_requested'] = len(urls)
         if not urls:
-            status = "unavailable" if all(isinstance(b, BaseException) for b in batches) else "not_found"
-            return ResearchResult(status=status)
-        response = await client.post(_API + "/extract", headers={"Authorization": f"Bearer {api_key}"}, json={
-            "urls": urls, "extract_depth": "basic", "format": "text",
-        })
-        response.raise_for_status()
-        payload = response.json()
+            if batches and counts['search_failures'] == len(batches):
+                return finish('search_unavailable', 'unavailable')
+            return finish('search_filtered' if counts['search_results'] else 'search_empty', 'not_found')
+        try:
+            response = await client.post(_API + "/extract", headers={"Authorization": f"Bearer {api_key}"}, json={
+                "urls": urls, "extract_depth": "basic", "format": "text",
+            })
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get('results'), list):
+                raise TypeError('Invalid web extract response')
+        except (httpx.HTTPError, ValueError, TypeError):
+            finish('extract_unavailable', 'unavailable')
+            raise
         evidence = []
-        for row in payload.get("results", []) if isinstance(payload, dict) else []:
+        failed = payload.get('failed_results', [])
+        counts['extract_failures'] = len(failed) if isinstance(failed, list) else 0
+        for row in payload['results']:
+            counts['extract_results'] += 1
             if not isinstance(row, dict):
+                counts['invalid_fields'] += 1
                 continue
             url = _allowed_url(row.get("url", ""), domains)
             text = row.get("raw_content", "")
-            if url not in candidates or not isinstance(text, str) or len(text.strip()) < 40:
+            if url not in candidates:
+                counts['url_rejected'] += 1
+                continue
+            if not isinstance(text, str):
+                counts['invalid_fields'] += 1
+                continue
+            if len(text.strip()) < 40:
+                counts['short_content'] += 1
                 continue
             if (names and not _mentions(text, names)) or (focus and not _mentions(text, (focus,))):
+                counts['subject_rejected'] += 1
                 continue
             excerpt = _relevant_excerpt(text, queries)
             if not excerpt:
+                counts['excerpt_empty'] += 1
                 continue
             evidence.append(WebEvidence("WEB-" + hashlib.sha256(url.encode()).hexdigest()[:20],
                                         excerpt, candidates[url], url, area_id))
             if len(evidence) == 3:
                 break
-        return ResearchResult(tuple(evidence), "available" if evidence else "not_found")
+        counts['excerpts'] = len(evidence)
+        reason = 'available' if evidence else ('extract_filtered' if counts['extract_results'] else 'extract_empty')
+        return finish(reason, 'available' if evidence else 'not_found', evidence)
 
 
 _PURE_CHITCHAT_RE = re.compile(
@@ -418,7 +475,11 @@ async def assess_web_evidence(
 
     try:
         async with llama_abort_scope():
-            return await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
+            retained = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
+        log.info('web_evidence_grading before=%d after=%d rejected=%d reason=%s',
+                 len(evidence), len(retained), len(evidence) - len(retained),
+                 'grader_retained' if retained else 'grader_rejected_all')
+        return retained
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
         return ()
@@ -438,8 +499,6 @@ async def research_heritage(
     domains = tuple(domain.strip().lower() for domain in os.environ.get(
         "WEB_RESEARCH_DOMAINS", ",".join(DEFAULT_DOMAINS),
     ).split(",") if domain.strip())
-    if not domains:
-        return ResearchResult(status="unavailable")
     focus_name = _short_focus(focus) if focus else ""
     hash_input = context[:4800] + ("\n--residual--\n" + residual_context[:4800] if residual_context else "")
     context_key = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()
@@ -481,9 +540,13 @@ async def research_heritage(
                 coverage.resolved_question or question, result.evidence, area_title=area_title,
                 generate=generate, generation_details=generation_details,
             )
+            log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
+                     len(result.evidence), len(retained), len(result.evidence) - len(retained),
+                     'web_evidence_retained' if retained else 'no_web_evidence_retained')
             result = ResearchResult(retained, "available" if retained else "not_found")
-        log.info("web_research_result coverage=%s status=%s sources=%d",
-                 coverage.coverage, result.status, len(result.evidence))
+        log.info("web_research_result coverage=%s assessment_mode=%s status=%s sources=%d",
+                 coverage.coverage, 'provided' if assessment is not None else 'model',
+                 result.status, len(result.evidence))
         if result.evidence:
             _CACHE[key] = (time.monotonic() + CACHE_TTL, result.evidence)
             _CACHE.move_to_end(key)
@@ -495,6 +558,6 @@ async def research_heritage(
         if on_status and assessment is None:
             on_status("analyzing")
         return await asyncio.wait_for(run(), timeout=35.0)
-    except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError):
-        log.warning("Web research unavailable")
+    except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        log.warning("web_research_unavailable error_type=%s", type(error).__name__)
         return ResearchResult(status="unavailable")

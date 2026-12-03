@@ -82,6 +82,8 @@ class PublicWebUrlTests(unittest.TestCase):
                     'https://user:password@example.org', 'https://example.org:8080/a',
                     'https://localhost/a', 'https://service.local/a', 'https://service.internal/a',
                     'https://127.0.0.1/a', 'https://10.0.0.1/a', 'https://169.254.169.254/a',
-                    'https://[::1]/a', 'https://[fc00::1]/a'):
+                    'https://[::1]/a', 'https://[fc00::1]/a', 'https://127.1/a',
+                    'https://127.0.0.01/a', 'https://0x7f.0.0.1/a', 'https://example..org/a',
+                    'https://-bad.example.org/a', 'https://bad-.example.org/a'):
             with self.subTest(url=url):
                 self.assertIsNone(web._allowed_url(url, ()))

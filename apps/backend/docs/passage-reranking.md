@@ -132,6 +132,7 @@ identifies invalid, truncated or unavailable grading rather than a relevance ver
 `assessment_mode=provided` in `web_research_result` means `coverage` came from the
 caller, not an independent coverage assessment.
 
-These diagnostics preserve the allowed domains, subject checks, excerpt limits and
-citation requirements. Reranking can promote an answer-bearing candidate but cannot
+These diagnostics preserve subject checks, excerpt limits and citation requirements.
+Web research searches all public domains by default; `WEB_RESEARCH_DOMAINS` can
+optionally restrict domains. See [Web research](web-research.md). Reranking can promote an answer-bearing candidate but cannot
 supply a missing fact or guarantee that Tavily returns an acceptable source.
