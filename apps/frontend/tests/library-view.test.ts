@@ -13,6 +13,8 @@ test('library search matches Vietnamese accents and preserves actual R2 keys', (
   assert.equal(result.length, 1); assert.equal(result[0].id, 'file:knowledge/Di sản Huế.md');
   assert.equal(libraryEntries(page, [], { ...filters, search: 'tai lieu' })[0].kind, 'folder');
   assert.equal(libraryEntries(page, [], { ...filters, search: 'missing' }).length, 0);
+  const temples = { ...page, folders: [{ name: 'Đền Trần', prefix: 'knowledge/Đền Trần/' }] };
+  assert.equal(libraryEntries(temples, [], { ...filters, search: 'den tran' })[0].name, 'Đền Trần');
 });
 test('filters apply to loaded immediate children and folders remain first when sorting files', () => {
   assert.deepEqual(libraryEntries(page, [doc], { ...filters, sort: 'updated' }).map(entry => entry.name), ['tài liệu', 'inventory.json', 'Di sản Huế.md']);

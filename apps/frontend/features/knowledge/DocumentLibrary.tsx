@@ -75,14 +75,17 @@ export function DocumentLibrary() {
       <span className={styles.muted}>{entry.document.status === 'uploaded' ? 'Ready for ingestion' : entry.document.status}</span>
     </div>;
   }
+  const fileColumns: TableColumnsType<LibraryEntry> = listing.page?.files.length && filters.kind !== 'folder' ? [
+    { title: 'Size', key: 'size', width: 90, responsive: ['md'], render: (_, entry) => entry.kind === 'file' ? formatFileSize(entry.file.size) : <span className={styles.muted}>—</span> },
+    { title: 'Modified (UTC)', key: 'modified', width: 156, responsive: ['lg'], render: (_, entry) => entry.kind === 'file' ? <span className={styles.muted}>{libraryDate(entry.file.lastModified)}</span> : <span className={styles.muted}>—</span> },
+    { title: 'Status', key: 'status', width: 146, responsive: ['xl'], render: (_, entry) => status(entry) },
+  ] : [];
   const columns: TableColumnsType<LibraryEntry> = [
     { title: 'Name', key: 'name', ellipsis: true, render: (_, entry) => <div className={styles.identity}>{entryIcon(entry)}<div className={styles.entryText}>
       <Tooltip title={entry.name} placement="topLeft"><button type="button" className={styles.name} onClick={event => { event.stopPropagation(); open(entry); }}>{entry.name}</button></Tooltip>
       <div className={styles.subtext}>{entry.kind === 'folder' ? 'Folder' : `${libraryFileFormat(entry.name)} document · ${formatFileSize(entry.file.size)}`}</div>
     </div></div> },
-    { title: 'Size', key: 'size', width: 90, responsive: ['md'], render: (_, entry) => entry.kind === 'file' ? formatFileSize(entry.file.size) : <span className={styles.muted}>—</span> },
-    { title: 'Modified (UTC)', key: 'modified', width: 156, responsive: ['lg'], render: (_, entry) => entry.kind === 'file' ? <span className={styles.muted}>{libraryDate(entry.file.lastModified)}</span> : <span className={styles.muted}>—</span> },
-    ...(listing.page?.files.length ? [{ title: 'Status', key: 'status', width: 146, responsive: ['xl'] as ('xl')[], render: (_: unknown, entry: LibraryEntry) => status(entry) }] : []),
+    ...fileColumns,
     { title: '', key: 'actions', width: 48, render: (_, entry) => actions(entry) },
   ];
   const empty = <div className={styles.empty}><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<>
@@ -127,7 +130,7 @@ export function DocumentLibrary() {
           <Input ref={searchInput} className={styles.search} prefix={<Search size={15} color="#98a2b3" />} allowClear aria-label="Search this folder" placeholder="Search this folder…" value={filters.search} onChange={event => update({ search: event.target.value })} />
           <Button icon={<SlidersHorizontal size={15} />} aria-expanded={showFilters} onClick={() => setShowFilters(value => !value)} type={showFilters ? 'primary' : 'default'} ghost={showFilters}>Filters{filters.review !== 'all' || filters.ingestion !== 'all' ? ' •' : ''}</Button>
           <span className={styles.spacer} />
-          <Segmented aria-label="View mode" value={view} options={[{ value: 'list', icon: <List size={16} />, title: 'List view' }, { value: 'grid', icon: <LayoutGrid size={16} />, title: 'Grid view' }]}
+          <Segmented aria-label="View mode" value={view} options={[{ value: 'list', icon: <List size={16} />, title: 'List view', label: <span className={styles.visuallyHidden}>List view</span> }, { value: 'grid', icon: <LayoutGrid size={16} />, title: 'Grid view', label: <span className={styles.visuallyHidden}>Grid view</span> }]}
             onChange={value => { setView(value as 'list' | 'grid'); setPage(1); }} />
         </div>
         <div className={styles.filters}>

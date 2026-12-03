@@ -38,15 +38,15 @@ export function LibraryFolderTree({ prefix, onSelect }: { prefix: string; onSele
     for (const folder of ancestors) void load(folder)?.catch(() => {});
   }, [prefix, root]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function branch(folder: string, title: string, depth = 0): TreeDataNode {
+  function branch(folder: string, title: string): TreeDataNode {
     const page = folderPages[folder];
-    const children: TreeDataNode[] | undefined = page ? page.folders.map(child => branch(child.prefix, child.name, depth + 1)) : undefined;
+    const children: TreeDataNode[] | undefined = page ? page.folders.map(child => branch(child.prefix, child.name)) : undefined;
     if (page?.nextContinuationToken) children?.push({ key: 'more:' + folder, selectable: false, isLeaf: true,
       title: <Button type="link" size="small" loading={busy === folder} onClick={event => { event.stopPropagation(); void load(folder, true).catch(() => {}); }}>Load more folders</Button> });
     const open = expanded.includes(nodeKey(folder));
     return { key: nodeKey(folder), title: <Tooltip title={title} placement="right"><span className={styles.treeTitle}>{title}</span></Tooltip>,
       icon: folder === root ? <Database size={15} /> : open ? <FolderOpen size={15} /> : <Folder size={15} />,
-      isLeaf: Boolean(page && !page.folders.length && !page.nextContinuationToken), children: depth < 50 ? children : [],
+      isLeaf: Boolean(page && !page.folders.length && !page.nextContinuationToken), children,
     };
   }
   return <div aria-label="Folder navigation">

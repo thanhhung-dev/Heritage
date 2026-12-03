@@ -5,7 +5,7 @@ export type LibraryEntry = { kind: 'folder'; id: string; name: string; folder: K
   | { kind: 'file'; id: string; name: string; file: KnowledgeFile; document?: DocumentRecord };
 export type LibrarySort = 'name' | 'updated' | 'size';
 export interface LibraryFilters { search: string; kind: 'all' | 'file' | 'folder'; review: string; ingestion: string; sort: LibrarySort }
-const normalized = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('vi');
+const normalized = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('vi').replace(/đ/g, 'd');
 
 /** Filters describe loaded immediate children, never a bucket-wide search. */
 export function libraryEntries(page: KnowledgePage | null, documents: DocumentRecord[], filters: LibraryFilters): LibraryEntry[] {
