@@ -10,7 +10,7 @@ export async function downloadKnowledgeFile(key: string): Promise<void> {
     const result = checkedDownload(await knowledgeApi.download(key), key);
     const url = new URL(result.downloadUrl, window.location.origin);
     if ((url.origin !== window.location.origin && url.protocol !== "https:") || url.username || url.password) throw new ApiError("The backend returned an invalid download URL.", 503);
-    if (target) target.location.replace(result.downloadUrl);
-    else window.location.assign(result.downloadUrl);
+    if (target) target.location.replace(url.href);
+    else window.location.assign(url.href);
   } catch (error) { target?.close(); throw error; }
 }

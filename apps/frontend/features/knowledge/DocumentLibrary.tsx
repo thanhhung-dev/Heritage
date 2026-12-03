@@ -386,7 +386,7 @@ export function DocumentLibrary() {
                                     onClick: () => router.push(documentHref("details", file.key)),
                                   },
                                   {
-                                    key: "delete", disabled: !can('knowledge.delete','storage.delete'),
+                                    key: "delete", disabled: !can('knowledge.delete','storage.manage'),
                                     label: "Delete file",
                                     danger: true,
                                     onClick: () => setDeleting(file),
