@@ -90,7 +90,8 @@ test("lens badge chọn đúng ID sau khi camera quay và không chọn khi ẩn
     highlights.pick(ray);
     assert.equal(selected, 901);
     highlights.select(null);
-    highlights.pick(new THREE.Raycaster(new THREE.Vector3(5, 0.9, 0.9), new THREE.Vector3(-1, 0, 0)));
+    // 0.37 * lens_scale(20) gives a 7.4-wide badge. Probe its transparent corner.
+    highlights.pick(new THREE.Raycaster(new THREE.Vector3(5, -3, 3), new THREE.Vector3(-1, 0, 0)));
     assert.equal(selected, null);
     highlights.show(false);
     highlights.select(null);
@@ -1446,8 +1447,8 @@ test("kéo chuột khi đi bộ là nhìn, không phải đi: lên thì ngẩng,
     explore.enter("walk", 1.8);
     explore.updateWalk(1 / 60);
 
-    emit(harness.canvas, "pointerdown", { pointerId: 1, clientX: 0, clientY: 0 });
-    emit(harness.canvas, "pointermove", { pointerId: 1, clientX: 0, clientY: -100 });
+    emit(harness.canvas, "pointerdown", { pointerType: "mouse", button: 0, buttons: 1, pointerId: 1, clientX: 0, clientY: 0 });
+    emit(window, "pointermove", { pointerType: "mouse", buttons: 1, pointerId: 1, clientX: 0, clientY: -100 });
     assert.equal(explore.updateWalk(1 / 60), true);
 
     const direction = camera.getWorldDirection(new THREE.Vector3());
@@ -1455,7 +1456,7 @@ test("kéo chuột khi đi bộ là nhìn, không phải đi: lên thì ngẩng,
     assert.equal(camera.position.y, 1.8);
     assert.equal(camera.position.z, 0);
 
-    emit(harness.canvas, "pointermove", { pointerId: 1, clientX: 0, clientY: 5000 });
+    emit(window, "pointermove", { pointerType: "mouse", buttons: 1, pointerId: 1, clientX: 0, clientY: 5000 });
     explore.updateWalk(1 / 60);
     const down = camera.getWorldDirection(new THREE.Vector3());
     assert.ok(Math.abs(Math.asin(down.y) + MAX_LOOK_PITCH) < 1e-6, `cúi vượt trần: ${down.y}`);
@@ -1715,4 +1716,29 @@ test("isWebGLAvailable phát hiện đúng môi trường hỗ trợ hoặc thi�
     globals.window = prevWindow;
     globals.document = prevDoc;
   }
+});
+
+
+test('authored orbit clamps controls and restores legacy limits when leaving explore', () => {
+  const document=new EventTarget();
+  const element=Object.assign(new EventTarget(),{style:{},ownerDocument:document,getRootNode:()=>document}) as unknown as HTMLElement;
+  const camera=new THREE.PerspectiveCamera(); camera.position.set(0,2,5);
+  const controls=new OrbitControls(camera,element);
+  controls.minDistance=0.5;controls.maxDistance=100;controls.maxPolarAngle=Math.PI;
+  const controller=createCameraController(camera,controls);
+  const explore=createExploreController(controller,controls);
+  const before={min:controls.minDistance,max:controls.maxDistance,polar:controls.maxPolarAngle,zoom:controls.enableZoom};
+  explore.setSettings({enabled:true,mode:'orbit',min_bounds:{x:-10,y:-10,z:-10},max_bounds:{x:10,y:10,z:10},
+    spawn_pos:{x:0,y:2,z:5},spawn_target:{x:0,y:0,z:0},min_distance:2,max_distance:4,max_polar_deg:60,collision_enabled:false});
+  try {
+    explore.enter('orbit');
+    assert.equal(controls.minDistance,2);assert.equal(controls.maxDistance,4);
+    assert.equal(controls.maxPolarAngle,Math.PI/3);assert.equal(controls.enableRotate,true);assert.equal(controls.enableZoom,true);
+    controls.update();
+    assert.ok(camera.position.distanceTo(controls.target)<=4.00001);
+    assert.ok(controls.getPolarAngle()<=Math.PI/3+0.00001);
+    explore.exit();
+    assert.equal(controls.minDistance,before.min);assert.equal(controls.maxDistance,before.max);
+    assert.equal(controls.maxPolarAngle,before.polar);assert.equal(controls.enableZoom,before.zoom);
+  } finally { controls.dispose(); }
 });

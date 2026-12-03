@@ -37,6 +37,8 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const highlightEntry = useRef<ReturnType<TourEngine["getCameraPose"]> | null>(null);
+  const previewClock = useRef(false);
+  const [previewSceneId] = useState(() => typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('adminPreviewScene'));
   const timelineSceneKey = useRef<string | null>(null);
   const cameraEntry = useRef<{
     engine: TourEngine;
@@ -93,6 +95,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
 
   useEffect(() => {
     pause();
+    previewClock.current=false;
     seek(0);
     stopTransition();
     setReadyScene(null);
@@ -199,10 +202,13 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     engine?.setInteractiveHighlights(interactive?.highlights ?? []);
     // Biên đi bộ thuộc về CẢNH, không thuộc lần vào/ra chế độ — đặt ở đây để đổi
     // cảnh là biên đổi theo, kể cả khi đang ở sẵn trong chế độ đi bộ.
+    engine?.setExploreSettings(currentScene?.studio?.exploreArea ?? null);
     engine?.setExploreArea(exploreArea);
     // Bầu trời + đèn + sương mù là thuộc tính của CẢNH (`threeJS_skySet`), đổi
     // cảnh là đổi luôn ánh sáng.
-    engine?.setSky(currentScene?.sky ?? null);
+    void engine?.setSky(currentScene?.sky ?? null,currentScene?.studio?.environment ?? null).catch((error:unknown) => {
+      if(!cancelled)setSceneError(error instanceof Error ? error.message : 'Unable to load this environment.');
+    });
     void engine?.setSceneHighlights(scenePlayback?.timedHighlights ?? []).catch((error: unknown) => {
       if (!cancelled) setSceneError(error instanceof Error ? error.message : "Không tải được highlight.");
     });
@@ -227,19 +233,35 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
       stopTransition();
       unsubscribe?.();
     };
-  }, [engine, currentSceneKey, currentScene, scenePlayback, interactive, exploreArea, pause, seek, playTransition, stopTransition, setSelectedHighlight]);
+  }, [engine, currentSceneKey, currentScene, scenePlayback, interactive, exploreArea, pause, seek, playTransition, stopTransition, setSelectedHighlight, payload.heritage.interior_model_url]);
   useEffect(() => {
     // Truyền cả trạng thái phát: engine cần biết để tự tiến đồng hồ nội bộ giữa
     // các lần React báo thời gian (mượt 60fps thay vì giật theo `timeupdate`).
-    engine?.setPlaybackTime(narration.currentTime, narration.isPlaying);
+    if(!previewClock.current)engine?.setPlaybackTime(narration.currentTime, narration.isPlaying);
   }, [engine, narration.currentTime, narration.isPlaying]);
 
   // Audio đọc xong metadata ⇒ biết thời lượng clip. Bật timeline đúng MỘT lần cho
   // mỗi cảnh: nếu bật lại mỗi khi `duration` đổi, `restore(start)` bên trong sẽ
   // kéo camera giật về đầu cảnh giữa lúc đang bay.
+  useEffect(() => {
+    if(!engine || !previewSceneId || !currentScene?.studio)return;
+    const receive=(event:MessageEvent) => {
+      const data=event.data;
+      if(event.origin!==window.location.origin || event.source!==window.parent || data?.type!=='heritage-admin:preview-clock'
+        || data.sceneId!==previewSceneId || String(currentScene.id)!==previewSceneId ||
+        (data.seconds!==null && (typeof data.seconds!=='number' || !Number.isFinite(data.seconds) || data.seconds<0 || data.seconds>86400)) || typeof data.playing!=='boolean')return;
+      const ready=engine.hasCameraPath();
+      const seconds=data.seconds===null?engine.getPlaybackTime():data.seconds;
+      if(ready){previewClock.current=true;pause();engine.stopCameraTimeline();engine.setPlaybackTime(seconds,data.playing);}
+      window.parent.postMessage({type:'heritage-admin:preview-clock-result',requestId:data.requestId,sceneId:previewSceneId,ready,seconds},window.location.origin);
+    };
+    window.addEventListener('message',receive);
+    return()=>window.removeEventListener('message',receive);
+  },[engine,previewSceneId,currentScene,pause]);
+
   const hasAudio = narration.hasAudio;
   useEffect(() => {
-    if (!hasAudio || !currentScene || !scenePlayback) return;
+    if (previewClock.current || !hasAudio || !currentScene || !scenePlayback) return;
     if (currentScene.camera.instant_move) return;
     // Cảnh có quỹ đạo camera riêng: clip tự bám `playbackClock` nên KHÔNG được
     // bật thêm timeline preset — hai nguồn cùng ghi pose mỗi frame là giật.
@@ -268,6 +290,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
    * gọi `walk` mới nói đúng việc nó làm. `free` mới là orbit không giới hạn góc.
    */
   const initialExploreMode: ExploreMode =
+    currentScene?.studio?.exploreArea?.enabled && currentScene.studio.exploreArea.mode !== 'walk' ? 'orbit' :
     interactive?.mode === "free_explore" ? "walk"
     : interactive?.mode === "free" ? "free"
     : "standard";
@@ -357,7 +380,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
       engine.enterExplore(exploreMode);
       applyInteractiveCamera();
     }
-  }, [engine, exploreMode, exploreArea, pause, currentSceneKey, currentScene, narration.duration, applyInteractiveCamera, playTransition]);
+  }, [engine, exploreMode, exploreArea, pause, currentSceneKey, currentScene, narration.duration, applyInteractiveCamera, playTransition, interactive?.cam_pos]);
 
   return {
     ...narration,

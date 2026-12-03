@@ -1,5 +1,5 @@
 import { createAuthoredCameraPath } from './authored-camera-path';
-import type { StudioCameraConfig } from '@/types/studio';
+import type { StudioEnvironmentConfig, StudioExploreAreaConfig, StudioCameraConfig } from '@/types/studio';
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type {
@@ -161,7 +161,7 @@ export function createTourEngine(
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
-  const environment = createEnvironment(scene, renderer);
+  const environment = createEnvironment(scene, renderer, () => invalidate());
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -380,12 +380,13 @@ export function createTourEngine(
     // Chỉ mở xoay khi scene cho hiện gợi ý nhìn quanh, không phải mỗi khi Pause.
     if (sceneLookAround) controls.enableRotate = looking;
     const cameraChanged = cameraDriven || walking ? false : controls.update();
+    const orbitClamped = !cameraDriven && !walking && explore.constrainOrbit();
     // Ăn pose mà OrbitControls vừa tính (damping, quay tay) để frame sau không giật
     // về pose cũ khi camera đang/đã dí gần badge.
     cameraController.syncPose();
     const highlightsChanged = timedHighlights.update(playbackClock);
 
-    if (cameraDebugEnabled() && (cameraDriven || cameraChanged)) {
+    if (cameraDebugEnabled() && (cameraDriven || cameraChanged || orbitClamped)) {
       // Hai nguồn cùng ghi pose trong một frame ⇒ chắc chắn giật.
       if (dollyMoved && timelineMoved) {
         camWarn("conflict", "dolly VÀ timeline cùng ghi pose trong một frame");
@@ -418,7 +419,7 @@ export function createTourEngine(
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || sharpening) {
+    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || sharpening) {
       renderer.render(scene, camera);
       tickTextureSharpen(renderer);
       needsRender = textureSharpenActive();
@@ -684,14 +685,16 @@ export function createTourEngine(
       invalidate();
     },
 
+    setExploreSettings(settings: StudioExploreAreaConfig | null) { explore.setSettings(settings); },
     setExploreArea(area: ExploreArea | null) {
       explore.setArea(area);
       invalidate();
     },
     /** Bầu trời + đèn + sương mù của cảnh hiện tại (preset `threeJS_skySet`). */
-    setSky(preset: HeritageSkyPreset | null) {
-      environment.apply(preset);
+    setSky(preset: HeritageSkyPreset | null, advanced:StudioEnvironmentConfig|null = null) {
+      const loading=environment.apply(preset,advanced);
       invalidate();
+      return loading;
     },
     /**
      * File thế giới mặc định của tour (set gốc, thường là bên ngoài).
@@ -895,6 +898,7 @@ export function createTourEngine(
     hasCameraPath: () => cameraPath !== null,
     /** Thời lượng clip quỹ đạo (giây) — 0 khi cảnh không có path. */
     getCameraPathDuration: () => cameraPath?.duration ?? 0,
+    getPlaybackTime: () => playbackClock,
     isCameraFlying: cameraController.isFlying,
     /**
      * Đặt camera theo camera nướng sẵn trong GLB, chọn theo TÊN (`camera_node_name`).
