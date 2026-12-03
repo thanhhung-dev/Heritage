@@ -435,6 +435,7 @@ export const INITIAL_MOCK_SCENES: Record<number, TourSceneItem[]> = {
 };
 
 export interface StudioSceneBundle {
+  narrative?: import('@/types/studio').StudioNarrative;
   water?: HeritageWater | null;
   studio_signature?: string;
   audio_signature?: string;
@@ -1146,7 +1147,8 @@ export async function loadStudioSceneBundle(
     status: hasModel ? 'ready' : 'draft', signature: state.signature,
   }, bundle: { camera: state.camera, environment: state.environment, exploreArea: state.exploreArea,
     hotspots: state.hotspots, audioTracks, studio_signature: state.signature, audio_signature: state.audio.signature,
-    voices: state.audio.voices, models: state.models, water: state.water ?? null } };
+    voices: state.audio.voices, models: state.models, water: state.water ?? null,
+    narrative: { title: state.scene.title, description: state.scene.description ?? '', use_interior_model: state.scene.use_interior_model ?? false, use_ambient_audio_alt: state.scene.use_ambient_audio_alt ?? false } } };
 }
 
 export async function saveStudioSceneBundle(
@@ -1163,6 +1165,7 @@ export async function saveStudioSceneBundle(
   const state = await studioClient.save(sceneId, { expected_signature: bundle.studio_signature,
     camera: bundle.camera, environment: bundle.environment, exploreArea: bundle.exploreArea, hotspots: bundle.hotspots,
     ...(bundle.water !== undefined ? { water: bundle.water } : {}),
+    ...(bundle.narrative ? { narrative: bundle.narrative } : {}),
     camera_path_url: options?.cameraPathUrl ?? null, instant_move: options?.instantMove ?? false,
     ...(includeAudio ? { audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
       id: track.id > 0 ? track.id : null, voice_id: track.voice_id, audio_url: track.audio_url || null,

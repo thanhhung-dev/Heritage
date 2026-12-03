@@ -4,6 +4,34 @@ export interface Vector3Tuple {
   z: number;
 }
 
+export interface StudioNarrative {
+  title: string;
+  description: string;
+  use_interior_model: boolean;
+  use_ambient_audio_alt: boolean;
+}
+
+export interface StudioStoryScene extends StudioNarrative {
+  id: number;
+  heritage_id: number;
+  sequence: number;
+  instant_move: boolean;
+  camera_path_url: string | null;
+  duration_sec: number;
+  camera_mode: StudioCameraConfig['mode'];
+  keyframe_count: number;
+  model_url: string | null;
+}
+
+export interface StudioStoryboard { heritage_id: number; title: string; scenes: StudioStoryScene[] }
+export interface StudioAssetPage {
+  bucket: string;
+  prefix: string;
+  folders: { name: string; prefix: string }[];
+  files: { key: string; name: string; size_bytes: number }[];
+  next_cursor: string | null;
+}
+
 export interface CameraKeyframe {
   id: string;
   label: string;
