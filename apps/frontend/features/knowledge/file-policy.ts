@@ -15,7 +15,7 @@ export function uploadFileType(file: Pick<File, "name" | "size">): string {
   // dotfile `.md` is not a Markdown extension.
   const dot = name.lastIndexOf(".");
   const type = dot > 0 ? UPLOAD_MIME_TYPES[name.slice(dot + 1).toLowerCase()] : undefined;
-  if (!type) throw new Error("Choose a Markdown (.md), text (.txt) or JSON (.json) file.");
+  if (!type) throw new Error("Choose a Markdown (.md), text (.txt), JSON (.json), HTML (.html) or PDF (.pdf) file.");
   if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > DEFAULT_UPLOAD_LIMIT) {
     throw new Error("Choose a non-empty file up to 25 MiB (the default server limit).");
   }

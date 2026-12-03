@@ -16,7 +16,7 @@ export interface KnowledgeObject extends KnowledgeFile {
   etag: string;
   metadata: Record<string, string>;
 }
-export interface KnowledgeUploadRequest { folder: string; filename: string; contentType: string; size: number }
+export interface KnowledgeUploadRequest { folder: string; filename: string; contentType: string; size: number; expectedEtag?: string }
 export interface KnowledgeUploadTicket {
   uploadId: string;
   objectKey: string;
@@ -25,7 +25,7 @@ export interface KnowledgeUploadTicket {
   expiresIn: number;
   sessionExpiresAt: string;
   requiredHeaders: Record<string, string>;
-  uploadTransport?: "direct" | "backend" | "multipart";
+  uploadTransport?: "direct" | "backend" | "multipart" | "server";
   multipart?: { partSize: number; partCount: number };
 }
 export interface KnowledgeCompletion { uploadId: string; status: "stored"; object: KnowledgeObject }
