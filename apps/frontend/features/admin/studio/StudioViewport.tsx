@@ -11,7 +11,10 @@ import type { StudioCameraConfig, StudioEnvironmentConfig } from '../content-ada
 import { createStudioCameraSampler, getStudioPose, resolveStudioModel, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
 
-export interface StudioViewportHandle { capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void }
+export interface StudioViewportHandle {
+  capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void;
+  readPose: () => EditorPose | null; seek: (seconds: number) => void;
+}
 interface Props {
   sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
   environment: StudioEnvironmentConfig; water: HeritageWater | null;
@@ -178,7 +181,11 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     frame.current = requestAnimationFrame(tick);
   }
 
-  useImperativeHandle(ref, () => ({ stop, show(target) {
+  useImperativeHandle(ref, () => ({ stop, seek, readPose() {
+    if (!engine || busy || modelError || loadError || playingRef.current) return null;
+    const pose = engine.getCameraPose();
+    return { position: pose.position.toArray(), target: pose.target.toArray(), up: pose.up.toArray(), fov: pose.fov };
+  }, show(target) {
     stop();
     if (!engine || camera.mode !== 'ab' || issues.length) return;
     onEndpoint(target); applyPose(getStudioPose(camera, target));

@@ -17,6 +17,8 @@ import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewpo
 import { captureStudioPose, studioCameraIssues, type CameraEndpoint } from './studio/studio-editor';
 import styles from './studio/studio.module.css';
 import StudioNarrativePanel from './studio/StudioNarrativePanel';
+import StudioKeyframePanel from './studio/StudioKeyframePanel';
+import { appendStudioKeyframe, captureStudioKeyframe } from './studio/studio-keyframes';
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -54,6 +56,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [saveError, setSaveError] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
+  const [activeKeyframe, setActiveKeyframe] = useState<string>();
   const [modelReady, setModelReady] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
@@ -102,6 +105,15 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   function reload() {
     if (busy || (dirty && !window.confirm('Tải lại sẽ bỏ các thay đổi chưa lưu. Tiếp tục?'))) return;
     viewport.current?.stop(); setLoadVersion(value => value + 1);
+  }
+  function captureKeyframe(id?: string) {
+    if (!bundle || busy) return;
+    const pose = viewport.current?.readPose();
+    if (!pose) return;
+    try {
+      const camera = id ? captureStudioKeyframe(bundle.camera, id, pose) : appendStudioKeyframe(bundle.camera, pose);
+      setActiveKeyframe(id ?? camera.keyframes.at(-1)?.id); update({ camera });
+    } catch (error) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không lấy được góc quay.'); }
   }
   async function save() {
     if (!bundle || !scene || busy || conflict) return;
@@ -206,6 +218,9 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           hasInterior={Boolean(heritage.interior_model_url)} hasSceneModel={Boolean(bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url))} />
           : activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
           onSelect={target => { setEndpoint(target); viewport.current?.show(target); }} onCapture={target => viewport.current?.capture(target)} onChange={camera => update({ camera })} />
+          : activeModule === 'camera_path' ? <StudioKeyframePanel camera={bundle.camera} onChange={camera => update({ camera })} ready={modelReady}
+            hasPath={Boolean(scene.camera_path_url)} activeId={activeKeyframe} onCapture={captureKeyframe}
+            onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
           : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
