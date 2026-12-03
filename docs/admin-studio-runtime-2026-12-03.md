@@ -35,7 +35,8 @@ normal deployment procedure, rather than automatically applying migrations here.
 
 ## Merge decisions
 
-Latest develop at integration: `8bbd26f`. Conflicts in the public serializer,
+Studio/water integration used develop `8bbd26f`. A subsequent chat-only update
+`ea35762` was also merged without conflicts before delivery. Conflicts in the public serializer,
 Studio schema, tour player and engine were resolved by retaining both:
 
 - water rendering, water payloads, scene ordering/readiness and Dev Studio draft import;
