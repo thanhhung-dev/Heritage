@@ -106,19 +106,15 @@ class HeritageService:
             else:
                 scenes.append(sc)
 
-        from sqlalchemy import inspect
-        from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
-        installed = await self.db.run_sync(lambda session: inspect(session.connection()).has_table('admin_scene_workspace'))
-        settings = {}
-        if installed:
-            identifiers = [scene.id for scene in heritage.scenes]
-            settings = {row.scene_id: row.settings for row in (await self.db.scalars(
-                select(AdminSceneWorkspace).where(AdminSceneWorkspace.scene_id.in_(identifiers)))).all()}
         return {
-            "studio_settings": settings,
             "heritage": heritage,
             "voices": voices,
             "voice_length": len(voices),
             "overview": overview,
-            "scenes": scenes,
+            "scenes": sorted(scenes, key=lambda scene: scene.sequence),
+            "authoring": await self.authoring(heritage.scenes),
         }
+
+    async def authoring(self, scenes):
+        from apps.backend.services.scene_authoring import load_authoring
+        return await load_authoring(self.db, [scene.id for scene in scenes])

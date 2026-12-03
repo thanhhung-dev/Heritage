@@ -16,6 +16,10 @@ export interface CameraKeyframe {
 
 export interface StudioCameraConfig {
   mode: 'ab' | 'path' | 'keyframes';
+  start_up?: Vector3Tuple;
+  end_up?: Vector3Tuple;
+  start_fov?: number | null;
+  end_fov?: number | null;
   duration_sec: number;
   easing: 'linear' | 'easeInOut' | 'smoothstep';
   fov: number;

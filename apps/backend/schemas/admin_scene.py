@@ -54,3 +54,16 @@ class SceneOrder(BaseModel):
             if len(ids) != len(set(ids)):
                 raise ValueError("Scene IDs must be unique")
         return self
+
+
+class ReadinessIssue(BaseModel):
+    scene_id: int | None
+    field: str
+    code: str
+    message: str
+
+
+class TourReadiness(BaseModel):
+    ready: bool
+    issues: list[str]
+    details: list[ReadinessIssue]

@@ -26,6 +26,7 @@ from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
 from apps.backend.api.admin.scene_config import router as admin_scene_config_router
 from apps.backend.core import embedding
+from apps.backend.core.llm import warm_llama_prefix
 from apps.backend.core.assets import configure_asset_policy
 from apps.backend.core.config import cors_origins, validate_startup_config
 from apps.backend.core.email import EmailConfig, init_email_service
@@ -73,6 +74,14 @@ async def lifespan(app: FastAPI):
         log.info("Warming up query embedding model before accepting requests")
         await asyncio.to_thread(embedding.embed_texts, ["Di sản văn hóa"])
         log.info("Query embedding model ready in %.2f seconds", time.perf_counter() - started)
+        started = time.perf_counter()
+        log.info("Warming up llama.cpp chat prefix before accepting requests")
+        try:
+            await asyncio.to_thread(warm_llama_prefix)
+        except Exception:
+            log.warning("Llama prefix warmup skipped", exc_info=True)
+        else:
+            log.info("Llama chat prefix ready in %.2f seconds", time.perf_counter() - started)
         yield
     finally:
         shutdown_tracing(tracing)

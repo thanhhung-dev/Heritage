@@ -2,19 +2,25 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
+import unicodedata
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, dialogue_turns, evidence_cite_id, grounded_source_ids,
-    is_dialogue_question, is_social_turn, prior_user_questions, rewrite_followup, visible_answer,
+    is_dialogue_question, is_social_turn, is_visitor_ops, prior_user_questions,
+    retrieval_question, rewrite_followup, visible_answer,
 )
-from apps.backend.common.config import chat_timeout_seconds
-from apps.backend.services.tour_follow_ups import propose_follow_ups
+from apps.backend.services.evidence_context import (
+    ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
+    compact_evidence, evidence_relevant, is_overview_question,
+)
+from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.services.tour_guide import guide_stories
+from apps.backend.services.stage_time import stage_timer
 from apps.backend.services.tour_scope import normalized, question_outside_area, resolve_area, scoped_refusal
 from apps.backend.services.web_research import (
-    WEB_LABEL, ResearchResult, assess_evidence, research_heritage, web_search_requested,
+    WEB_LABEL, ResearchResult, research_heritage, search_assessment, web_search_requested,
 )
 
 log = logging.getLogger(__name__)
@@ -27,29 +33,51 @@ class CompanionChatError(RuntimeError):
         super().__init__(detail)
 
 
-def _assemble_evidence(internal, web) -> tuple[list, str]:
-    """Keep each retained citation attached to its text within the prompt budget."""
+def _assemble_evidence(
+    internal, web, question: str = "", *, focus: str = "", area_title: str = "", budget: int | None = None,
+) -> tuple[list, str]:
+    """Keep each retained citation attached to its verbatim excerpt within the prompt budget."""
+    if not web:
+        target = budget if budget is not None else answer_budget(question)
+        pack = compact_evidence(internal, question, focus=focus, area_title=area_title, budget=target)
+        return pack.evidence, pack.context
+
     selected = []
     selected_ids = set()
-    context = ""
-    for items, budget in ((web, 2400), (internal, 4800)):
-        for item in items:
-            source_id = evidence_cite_id(item)
-            block = f"[Passage {source_id}]\n{item.text}"
-            if source_id not in selected_ids and len(context) + len(block) + 2 <= budget:
-                selected.append(item)
-                selected_ids.add(source_id)
-                context += ("\n\n" if context else "") + block
+    web_blocks = []
+    used = 0
+    for item in web:
+        source_id = evidence_cite_id(item)
+        block = f"[Passage {source_id}]\n{item.text}"
+        cost = len(block) + (2 if web_blocks else 0)
+        if source_id not in selected_ids and used + cost <= 1600:
+            selected.append(item)
+            selected_ids.add(source_id)
+            web_blocks.append(block)
+            used += cost
+
+    total_limit = budget if budget is not None else COMBINED_ANSWER_BUDGET
+    remaining = max(0, total_limit - (used + (2 if web_blocks else 0)))
+    filtered_internal = [item for item in internal if evidence_cite_id(item) not in selected_ids]
+    context = "\n\n".join(web_blocks)
+    if filtered_internal and remaining >= 180:
+        internal_pack = compact_evidence(
+            filtered_internal, question, focus=focus, area_title=area_title, budget=remaining,
+        )
+        if internal_pack.context:
+            selected.extend(internal_pack.evidence)
+            context = f"{context}\n\n{internal_pack.context}" if context else internal_pack.context
     return selected, context
 
 
 async def answer_as_companion(
     request, generate, generation_details, *, reply_context=None, on_status=None, repository=None,
+    answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
-    suggestion_deadline = asyncio.get_running_loop().time() + chat_timeout_seconds() - 2
-    question = request.message.strip()
+    question = original_question = request.message.strip()
     if not question:
         raise CompanionChatError(400, "message trống")
+
     force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
     area_id = request.active_area_id
@@ -63,10 +91,49 @@ async def answer_as_companion(
         viewing["client_scene_hint"] = request.scene_context
 
     snapshot = reply_context.model_copy(update={"story_id": None}).model_dump() if reply_context else None
+    if is_social_turn(question):
+        return {"answer": "Mình là trợ lý AI HeritageGraph.", "answer_type": "conversation", "sources": [],
+                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                "resolution_status": "unverified"}
+    if is_visitor_ops(question) and not force_web:
+        return {"answer": (
+            "Kho tư liệu di sản không có giá vé, giờ mở cửa hay chỗ gửi xe đang áp dụng. "
+            "Bạn xem thông báo chính thức của điểm tham quan nhé."
+        ), "answer_type": "insufficient_evidence", "sources": [],
+                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                "resolution_status": "not_found"}
     evidence = []
     retrieval_failed = False
     context = ""
     research_status = "not_required"
+    fingerprint = None
+    public_story = None
+    recall = is_dialogue_question(question)
+    if dialogue_turns(history):
+        try:
+            with stage_timer("rewrite"):
+                resolution = await asyncio.to_thread(
+                    rewrite_followup, question, history, generate, viewing=viewing, generation_details=generation_details,
+                )
+        except TimeoutError:
+            raise
+        except Exception as error:
+            log.warning("companion_resolution_failed error_type=%s", type(error).__name__)
+            raise CompanionChatError(503, "AI hiện chưa xác định được ngữ cảnh. Bạn thử gửi lại nhé.") from None
+        if resolution.decision == "clarify":
+            return {"answer": resolution.clarification_question, "answer_type": "clarification", "sources": [],
+                    "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                    "resolution_status": "not_found"}
+        question = resolution.standalone_question
+        recall = resolution.decision == "recall"
+
+    def cited_sources(answer):
+        ids = {evidence_cite_id(item) for item in evidence}
+        cited = grounded_source_ids(answer.source_ids, ids)
+        if answer.answer_type != "answered" or not cited or not set(answer.source_ids) <= ids:
+            return []
+        return [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
+
     # Sources are optional; retrieval is not disabled by that presentation policy.
     plain_task = re.match(
         r"^(?:noi chuyen\b|dich (?:cau|doan|sang)\b|"
@@ -74,22 +141,52 @@ async def answer_as_companion(
         normalized(question),
     )
     retrieve = (repository is not None and not plain_task
-                and not is_social_turn(question) and not is_dialogue_question(question))
+                and not is_social_turn(question) and not recall)
     if retrieve:
-        question = await asyncio.to_thread(rewrite_followup, question, history, generate)
         if area and (destination := question_outside_area(question, area)):
+            log.info("companion_follow_up_skipped reason=out_of_scope")
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
                     "sources": [], "active_area_id": area_id, "reply_context": snapshot,
                     "follow_up_questions": [], "resolution_status": "resolved"}
         links = reply_context.passage_links if reply_context and reply_context.highlight_id else None
+        focus = (reply_context.highlight_title or "") if reply_context and reply_context.highlight_id else ""
+        area_title = area.title if area else ""
+        if (answer_cache is not None and area and reply_context and request.tour_context
+                and request.heritage_id and not history and not force_web
+                and request.heritage_context is None and request.scene_context is None):
+            public_story = next((story for story in guide_stories(
+                area.id, reply_context.scene_title, reply_context.highlight_title,
+            ) if story.question == question
+                and (reply_context.story_id is None or story.id == reply_context.story_id)), None)
+            if public_story:
+                fingerprint = {
+                    "policy": "companion-public-v2",
+                    "question": unicodedata.normalize("NFC", question),
+                    "heritage_id": request.heritage_id, "area": area.id, "use_rag": request.use_rag,
+                    "snapshot": reply_context.model_dump(mode="json"),
+                    "passage_links": reply_context.passage_links,
+                    "story": public_story.model_dump(mode="json"),
+                }
+                with stage_timer("answer_cache"):
+                    cached = await answer_cache.load(fingerprint)
+                story_ids = {str(item) for item in public_story.source_ids}
+                cited = {str(item.get("passage_id") or "") for item in (cached.sources if cached else ())}
+                if cached and cached.sources and set(cached.source_ids) == story_ids == cited:
+                    log.info("companion_answer_cache outcome=hit")
+                    return {"answer": cached.answer, "answer_type": "answered",
+                        "sources": list(cached.sources), "active_area_id": area_id, "reply_context": snapshot,
+                        "follow_up_questions": [], "resolution_status": "resolved"}
+        search_text = retrieval_question(question, area_title=area_title, artifact_title=focus)
         if request.use_rag:
             if on_status:
                 on_status("searching")
             options = {"active_area_id": area_id} if area_id else {}
+            options["limit"] = 6 if is_overview_question(question) else 4
             if links is not None:
                 options["passage_links"] = links
             try:
-                result = await repository.search_evidence(question, **options)
+                with stage_timer("retrieval"):
+                    result = await repository.search_evidence(search_text, **options)
                 evidence = [item for item in result.evidence
                     if (not area_id or getattr(item, "active_area_id", None) == area_id)
                     and (links is None or str(item.id) in links)]
@@ -97,41 +194,19 @@ async def answer_as_companion(
                 retrieval_failed = True
                 log.warning("companion_retrieval_failed error_type=%s", type(error).__name__)
         names = area.names if area else ()
-        evidence, context = _assemble_evidence(evidence, ())
-        focus = (reply_context.highlight_title or "") if reply_context and reply_context.highlight_id else ""
-        if on_status:
-            on_status("analyzing")
-        assessment = await assess_evidence(
-            question, context=context, area_title=area.title if area else "", focus=focus,
-            generate=generate, generation_details=generation_details,
+        assess_pack = compact_evidence(
+            evidence, question, focus=focus, area_title=area_title,
+            budget=ASSESS_CONTEXT_BUDGET, expanded_budget=answer_budget(question),
         )
-        research = ResearchResult(status="not_needed")
-        if assessment.coverage not in {"sufficient", "out_of_scope"} or force_web:
-            research = await research_heritage(
-                question, area.title if area else "", names, area_id=area_id or "", context=context,
-                focus=focus, generate=generate, generation_details=generation_details,
-                on_status=on_status, force=force_web, assessment=assessment,
-            )
-            evidence, context = _assemble_evidence(evidence, research.evidence)
-            if research.evidence:
-                if on_status:
-                    on_status("analyzing")
-                assessment = await assess_evidence(
-                    question, context=context, area_title=area.title if area else "", focus=focus,
-                    generate=generate, generation_details=generation_details,
-                )
-        research_status = research.status
-        log.info("companion_evidence_ready coverage=%s web_status=%s evidence_count=%d",
-                 assessment.coverage, research_status, len(evidence))
-        if assessment.coverage == "unknown":
-            raise CompanionChatError(503, "Chưa đánh giá được tài liệu có đủ để trả lời. Bạn thử lại sau nhé.")
-        if assessment.coverage == "out_of_scope":
-            if area:
-                return {"answer": scoped_refusal(area), "answer_type": "out_of_scope", "sources": [],
-                        "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
-                        "resolution_status": "resolved"}
+        evidence = assess_pack.evidence
+        context = assess_pack.assessment_context
+        if evidence and not force_web and not evidence_relevant(question, evidence, focus, area_title):
             evidence, context = [], ""
-        elif assessment.coverage == "none" or not evidence:
+
+
+        searched_web = False
+
+        def missing_answer():
             internal_status = "Kho dữ liệu nội bộ hiện không khả dụng. " if retrieval_failed else ""
             message = internal_status + {
                 "disabled": "Kho dữ liệu chưa trả lời được chi tiết bạn hỏi. Tìm kiếm web hiện chưa được bật hoặc chưa cấu hình khóa truy cập.",
@@ -141,11 +216,39 @@ async def answer_as_companion(
                     "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                     "resolution_status": "not_found"}
 
+        async def lookup_web() -> ResearchResult:
+            nonlocal evidence, context, research_status, searched_web
+            searched_web = True
+            if on_status:
+                on_status("analyzing")
+            with stage_timer("tavily"):
+                research = await research_heritage(
+                    question, area_title, names, area_id=area_id or "", context=context,
+                    focus=focus, generate=generate, generation_details=generation_details,
+                    on_status=on_status, force=True, assessment=search_assessment(question),
+                )
+            research_status = research.status
+            if research.evidence:
+                evidence, context = _assemble_evidence(
+                    evidence, research.evidence, question, focus=focus, area_title=area_title,
+                )
+            log.info("companion_web_fallback status=%s evidence_count=%d", research_status, len(evidence))
+            return research
+
+        if force_web or not evidence:
+            research = await lookup_web()
+            if not evidence:
+                return missing_answer()
+        else:
+            research_status = "not_needed"
+
     def infer():
-        raw = generate(question=question, context=context, conversation=True,
+        answer_history = [] if context and not recall else history
+        raw = generate(question=original_question, resolved_question=question, dialogue_recall=recall,
+                       context=context, conversation=True, max_tokens=answer_max_tokens(question),
                        retrieval_status="available" if evidence else "not_required",
-                       active_area_id=area_id, user_history=prior_user_questions(history),
-                       dialogue=dialogue_turns(history),
+                       active_area_id=area_id, user_history=prior_user_questions(answer_history),
+                       dialogue=dialogue_turns(answer_history),
                        artifact_title=reply_context.highlight_title if reply_context else None,
                        viewing_context=json.dumps(viewing, ensure_ascii=False) if viewing else None)
         # Providers keep details in thread-local state; read them in the generating thread.
@@ -165,31 +268,67 @@ async def answer_as_companion(
     if on_status:
         on_status("synthesizing")
     try:
-        answer = parse(*await asyncio.to_thread(infer))
+        with stage_timer("generation"):
+            answer = parse(*await asyncio.to_thread(infer))
     except Exception as error:
         log.warning("companion_generation_failed error_type=%s", type(error).__name__)
         raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
+
+    if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
+        research = await lookup_web()
+        if not research.evidence:
+            return missing_answer()
+        if on_status:
+            on_status("synthesizing")
+        try:
+            answer = parse(*await asyncio.to_thread(infer))
+        except Exception as error:
+            log.warning("companion_generation_failed error_type=%s", type(error).__name__)
+            raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
+    if answer.answer_type == "out_of_scope":
+        return {"answer": scoped_refusal(area) if area else answer.answer, "answer_type": "out_of_scope",
+                "sources": [], "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                "resolution_status": "resolved"}
+    if answer.answer_type == "conversation":
+        return {"answer": answer.answer, "answer_type": "conversation", "sources": [],
+                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                "resolution_status": "unverified"}
+
+    if retrieve and answer.answer_type == "insufficient_evidence":
+        return missing_answer()
+
 
     cited = grounded_source_ids(answer.source_ids, {evidence_cite_id(item) for item in evidence})
     sources = [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
     if evidence and not sources:
         log.warning("companion_answer_contract_failed answer_type=%s cited_count=%d evidence_count=%d",
                     answer.answer_type, len(answer.source_ids), len(evidence))
-        raise CompanionChatError(503, "AI chưa tạo được câu trả lời có trích dẫn hợp lệ. Bạn thử lại sau nhé.")
+        if retrieve:
+            return missing_answer()
+        return {"answer": visible_answer(answer.answer), "answer_type": "conversation", "sources": [],
+                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
+                "resolution_status": "unverified"}
     spoken = visible_answer(answer.answer) if sources else answer.answer
     questions = []
     if area and sources and answer.answer_type == "answered":
+        timeout = min(12.0, suggestion_deadline - asyncio.get_running_loop().time())
+        log.info("companion_follow_up_started area_id=%s source_count=%d timeout_seconds=%.3f",
+                 area.id, len(sources), timeout)
         questions = await propose_follow_ups(
             question=question, answer=spoken, area=area,
             focus=(reply_context.highlight_title or reply_context.scene_title) if reply_context else "",
             dialogue=dialogue_turns(history), recent_suggestions=request.recent_suggestions,
             evidence=evidence, generate=generate, generation_details=generation_details,
-            timeout=min(12.0, suggestion_deadline - asyncio.get_running_loop().time()),
+            timeout=timeout,
         )
+        log.info("companion_follow_up_completed selected_count=%d", len(questions))
+    else:
+        log.info("companion_follow_up_skipped reason=%s",
+                 "no_area" if not area else "no_sources" if not sources else "answer_not_answered")
     if any(source.get("source_type") == "web" for source in sources):
         spoken = f"{WEB_LABEL}\n\n{spoken}"
     return {
         "answer": spoken, "answer_type": "answered" if sources else "conversation", "sources": sources,
-        "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": questions,
+        "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
         "resolution_status": "resolved" if sources else "unverified",
     }

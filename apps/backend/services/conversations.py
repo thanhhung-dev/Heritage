@@ -52,7 +52,7 @@ def citation_from_source(source: dict, message_id: UUID) -> MessageCitation:
         score = None
     return MessageCitation(
         id=uuid4(), message_id=message_id,
-        source_title=str(source.get("doc") or f"Passage {source.get('passage_id', '')}").strip(),
+        source_title=str(source.get("doc") or source.get("passage_id") or "").strip(),
         source_url=url, relevance_score=score,
     )
 

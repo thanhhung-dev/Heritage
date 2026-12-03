@@ -46,10 +46,15 @@ It should admit uncertainty and never pretend to have browsed or verified source
 
 - `CHAT_REQUIRE_SOURCES=false` controls mandatory citations, not whether search is
   available. Factual questions query the internal repository first (unless
-  `use_rag=false`), then grade coverage and search the web for missing details.
-- Follow-up questions are resolved using bounded conversation history before both
-  RAG and web retrieval. Prior assistant turns identify the subject only; their
-  historical claims never become evidence.
+  `use_rag=false`). A standalone question is answered from that evidence in one
+  generation. Web search runs only when that answer is `insufficient_evidence`,
+  when internal retrieval is empty, or when the user explicitly asks to search
+  the web. It does not spend a model turn grading coverage first.
+- Follow-up questions are rewritten only when the latest turn is anaphoric or
+  elliptical (`ông ấy`, `lăng này`, `còn … thì sao`, an explicit web-search
+  follow-up). A standalone question keeps its wording even if history exists.
+  Prior assistant turns identify the subject only; their historical claims never
+  become evidence.
 - Greetings, conversation recall and explicit translation/creative tasks retain
   ordinary companion responses. Retrieved answers use `answer_type=answered`,
   verified citation IDs and `resolution_status=resolved`; plain conversation uses
@@ -60,15 +65,12 @@ It should admit uncertainty and never pretend to have browsed or verified source
   approved HTTPS domains, extraction limits and the existing research deadline.
 - Grounded prompts support historical people and family relationships; they are
   not restricted to places/artifacts unless an explicit server-owned scope applies.
-  Source coverage is assessed before answer generation, independently of web
-  availability. `sufficient` means all requested information is directly supported;
-  `partial` means at least one requested point is supported; topical overlap alone
-  is `none`. Partial/absent coverage triggers web supplementation. The same assessor
-  evaluates the assembled internal/web context before the single final-answer pass.
-  Partial evidence supports a qualified partial answer; absent evidence produces
-  `insufficient_evidence`. Invalid assessment or answer/citation output is a 503
-  service error, not evidence that retrieval found nothing. Citation failures never
-  trigger another search or generation pass. Sources are never attached by guess.
+  The answer model decides `answered` or `insufficient_evidence`; coverage is not
+  graded before that call. Web excerpts are still graded after retrieval and before
+  they can be cited. Partial evidence can support a qualified answer; absent evidence
+  after the web fallback produces `insufficient_evidence`. Invalid JSON or a truncated
+  answer is a 503 service error. An answered claim that cites nothing usable is not
+  another search: it returns `insufficient_evidence` with no sources. Sources are never attached by guess.
 - Web sources remain marked `source_type=web`, `verification_status=unreviewed`;
   they are never ingested into the internal knowledge base. Failed or disabled
   search is reported accurately rather than presented as successful research.
@@ -247,7 +249,7 @@ session lifecycle, verification evidence, and remaining acceptance gates.
 The 201 response includes:
 
 - `conversation_id`, `message_id`, `answer`.
-- `sources`: the selected original passage metadata for existing UI clients.
+- `sources`: cited passage id, URL and retrieval metadata. Passage titles are not attached. Web hits still carry the page title in `doc`.
 - `citations`: normalized records with `id`, `message_id`, `source_title`,
   `source_url`, `relevance_score`. Unsafe URLs and nonfinite scores are removed.
 - `answer_type`, `needs_user_choice`, `clarification_question`, `suggestions`.
@@ -295,10 +297,11 @@ account history in DB; account inactivity expiry is not implemented.
 
 ## AI, transaction and failures
 
-The existing Hybrid/GraphRAG pipeline remains in use. Area-locked requests keep
-retrieval filters, area-only graph snapshots, source validation and safe follow-up
-questions. Scene changes supply current story labels while retaining the same
-area-owned conversation. Assistant history is never accepted as source evidence.
+Chat retrieval is OpenSearch hybrid, then an in-process join to `graph-index.json`
+when that file sits beside a configured snapshot. Microsoft `global_search` stays on
+`/api/graphrag/query` and is not called from `/api/chat`. Area-locked requests keep
+retrieval filters, source validation and safe follow-up questions. Scene changes supply
+current story labels while retaining the same area-owned conversation. Assistant history is never accepted as source evidence.
 
 Area scope is enforced by `active_area_id` metadata, not a blacklist of place
 names. A passage about the active site may mention another place; related
@@ -308,9 +311,11 @@ responses with no sources. The server permits the destination name only for
 navigation and falls back to safe wording if the model cites evidence, emits
 links/source labels, dates, or historical claims in that response.
 
-An area-locked tour turn normally makes one structured generation call, including
-greetings and explicit out-of-scope questions. A selected badge with no reviewed
-links or no usable linked evidence abstains without invoking the model.
+An area-locked tour turn in source-required mode makes one structured generation
+call, including greetings and explicit out-of-scope questions. Companion mode
+returns a pure greeting or a visitor-operations question (ticket price, opening
+hours, parking) without retrieval, web search, or a model call. A selected badge
+with no reviewed links or no usable linked evidence abstains without invoking the model.
 The internal JSON contains `answer_type`, `answer`, `source_ids` and optional
 `follow_up_questions`. `answered` still requires citations belonging to the
 bounded active-area Passages. A partially supported answer remains `answered`:
@@ -328,9 +333,9 @@ viewing. Passage labels remain attached to their text so the model can assign
 source IDs correctly. Rejected tour answers log a reason category without user
 text or model output; they return `insufficient_evidence` with no sources instead
 of a raw passage dump. The response contract remains unchanged.
-For referential turns the retrieval query includes bounded prior user topics.
-There is no separate rewrite generation in a locked tour. Standalone chat keeps
-its existing rewrite behavior and may still use two model calls.
+For anaphoric turns the retrieval query is rewritten from bounded prior user
+topics. Standalone questions are not rewritten. A locked tour still appends the
+server-owned scene hint without a model call.
 
 P2 applies to a server-validated `(active_area_id, scene_id, mode, highlight_id)`.
 PostgreSQL `interactive_highlight_passage` stores each reviewed pair of badge ID
@@ -344,7 +349,7 @@ different badge's sources. Admin listing and unlinking do not modify the corpus.
 After badge selection, chat retrieves using the existing hybrid ranking but
 restricts both OpenSearch branches to the linked IDs and current area. It checks
 the returned `_id`, area, current text hash and source provenance again; only
-verified chunks (including GraphRAG lineage) can reach the prompt or citations.
+verified chunks can reach the prompt or citations.
 The selected point's short title is a reference hint, not evidence. No links,
 stale/changed passages, or no relevant linked evidence yields
 `insufficient_evidence`, without a general area fallback. Deselecting the badge
@@ -369,7 +374,9 @@ alone does not extend the chat deadline. A 504 detail reports the configured
 chat limit rather than a hard-coded 30 seconds.
 
 The backend initializes BGE-M3 and encodes a short warmup query in its lifespan
-before accepting requests. First-start imports/model loading therefore do not
+before accepting requests. It then sends one 1-token chat completion with the
+same system prompt so llama-server can fill its KV cache. A missing llama server
+does not block startup. First-start imports/model loading therefore do not
 consume the first user's chat deadline. Startup can take longer on a cold cache;
 wait for `Query embedding model ready` and Uvicorn's startup-complete log before
 sending chat requests. Embedding initialization failure fails startup and releases

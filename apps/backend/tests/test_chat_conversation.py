@@ -160,6 +160,9 @@ class ChatConversationTests(unittest.TestCase):
                 "answer_type": "answered", "answer":"Chùa Thiên Mụ được dựng năm 1601.", "source_ids":["42"],
             }),
         ))
+        self.generate.side_effect = lambda **kwargs: json.dumps({
+            'decision': 'keep', 'standalone_question': '', 'context_refs': [], 'clarification_question': '',
+        }) if kwargs.get('rewrite') else self.generate.return_value
         self.enterContext(patch.object(
             chat_api, "get_generation_details", return_value=SimpleNamespace(model="test-model", token_usage=25, truncated=False),
         ))
@@ -202,7 +205,6 @@ class ChatConversationTests(unittest.TestCase):
                 patch("starlette.requests.Request.is_disconnected", new=AsyncMock(return_value=False)), \
                 patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=snapshot)), \
                 patch("apps.backend.services.tour_chat.research_heritage", new=AsyncMock(return_value=ResearchResult())), \
-                patch("apps.backend.services.tour_chat.propose_follow_ups", new=AsyncMock(return_value=[])), \
                 patch.dict("apps.backend.services.tour_guide.GUIDE_STORIES", {
                     ("chua-thien-mu", "Cảnh Thiên Mụ", None): (
                         GuideStory(id="test-public", label="Nguồn thử nghiệm", question=question, source_ids=["42"]),
@@ -250,7 +252,9 @@ class ChatConversationTests(unittest.TestCase):
             self.assertNotIn('"type": "result"', failed.text)
             self.assertEqual(self.counts(), (2, 4, 2))
             # A later account turn has server-owned history, despite no history in JSON.
-            self.generate.side_effect = None
+            self.generate.side_effect = lambda **kwargs: json.dumps({
+                'decision': 'keep', 'standalone_question': '', 'context_refs': [], 'clarification_question': '',
+            }) if kwargs.get('rewrite') else self.generate.return_value
             self.generate.return_value = json.dumps({"answer_type": "answered", "source_ids": ["42"],
                                                     "answer": "Tư liệu ghi chùa được dựng năm 1601."})
             later = client.post("/api/chat/message", headers=self.headers(), json={
@@ -563,7 +567,7 @@ class ChatConversationTests(unittest.TestCase):
                 "message": "Còn kiến trúc thế nào?", "conversation_id": created["conversation_id"],
             })
             self.assertEqual(stale.status_code, 201, stale.text)
-            self.assertEqual(self.generate.call_args_list[0].kwargs["user_history"], ["Chùa Thiên Mụ xây năm nào?"])
+            self.assertEqual(self.generate.call_args_list[0].kwargs["dialogue"][0]['content'], "Chùa Thiên Mụ xây năm nào?")
 
             with Session(self.engine) as db:
                 latest = db.scalar(select(ChatMessage.id).where(ChatMessage.conversation_id == conversation_id)
@@ -577,7 +581,7 @@ class ChatConversationTests(unittest.TestCase):
                 "message": "Còn kiến trúc thế nào?", "conversation_id": created["conversation_id"],
             })
             self.assertEqual(fresh.status_code, 201, fresh.text)
-            self.assertEqual(self.generate.call_args_list[0].kwargs["user_history"], ["Câu đã chuẩn bị từ Redis"])
+            self.assertEqual(self.generate.call_args_list[0].kwargs["dialogue"][0]['content'], "Câu đã chuẩn bị từ Redis")
             self.client.delete(f"/api/chat/conversations/{conversation_id}", headers=self.headers())
             self.assertEqual(store.forgotten, [conversation_id])
 
@@ -659,10 +663,16 @@ class ChatConversationTests(unittest.TestCase):
     def test_guest_context_and_provider_http_contract_are_connected(self):
         upstream = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
             "choices": [{"message": {"content": json.dumps({
-                "answer_type": "answered", "answer": "Câu trả lời có nguồn.", "source_ids": ["42"],
+                "answer_type": "answered", "answer": "Câu trả lời có nguồn.", "source_ids": ["1"],
             })}, "finish_reason": "stop"}],
         })
-        http_post = Mock(return_value=upstream)
+        resolution = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+            'choices': [{'message': {'content': json.dumps({
+                'decision': 'resolved', 'standalone_question': 'Lịch sử Chùa Thiên Mụ như thế nào?',
+                'context_refs': [{'source': 'turn_0', 'quote': 'Thiên Mụ'}], 'clarification_question': '',
+            })}, 'finish_reason': 'stop'}],
+        })
+        http_post = Mock(side_effect=[resolution, upstream])
         with patch.dict(os.environ, {"INFERENCE_BACKEND": "llama_server"}), \
                 patch.object(chat_api, "generate_response", self.actual_generate), \
                 patch("apps.backend.core.llm.llama_http_post", http_post), \
@@ -672,11 +682,13 @@ class ChatConversationTests(unittest.TestCase):
                 conversation_context=[{"role": "user", "content": "Tôi muốn hỏi về Thiên Mụ"}])
         self.assertEqual(http_post.call_count, 2)
         rewrite = http_post.call_args_list[0].kwargs["json"]
-        self.assertNotIn("response_format", rewrite)
+        self.assertEqual(rewrite['response_format']['type'], 'json_object')
+        self.assertIn('decision', rewrite['response_format']['schema']['properties'])
         self.assertIn("Tôi muốn hỏi về Thiên Mụ", rewrite["messages"][-1]["content"])
         messages = http_post.call_args.kwargs["json"]["messages"]
         self.assertEqual(len(messages), 2)
-        self.assertIn("Câu hỏi: Còn lịch sử thì sao?", messages[-1]["content"])
+        self.assertIn("Yêu cầu gốc: Còn lịch sử thì sao?", messages[-1]["content"])
+        self.assertIn("Câu hỏi: ", messages[-1]["content"])
         self.assertEqual(created["sources"][0]["passage_id"], "42")
 
 
@@ -718,7 +730,7 @@ class ChatConversationTests(unittest.TestCase):
         self.assertEqual(resumed.json()["answer_type"], "out_of_scope")
         self.assertEqual(resumed.json()["sources"], [])
         self.assertEqual(resumed.json()["citations"], [])
-        self.assertEqual(self.generate.call_count, 1)
+        self.assertEqual(self.generate.call_count, 2)
         switched = self.client.post("/api/chat/message", headers=self.headers(), json={
             "conversation_id": created["conversation_id"], "message": "hi", "active_area_id": "khiem-lang",
         })

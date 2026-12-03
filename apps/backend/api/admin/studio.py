@@ -4,6 +4,8 @@ from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
 from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut, MediaItemOut
 from apps.backend.services.admin_studio import StudioService
+from apps.backend.schemas.scene_authoring import DraftImport
+from apps.backend.schemas.admin_tour import TourWorkspace
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
 Identifier = Annotated[int,Path(gt=0,lt=2**63)]
@@ -22,6 +24,14 @@ async def get(scene_id: Identifier,svc=Depends(service)):
 @router.put('/{scene_id}/studio',response_model=StudioState)
 async def save(scene_id: Identifier,data: StudioWrite,svc=Depends(service)):
     return await svc.save(scene_id,data)
+
+
+@router.post('/{scene_id}/studio/import', response_model=StudioState,
+    responses={409: {'description': 'Studio changed since the draft was opened'},
+               422: {'description': 'Invalid draft or scene identity mismatch'}})
+async def import_draft(scene_id: Identifier, data: DraftImport, svc=Depends(service)):
+    """Import a Dev Studio v1 export using a fresh Studio signature; preserve unrelated settings."""
+    return await svc.import_draft(scene_id, data)
 
 
 @router.post('/{scene_id}/model-assets',response_model=ModelAssetOut,status_code=201)
@@ -53,6 +63,12 @@ async def preview(scene_id: Identifier,svc=Depends(service)):
 
 
 content_router = APIRouter(prefix='/api/admin/heritages',tags=['Admin tour content'])
+
+
+@content_router.get('/{heritage_id}/workspace', response_model=TourWorkspace)
+async def workspace(heritage_id: Identifier, svc=Depends(service)):
+    """Storyboard, model sources and actionable readiness issues. Saved edits take effect immediately."""
+    return await svc.tour_workspace(heritage_id)
 
 @content_router.get('/{heritage_id}/content',response_model=HeritageContentOut)
 async def admin_content(heritage_id: Identifier,svc=Depends(service)):

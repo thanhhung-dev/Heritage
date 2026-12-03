@@ -3,9 +3,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from apps.backend.schemas.admin_common import AdminWrite
 from apps.backend.schemas.admin_audio import AudioBatchWrite
 from apps.backend.schemas.scene_config import safe_asset_reference
-
-
 from apps.backend.schemas.studio_playback import Vector, Keyframe, StudioCamera, Environment, Explore
+from apps.backend.schemas.scene_authoring import SceneWater
+
 
 
 class Hotspot(AdminWrite):
@@ -40,6 +40,7 @@ class StudioWrite(AdminWrite):
     camera_path_url: str | None = None
     instant_move: bool = False
     audio: AudioBatchWrite | None = None
+    water: SceneWater | None = None
 
     @field_validator('camera_path_url')
     @classmethod
@@ -72,6 +73,7 @@ class StudioState(BaseModel):
     hotspots: list[Hotspot]
     audio: SceneAudioOut
     models: list[ModelAssetOut]
+    water: SceneWater | None = None
 
 
 class ModelRegister(AdminWrite):

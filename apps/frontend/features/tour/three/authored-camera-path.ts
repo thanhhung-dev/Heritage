@@ -12,8 +12,8 @@ export function cameraEasing(t: number, easing: CameraKeyframe['easing']): numbe
 export function createAuthoredCameraPath(config: StudioCameraConfig | null | undefined): CameraPath | null {
   if (!config || !['ab','keyframes'].includes(config.mode) || !Number.isFinite(config.duration_sec) || config.duration_sec <= 0) return null;
   const source: CameraKeyframe[] = config.mode === 'keyframes' && config.keyframes.length >= 2 ? config.keyframes : [
-    { id:'start', label:'Start', time_sec:0, position:config.start_pos, target:config.start_target, fov:config.fov, easing:config.easing },
-    { id:'end', label:'End', time_sec:config.duration_sec, position:config.end_pos, target:config.end_target, fov:config.fov, easing:config.easing },
+    { id:'start', label:'Start', time_sec:0, position:config.start_pos, target:config.start_target, fov:config.start_fov ?? config.fov, easing:config.easing },
+    { id:'end', label:'End', time_sec:config.duration_sec, position:config.end_pos, target:config.end_target, fov:config.end_fov ?? config.fov, easing:config.easing },
   ];
   if (source.some((frame, index) => ![frame.time_sec,frame.position.x,frame.position.y,frame.position.z,
     frame.target.x,frame.target.y,frame.target.z,frame.fov].every(Number.isFinite) || frame.time_sec < 0 ||
@@ -21,7 +21,9 @@ export function createAuthoredCameraPath(config: StudioCameraConfig | null | und
     (index > 0 && source[index-1].time_sec >= frame.time_sec))) return null;
   const frames = source.map(frame => ({ ...frame, position:new THREE.Vector3(frame.position.x,frame.position.y,frame.position.z),
     target:new THREE.Vector3(frame.target.x,frame.target.y,frame.target.z) }));
-  const pose = { position:new THREE.Vector3(), target:new THREE.Vector3(), fov:config.fov };
+  const toUp = (value:StudioCameraConfig['start_up']) => value ? new THREE.Vector3(value.x,value.y,value.z).normalize() : new THREE.Vector3(0,1,0);
+  const startUp=toUp(config.start_up),endUp=toUp(config.end_up);
+  const pose = { up:new THREE.Vector3(), position:new THREE.Vector3(), target:new THREE.Vector3(), fov:config.fov };
   return {
     url:'authored-studio-camera', duration:config.duration_sec, clipName:'Studio keyframes', cameraName:'Studio camera',
     targetSource:() => 'node', dispose:() => {},
@@ -36,6 +38,8 @@ export function createAuthoredCameraPath(config: StudioCameraConfig | null | und
       pose.position.lerpVectors(left.position,right.position,k);
       pose.target.lerpVectors(left.target,right.target,k);
       pose.fov = THREE.MathUtils.lerp(left.fov,right.fov,k);
+      pose.up.lerpVectors(startUp,endUp,config.mode==='ab'?cameraEasing(time/config.duration_sec,config.easing):0);
+      if(pose.up.lengthSq()<1e-12)pose.up.copy(startUp);else pose.up.normalize();
       return pose;
     },
   };

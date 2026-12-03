@@ -35,6 +35,7 @@ class CachedAnswer(BaseModel):
     version: Literal[1]
     answer: str = Field(min_length=1)
     source_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=8)
+    sources: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=8)
 
 
 class CachedSuggestions(BaseModel):

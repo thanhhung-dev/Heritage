@@ -49,6 +49,15 @@ class StartupConfigTests(unittest.TestCase):
             self.assertTrue(ready, "Startup must initialize and encode with the query embedding model")
             self.assertEqual(client.get('/').status_code, 200)
 
+    def test_llama_prefix_warmup_runs_and_llama_outage_does_not_block_startup(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("apps.backend.app.warm_llama_prefix", side_effect=RuntimeError("llama down")) as warm,
+            TestClient(app) as client,
+        ):
+            warm.assert_called_once()
+            self.assertEqual(client.get("/").status_code, 200)
+
     def test_embedding_failure_prevents_startup_and_disposes_database(self):
         self.embedding.side_effect = RuntimeError("embedding unavailable")
         with (

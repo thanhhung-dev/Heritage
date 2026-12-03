@@ -101,8 +101,8 @@ class StudioService(SceneConfigService):
         interactives, highlights = await self.components(scene_id)
         config = await self.output(scene)
         camera = dict(settings.get('camera') or {'duration_sec':12,'easing':'easeInOut','fov':45,'loop':False,'keyframes':[]})
-        camera.update(mode='path' if scene.camera_path_url else settings.get('camera',{}).get('mode','ab'), start_pos=vector(scene.cam_start_pos),
-            start_target=vector(scene.cam_start_target),end_pos=vector(scene.cam_zoom_pos),end_target=vector(scene.cam_zoom_target))
+        camera.update(mode='path' if scene.camera_path_url else settings.get('camera',{}).get('mode','ab'), start_pos=vector(scene.cam_start_pos,camera.get('start_pos')),
+            start_target=vector(scene.cam_start_target,camera.get('start_target')),end_pos=vector(scene.cam_zoom_pos,camera.get('end_pos')),end_target=vector(scene.cam_zoom_target,camera.get('end_target')))
         environment = settings.get('environment') or {'sky_preset':'morning_hue','hdri_url':'',
             'sun_elevation':config.sky.elevation if config.sky and config.sky.elevation is not None else 45,
             'sun_azimuth':config.sky.azimuth if config.sky and config.sky.azimuth is not None else 0,
@@ -138,6 +138,7 @@ class StudioService(SceneConfigService):
             'heritage': (await HeritageAdminService(self.db, self.actor_id).output(heritage)).model_dump(mode='json'),
             'signature': await self.signature(scene,workspace,interactives,highlights),
             'camera':camera,'environment':environment,'exploreArea':explore,'hotspots':hotspots,
+            'water':settings.get('water'),
             'audio':(await AudioService(self.db,self.actor_id).state(scene_id)).model_dump(mode='json'),
             'models':[model.model_dump(mode='json') for model in config.models]}
 
@@ -225,7 +226,7 @@ class StudioService(SceneConfigService):
             row.mode = 'admin_disabled_explore'
         settings['exploreArea'] = data.model_dump()
 
-    async def save(self, scene_id, data):
+    async def save(self, scene_id, data, *, metadata=None):
         from fastapi import HTTPException
         from apps.backend.services.admin_audit import record_event
         await require_tables(self.db,'admin_scene_workspace','admin_audit_event')
@@ -240,14 +241,19 @@ class StudioService(SceneConfigService):
             if not data.camera_path_url or not any(asset.format == 'glb' and data.camera_path_url in {
                 asset.file_url,asset_policy().resolve(asset.file_url)} for asset in assets):
                 raise HTTPException(422,'Select a registered GLB camera path belonging to this scene.')
-        for position,target in ((data.camera.start_pos,data.camera.start_target),(data.camera.end_pos,data.camera.end_target)):
-            if position == target: raise HTTPException(422,'Camera position must differ from target.')
-        scene.cam_start_pos,scene.cam_start_target = data.camera.start_pos.model_dump(),data.camera.start_target.model_dump()
-        scene.cam_zoom_pos,scene.cam_zoom_target = data.camera.end_pos.model_dump(),data.camera.end_target.model_dump()
+        if data.camera.mode == 'ab':
+            for position,target in ((data.camera.start_pos,data.camera.start_target),(data.camera.end_pos,data.camera.end_target)):
+                if position == target: raise HTTPException(422,'Camera position must differ from target.')
+            scene.cam_start_pos,scene.cam_start_target = data.camera.start_pos.model_dump(),data.camera.start_target.model_dump()
+            scene.cam_zoom_pos,scene.cam_zoom_target = data.camera.end_pos.model_dump(),data.camera.end_target.model_dump()
+        if metadata is not None:
+            scene.title, scene.description = metadata['title'], metadata['description']
         scene.camera_path_url = data.camera_path_url if data.camera.mode == 'path' else None
         scene.instant_move = data.instant_move
         settings = dict(workspace.settings) if workspace else {}
         settings['camera'] = data.camera.model_dump()
+        if 'water' in data.model_fields_set:
+            settings['water'] = data.water.model_dump(mode='json', exclude_none=True) if data.water else None
         await self.save_environment(scene,data.environment,settings)
         await self.save_explore(scene,data.exploreArea,settings)
         await self.save_hotspots(scene,data.hotspots,settings)
@@ -262,8 +268,72 @@ class StudioService(SceneConfigService):
             try: await audio.replace(scene_id,data.audio,commit=False)
             finally: audio.close()
         await self.db.flush()
-        result = await self.state(scene_id)
+        from apps.backend.schemas.admin_studio import StudioState
+        result = StudioState.model_validate(await self.state(scene_id)).model_dump(mode='json')
         await record_event(self.db,self.actor_id,'studio.update','scene',scene_id,
             metadata={'version':workspace.version,'hotspot_count':len(data.hotspots)})
         await self.commit()
         return result
+
+    async def import_draft(self, scene_id, data):
+        """Merge Dev Studio's local file, preserving unrelated scene settings."""
+        from fastapi import HTTPException
+        from apps.backend.schemas.admin_studio import StudioState, StudioWrite
+        from apps.backend.services.heritageServices import scene_slug
+
+        scene = await self.locate(scene_id, lock=True)
+        state = StudioState.model_validate(await self.state(scene_id))
+        draft = data.draft
+        if (draft.sceneId != scene.id or draft.heritageSlug != state.heritage.slug
+                or draft.sceneKey != scene_slug(scene.sequence)):
+            raise HTTPException(422, 'Draft identity must match the heritage, scene ID and current scene key.')
+        if data.expected_signature != state.signature:
+            raise HTTPException(409, 'Studio configuration changed. Reload before importing.')
+        camera = state.camera.model_dump()
+        if draft.useAB:
+            camera.update(mode='ab', duration_sec=draft.durationSeconds, easing='linear', loop=False, keyframes=[],
+                fov=draft.start.fov, start_fov=draft.start.fov, end_fov=draft.end.fov)
+            for name, pose in (('start', draft.start), ('end', draft.end)):
+                for suffix, value in (('pos', pose.position), ('target', pose.target), ('up', pose.up)):
+                    camera[f'{name}_{suffix}'] = dict(zip(('x', 'y', 'z'), value))
+        elif not state.scene.camera_path_url:
+            raise HTTPException(422, 'Path-mode drafts require an existing registered camera path.')
+        values = dict(expected_signature=state.signature, camera=camera,
+            environment=state.environment.model_dump(), exploreArea=state.exploreArea.model_dump(),
+            hotspots=[item.model_dump() for item in state.hotspots],
+            camera_path_url=state.scene.camera_path_url, instant_move=state.scene.instant_move)
+        if 'water' in draft.model_fields_set:
+            values['water'] = draft.water.model_dump(exclude_none=True) if draft.water else None
+        write = StudioWrite.model_validate(values)
+        return await self.save(scene_id, write,
+            metadata={'title': draft.title, 'description': draft.description})
+
+    async def tour_workspace(self, heritage_id):
+        from apps.backend.models.scene import Scene
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.core.assets import asset_policy
+        from apps.backend.schemas.admin_scene import SceneOut
+        from apps.backend.schemas.heritage import ModelAssetOut
+        from apps.backend.services.heritage_readiness import publication_readiness, scene_model_source
+
+        admin = HeritageAdminService(self.db, self.actor_id)
+        heritage = await admin.get(heritage_id)
+        scenes = (await self.db.scalars(select(Scene).where(
+            Scene.heritage_id == heritage_id).order_by(Scene.sequence))).all()
+        models = (await self.db.scalars(select(ModelAsset).join(Scene).where(
+            Scene.heritage_id == heritage_id).order_by(ModelAsset.lod_level, ModelAsset.id))).all()
+        readiness = await publication_readiness(self.db, heritage)
+        items = []
+        for scene in scenes:
+            issues = [issue for issue in readiness['details'] if issue['scene_id'] == scene.id]
+            assets = []
+            for model in models:
+                if model.scene_id == scene.id and (url := asset_policy().resolve(model.file_url)):
+                    asset = ModelAssetOut.model_validate(model)
+                    asset.file_url = url
+                    assets.append(asset)
+            items.append({**SceneOut.model_validate(scene).model_dump(),
+                'model_source': scene_model_source(heritage, scene, models),
+                'models': assets, 'configured': not issues, 'issues': issues})
+        return {'heritage': await admin.output(heritage), 'scenes': items,
+            'readiness': readiness, 'edit_visibility': 'immediate'}

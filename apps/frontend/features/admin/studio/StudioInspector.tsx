@@ -143,7 +143,7 @@ export default function StudioInspector({
                 className={styles['input']}
                 value={camera.fov}
                 onChange={event =>
-                  onChangeCamera({ ...camera, fov: Number(event.target.value) || 45 })
+                  onChangeCamera({ ...camera, fov: Number(event.target.value) || 45, start_fov: Number(event.target.value) || 45, end_fov: Number(event.target.value) || 45 })
                 }
               />
             </div>

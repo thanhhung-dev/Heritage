@@ -145,6 +145,18 @@ export interface HeritageSceneHighlight {
 }
 
 
+export interface HeritageWater {
+  position: [number, number, number];
+  size: [number, number];
+  color?: string;
+  effect?: "fft";
+  waves?: number;
+  foam?: number;
+  unitScale?: number;
+  seaState?: "river" | "storm";
+  quality?: "economy" | "balanced";
+}
+
 export interface HeritageScene {
   studio?: { camera: StudioCameraConfig | null; environment: StudioEnvironmentConfig | null; exploreArea: StudioExploreAreaConfig | null } | null;
   id: number;
@@ -158,6 +170,8 @@ export interface HeritageScene {
   /** Chọn `heritage.interior_model_url` thay cho file thế giới mặc định. */
   use_interior_model?: boolean;
   sky: HeritageSkyPreset | null;
+  /** Missing/null disables water; coordinates are in the scene model's world. */
+  water?: HeritageWater | null;
   camera: HeritageCamera;
   voice_clips: HeritageVoiceClip[];
   models: HeritageModelAsset[];

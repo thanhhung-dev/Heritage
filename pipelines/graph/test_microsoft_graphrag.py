@@ -54,10 +54,12 @@ class GraphRagSdkTests(unittest.IsolatedAsyncioTestCase):
                 with patch('graphrag.api.build_index', new=successful_index):
                     await index_snapshot(root)
                 self.assertTrue((root / 'index-ready.json').is_file())
-                with patch('graphrag.api.global_search', new=AsyncMock(return_value=(
+                search = AsyncMock(return_value=(
                     'Thiên Mụ ở Huế [Data: Reports (7)]', {'reports': pd.DataFrame([{'id': '7'}])},
-                ))):
+                ))
+                with patch('graphrag.api.global_search', new=search):
                     response = await query_snapshot(root, 'Tổng quan?', 0)
+                self.assertIs(search.await_args.kwargs['dynamic_community_selection'], True)
                 self.assertEqual(response['sources'][0]['passage_id'], 42)
                 self.assertEqual(response['sources'][0]['report_ids'], ['7'])
                 self.assertFalse(response['grounding_verified'])

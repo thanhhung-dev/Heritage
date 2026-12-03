@@ -122,3 +122,16 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(runtime['camera']['keyframes'][1]['fov'],65)
         self.assertEqual(runtime['exploreArea']['max_distance'],9)
         self.assertNotIn('hotspot_extras',runtime)
+
+    def test_keyframe_scene_is_publishable_without_legacy_ab_columns(self):
+        data=self.payload()
+        data['camera']['mode']='keyframes'
+        data['camera']['keyframes']=[dict(id='a',label='A',time_sec=0,position={'x':0,'y':1,'z':5},target={'x':0,'y':0,'z':0},fov=40,easing='linear'),
+            dict(id='b',label='B',time_sec=12,position={'x':3,'y':2,'z':4},target={'x':0,'y':0,'z':0},fov=60,easing='linear')]
+        self.sql("UPDATE heritage SET exterior_model_url='heritage/model.glb'")
+        saved=self.client.put(self.url+'/studio',headers=self.admin,json=data)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertIsNone(self.sql('SELECT cam_start_pos FROM scene WHERE id=1')[0][0])
+        readiness=self.client.get('/api/admin/heritages/1/readiness',headers=self.admin)
+        self.assertEqual(readiness.status_code,200,readiness.text)
+        self.assertTrue(readiness.json()['ready'],readiness.text)

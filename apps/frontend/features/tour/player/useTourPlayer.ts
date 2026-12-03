@@ -6,6 +6,7 @@ import { parseExploreArea } from "../three/explore-area";
 import { resolveWorldFiles } from "../three/world-model";
 import type { ExploreMode } from "../three/explore-controller";
 import type { TourEngine } from "../three/tour-engine";
+import { resolveSceneWater } from "@/lib/scene-water";
 import { useNarration } from "./useNarration";
 import { useCaptions } from "./useCaptions";
 import { useTourAudio } from "./useTourAudio";
@@ -209,6 +210,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     void engine?.setSky(currentScene?.sky ?? null,currentScene?.studio?.environment ?? null).catch((error:unknown) => {
       if(!cancelled)setSceneError(error instanceof Error ? error.message : 'Unable to load this environment.');
     });
+    engine?.setWater(resolveSceneWater(payload.heritage.slug, currentScene, engine?.defaultWorldUrl()));
     void engine?.setSceneHighlights(scenePlayback?.timedHighlights ?? []).catch((error: unknown) => {
       if (!cancelled) setSceneError(error instanceof Error ? error.message : "Không tải được highlight.");
     });
@@ -233,7 +235,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
       stopTransition();
       unsubscribe?.();
     };
-  }, [engine, currentSceneKey, currentScene, scenePlayback, interactive, exploreArea, pause, seek, playTransition, stopTransition, setSelectedHighlight, payload.heritage.interior_model_url]);
+  }, [engine, currentSceneKey, currentScene, scenePlayback, interactive, exploreArea, pause, seek, playTransition, stopTransition, setSelectedHighlight, payload.heritage.slug, payload.heritage.interior_model_url]);
   useEffect(() => {
     // Truyền cả trạng thái phát: engine cần biết để tự tiến đồng hồ nội bộ giữa
     // các lần React báo thời gian (mượt 60fps thay vì giật theo `timeupdate`).

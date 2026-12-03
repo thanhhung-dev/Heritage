@@ -7,8 +7,10 @@ import type {
   HeritageCamera,
   HeritageInteractiveHighlight,
   HeritageSkyPreset,
+  HeritageWater,
 } from "@/types/heritage";
 import { createEnvironment } from "./environment";
+import { createWater } from "./water";
 import { createModelLoader, type ModelProgress } from "./model-loader";
 import { tickTextureSharpen, textureSharpenActive } from "./progressive-ktx2";
 import { createCameraController } from "./camera-controller";
@@ -162,6 +164,10 @@ export function createTourEngine(
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   const environment = createEnvironment(scene, renderer, () => invalidate());
+  const water = createWater(scene, {
+    linearFloat: renderer.extensions.has("OES_texture_float_linear"),
+    onChange: () => invalidate(), onError,
+  });
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -414,12 +420,13 @@ export function createTourEngine(
     // hình sau frame đầu vì vòng lặp này chỉ vẽ khi có gì đó thay đổi.
     const badgesAnimating = highlights.update(camera, delta);
     const cloudsMoved = environment.update(delta);
+    const waterMoved = water.update(delta);
 
     // `walkMoved` phải có mặt ở đây: khi đi bộ ta đã BỎ `controls.update()` nên
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || sharpening) {
+    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || sharpening) {
       renderer.render(scene, camera);
       tickTextureSharpen(renderer);
       needsRender = textureSharpenActive();
@@ -627,7 +634,7 @@ export function createTourEngine(
     const pose = cameraPath.sample(seconds);
     if (!pose) return false;
     cameraPathTime = seconds;
-    cameraController.applyPathPose(pose.position, pose.target, pose.fov);
+    cameraController.applyPathPose(pose.position, pose.target, pose.fov, pose.up);
     cameraPathNeedsSync = true;
     return true;
   };
@@ -641,7 +648,7 @@ export function createTourEngine(
       {
         position: pose.position,
         target: pose.target,
-        up: new THREE.Vector3(0, 1, 0),
+        up: pose.up ?? new THREE.Vector3(0, 1, 0),
         fov: pose.fov,
       },
       duration,
@@ -695,6 +702,10 @@ export function createTourEngine(
       const loading=environment.apply(preset,advanced);
       invalidate();
       return loading;
+    },
+    setWater(config: HeritageWater | null) {
+      water.apply(config);
+      invalidate();
     },
     /**
      * File thế giới mặc định của tour (set gốc, thường là bên ngoài).
@@ -1014,6 +1025,7 @@ export function createTourEngine(
       timedHighlights.dispose();
       boundary.dispose();
       environment.dispose();
+      water.dispose();
       controls.dispose();
       loader.dispose();
       renderer.dispose();

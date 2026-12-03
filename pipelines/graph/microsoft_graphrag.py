@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 import uuid
+from collections import OrderedDict
 from contextlib import redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
@@ -148,6 +149,82 @@ def snapshot_hashes(root):
     return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in snapshot_files(root)}
 
+def graph_index_items(entities, relationships, units, documents, manifest) -> list[dict]:
+    """Passage-linked names only. Descriptions stay out of the chat prompt."""
+    by_unit = {str(unit['id']): unit for unit in units}
+    by_document = {str(document['id']): document for document in documents}
+    items = []
+    for kind, records, fields in (
+        ('entity', entities, ('title',)),
+        ('relationship', relationships, ('source', 'target')),
+    ):
+        for record in records:
+            unit_ids = [str(value) for value in record.get('text_unit_ids') or ()]
+            if not unit_ids or any(unit_id not in by_unit for unit_id in unit_ids):
+                continue
+            try:
+                passage_ids = sorted({
+                    str(manifest['documents'][by_document[str(by_unit[unit_id]['document_id'])]['title']]['passage_id'])
+                    for unit_id in unit_ids
+                })
+            except (KeyError, TypeError):
+                continue
+            if not passage_ids or not all(record.get(key) for key in fields):
+                continue
+            items.append({
+                'kind': kind, 'id': str(record['id']),
+                **{key: record[key] for key in fields},
+                'source_passage_ids': passage_ids,
+            })
+    return items
+
+
+def write_graph_index(root, entities, relationships, units, documents, manifest) -> None:
+    (root / 'graph-index.json').write_text(json.dumps({
+        'snapshot_id': manifest.get('snapshot_id'),
+        'items': graph_index_items(entities, relationships, units, documents, manifest),
+    }, ensure_ascii=False), encoding='utf-8')
+
+_ANSWERS: OrderedDict[tuple, tuple[tuple, dict]] = OrderedDict()
+_ANSWER_LIMIT = 32
+
+
+def snapshot_fingerprint(root: Path) -> tuple:
+    """Cheap invalidation key. Content hashes still run on a cache miss."""
+    root = Path(root)
+    paths = [root / 'index-ready.json', root / 'source-manifest.json', root / 'settings.yaml']
+    output = root / 'output'
+    if output.is_dir():
+        paths.extend(sorted(path for path in output.glob('*.parquet') if path.is_file()))
+    rows = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        stat = path.stat()
+        rows.append((str(path.relative_to(root)), stat.st_mtime_ns, stat.st_size))
+    return tuple(rows)
+
+
+def _answer_key(root, message, community_level, active_area_id) -> tuple:
+    return (str(Path(root).resolve()), message, community_level, active_area_id or '')
+
+
+def cached_global_answer(root, message, community_level, active_area_id=None):
+    key = _answer_key(root, message, community_level, active_area_id)
+    hit = _ANSWERS.get(key)
+    if hit and hit[0] == snapshot_fingerprint(root):
+        _ANSWERS.move_to_end(key)
+        return hit[1]
+    return None
+
+
+def remember_global_answer(root, message, community_level, result, active_area_id=None) -> None:
+    key = _answer_key(root, message, community_level, active_area_id)
+    _ANSWERS[key] = (snapshot_fingerprint(root), result)
+    _ANSWERS.move_to_end(key)
+    while len(_ANSWERS) > _ANSWER_LIMIT:
+        _ANSWERS.popitem(last=False)
+
 
 def load_tables(root):
     import pandas as pd
@@ -195,6 +272,10 @@ async def index_snapshot(root):
                             ('community_reports', 'communities', 'text_units', 'documents')], manifest,
                           entities=tables['entities'].to_dict('records'),
                           relationships=tables['relationships'].to_dict('records'))
+    write_graph_index(
+        root, tables['entities'].to_dict('records'), tables['relationships'].to_dict('records'),
+        tables['text_units'].to_dict('records'), tables['documents'].to_dict('records'), manifest,
+    )
     (root / 'index-ready.json').write_text(json.dumps(snapshot_hashes(root)), encoding='utf-8')
     return {'snapshot_id': manifest['snapshot_id'],
             'tables': {name: len(table) for name, table in tables.items()}}
@@ -214,8 +295,9 @@ async def query_snapshot(root, message, community_level, *, active_area_id=None)
     answer, context = await global_search(
         config=config, entities=tables['entities'], communities=tables['communities'],
         community_reports=tables['community_reports'], community_level=community_level,
-        dynamic_community_selection=False,
-        response_type='Multiple paragraphs in Vietnamese. Preserve [Data: Reports (...)] citations.',
+        # Rate communities first so a local LLM does not map every report.
+        dynamic_community_selection=True,
+        response_type='Một đoạn tiếng Việt ngắn. Giữ citation dạng [Data: Reports (...)].',
         query=message,
     )
     if not isinstance(answer, str) or not answer.strip() or not isinstance(context, dict):
@@ -241,7 +323,7 @@ async def export_from_search(root, limit, passage_ids, *, active_area_id=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('export', 'index', 'query'))
+    parser.add_argument('command', choices=('export', 'index', 'query', 'graph-index'))
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--env-file', type=Path)
     parser.add_argument('--limit', type=int, default=10)
@@ -262,6 +344,14 @@ def main():
                                                        active_area_id=args.active_area_id))
             elif args.command == 'index':
                 result = asyncio.run(index_snapshot(root))
+            elif args.command == 'graph-index':
+                manifest = json.loads((root / 'source-manifest.json').read_text(encoding='utf-8'))
+                tables = load_tables(root)
+                write_graph_index(
+                    root, tables['entities'].to_dict('records'), tables['relationships'].to_dict('records'),
+                    tables['text_units'].to_dict('records'), tables['documents'].to_dict('records'), manifest,
+                )
+                result = {'items': len(json.loads((root / 'graph-index.json').read_text(encoding='utf-8'))['items'])}
             else:
                 request = json.load(sys.stdin)
                 result = asyncio.run(query_snapshot(root, request['message'], request.get('community_level', 0),

@@ -3,20 +3,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from apps.backend.schemas.admin_common import AdminWrite
 from apps.backend.schemas.asset_reference import safe_asset_reference
 
-class Vector(AdminWrite):
-    x: float = Field(ge=-1000000, le=1000000)
-    y: float = Field(ge=-1000000, le=1000000)
-    z: float = Field(ge=-1000000, le=1000000)
-
-
-class Keyframe(AdminWrite):
-    id: str = Field(max_length=100)
-    label: str = Field(max_length=300)
-    time_sec: float = Field(ge=0, le=86400)
-    position: Vector
-    target: Vector
-    fov: float = Field(ge=1, le=179)
-    easing: Literal['linear', 'easeInOut', 'smoothstep']
+from apps.backend.schemas.scene_authoring import Vector, Keyframe
 
 
 class StudioCamera(AdminWrite):
@@ -30,9 +17,15 @@ class StudioCamera(AdminWrite):
     end_target: Vector
     loop: bool
     keyframes: list[Keyframe] = Field(max_length=1000)
+    start_up: Vector = Field(default_factory=lambda: Vector(x=0,y=1,z=0))
+    end_up: Vector = Field(default_factory=lambda: Vector(x=0,y=1,z=0))
+    start_fov: float | None = Field(default=None,ge=1,le=179)
+    end_fov: float | None = Field(default=None,ge=1,le=179)
 
     @model_validator(mode='after')
     def times(self):
+        if any(not any((up.x,up.y,up.z)) for up in (self.start_up,self.end_up)):
+            raise ValueError('Camera up vectors must be nonzero.')
         if self.mode == 'keyframes' and len(self.keyframes) < 2:
             raise ValueError('Keyframe motion requires at least two keyframes.')
         times = [frame.time_sec for frame in self.keyframes]

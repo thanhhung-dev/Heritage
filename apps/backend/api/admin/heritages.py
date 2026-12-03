@@ -7,6 +7,7 @@ from apps.backend.core.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_heritage import AdminHeritageOut, HeritageCreate, HeritageDelete, HeritagePublish, HeritageUpdate
 from apps.backend.services.admin_heritage import HeritageAdminService
 from apps.backend.services.heritage_readiness import publication_readiness
+from apps.backend.schemas.admin_scene import TourReadiness
 
 router = APIRouter(prefix='/api/admin/heritages', tags=['Admin heritage information'])
 catalog_router = APIRouter(prefix='/api/admin', tags=['Admin catalogs'], dependencies=[Depends(require_admin)])
@@ -62,7 +63,7 @@ async def publish(heritage_id: Identifier, data: HeritagePublish, svc=Depends(se
     return await svc.publish(heritage_id, data)
 
 
-@router.get('/{heritage_id}/readiness')
+@router.get('/{heritage_id}/readiness', response_model=TourReadiness)
 async def readiness(heritage_id: Identifier, svc=Depends(service)):
     return await publication_readiness(svc.db, await svc.get(heritage_id))
 

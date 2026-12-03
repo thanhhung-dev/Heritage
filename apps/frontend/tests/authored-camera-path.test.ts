@@ -33,3 +33,11 @@ test('keyframes interpolate position target and FOV with outgoing segment easing
   assert.equal(createAuthoredCameraPath(camera({mode:'path'})),null);
   assert.equal(createAuthoredCameraPath(camera({duration_sec:NaN})),null);
 });
+
+test('imported A/B endpoint FOV and up vectors survive runtime integration',()=>{
+  const path=createAuthoredCameraPath(camera({start_fov:35,end_fov:75,start_up:{x:0,y:1,z:0},end_up:{x:0,y:0,z:1}}))!;
+  const pose=path.sample(5)!;
+  assert.equal(pose.fov,55);
+  assert.ok(Math.abs(pose.up!.y-Math.SQRT1_2)<1e-8);
+  assert.ok(Math.abs(pose.up!.z-Math.SQRT1_2)<1e-8);
+});
