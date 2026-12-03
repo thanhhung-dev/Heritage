@@ -95,6 +95,8 @@
 .dropTitle { margin: 0 0 7px; color: #344054; font-size: 14px; font-weight: 550; }
 .dropLink { color: var(--admin-accent, #c84311); }
 .uploadModal { max-width: calc(100vw - 24px); }
+.uploadModal:global(.ant-modal) { top: 24px; }
+.uploadModal :global(.ant-modal-body) { max-height: calc(100dvh - 220px); overflow-y: auto; }
 .dropHint { margin: 0; color: #98a2b3; font-size: 12px; line-height: 1.7; }
 .uploadList { display: flex; flex-direction: column; gap: 10px; max-height: 320px; overflow-y: auto; }
 .uploadRow { border: 1px solid #e7eaf0; border-radius: 9px; padding: 12px; }

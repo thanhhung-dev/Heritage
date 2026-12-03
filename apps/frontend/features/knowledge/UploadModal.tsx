@@ -14,7 +14,14 @@ export function UploadDocumentsModal({ prefix, open, onClose, onViewUploaded }: 
   const [validationErrors, setValidationErrors] = useState<string[]>([]), [destination, setDestination] = useState(prefix);
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [reading, setReading] = useState(false);
-  useEffect(() => { if (open) { setDestination(prefix); setChoosingFolder(false); setValidationErrors([]); } }, [open, prefix]);
+  useEffect(() => {
+    if (open) {
+      setDestination(prefix); setChoosingFolder(false); setValidationErrors([]);
+      // Completed files already live in the library. Start a fresh selection when
+      // reopening; preserve unfinished files so users can resume/retry them.
+      for (const entry of queue?.getSnapshot() ?? []) if (entry.state === 'stored') queue?.remove(entry.id);
+    }
+  }, [open, prefix, queue]);
   const folderEntries = entries.filter(entry => entry.destination === destination);
   const active = reading || entries.some(entry => ['preparing', 'uploading', 'verifying'].includes(entry.state));
   const queued = folderEntries.filter(entry => entry.state === 'queued');

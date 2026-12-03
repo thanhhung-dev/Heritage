@@ -8,7 +8,7 @@ export function uploadLocation(file: Pick<File, 'name' | 'webkitRelativePath'>, 
   }
   const folder = destination + parts.slice(0, -1).map(part => part + '/').join('');
   if ((destination && (!destination.endsWith('/') || destination.startsWith('/')))
-      || /[\\\p{Cc}]/u.test(destination) || destination.split('/').some(part => part === '.' || part === '..')
+      || /[\\\p{Cc}]/u.test(destination) || (destination && destination.slice(0, -1).split('/').some(part => !part || part === '.' || part === '..'))
       || new TextEncoder().encode(folder + file.name).length > 1024) {
     throw new Error('The destination path is invalid or exceeds the R2 key limit (1,024 bytes).');
   }
