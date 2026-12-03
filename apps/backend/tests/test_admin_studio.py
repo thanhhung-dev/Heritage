@@ -228,3 +228,28 @@ class StudioTests(unittest.TestCase):
                 ('post','/studio/inherit-model',dict(expected_signature='a'*64))]:
             response = self.client.request(method, self.url+suffix, **({'json':payload} if payload else {}))
             self.assertIn(response.status_code, (401,403), response.text)
+
+    def test_selecting_an_existing_higher_lod_replaces_world_associations(self):
+        self.sql("INSERT INTO model_asset (id,scene_id,file_url,format,lod_level) VALUES (10,1,'https://assets.example.com/old.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (id,scene_id,file_url,format,lod_level) VALUES (11,1,'https://assets.example.com/new.glb','glb',2)")
+        class Store:
+            def verify_model(self, key): return dict(file_url='https://assets.example.com/new.glb', size_bytes=120, etag='version')
+        self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
+            json=dict(expected_signature=state['signature'], object_key='new.glb', purpose='world'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([(model['id'],model['lod_level']) for model in response.json()['models']], [(11,0)])
+
+    def test_camera_path_selection_with_legacy_workspace_keeps_camera_defaults(self):
+        self.sql("INSERT INTO admin_scene_workspace (scene_id,version,settings) VALUES (1,1,'{}')")
+        class Store:
+            def verify_model(self, key): return dict(file_url='https://assets.example.com/path.glb', size_bytes=120, etag='version')
+        self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
+            json=dict(expected_signature=state['signature'], object_key='path.glb', purpose='camera_path'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['camera']['mode'], 'path')
+        self.assertEqual(response.json()['camera']['duration_sec'], 12)
+        self.assertEqual(response.json()['camera']['fov'], 45)

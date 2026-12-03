@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDefaultStudioBundle, loadStudioSceneBundle, saveStudioSceneBundle } from '../features/admin/content-adapter';
 import { studioClient, type StudioState } from '../features/admin/heritages/studio-client';
+import { heritageAdminClient } from '../features/admin/heritages/client';
 
 test('Studio saves water and endpoint orientation while leaving unchanged audio untouched', async () => {
   const original = studioClient.save;
@@ -13,12 +14,14 @@ test('Studio saves water and endpoint orientation while leaving unchanged audio 
     bundle.water = { position: [0, -2, 0], size: [100, 200], waves: 0, foam: 0 };
     bundle.camera.end_fov = 63;
     bundle.camera.end_up = { x: 0, y: 0, z: 1 };
+    bundle.narrative = { title:'  Actual scene  ', description:'Keep story text', use_interior_model:false, use_ambient_audio_alt:false };
     const result = await saveStudioSceneBundle(1, bundle, { includeAudio: false });
     assert.equal(result.signature, 'new');
     assert.ok(request && typeof request === 'object');
     assert.ok(!('audio' in request));
     assert.deepEqual('water' in request && request.water, bundle.water);
     assert.deepEqual('camera' in request && request.camera, bundle.camera);
+    assert.equal('narrative' in request && (request.narrative as { title:string }).title, 'Actual scene');
     bundle.water = null;
     await saveStudioSceneBundle(1, bundle, { includeAudio: false });
     assert.equal((request as { water: unknown }).water, null);
@@ -62,4 +65,24 @@ test('Studio loading preserves explicit water off and loaded water without fixtu
     studioClient.get = async () => { throw new Error('API offline'); };
     await assert.rejects(loadStudioSceneBundle(1), /API offline/);
   } finally { studioClient.get = original; }
+});
+
+test('unavailable captions leave narrative editing usable but cannot erase existing audio', async t => {
+  const state = {
+    scene:{ id:1, heritage_id:1, sequence:0, title:'Existing story', description:'Persisted narrative', instant_move:false, camera_path_url:null },
+    heritage:{ id:1, slug:'test', title:'Test', publish_state:'draft', exterior_model_url:'world.glb', interior_model_url:null },
+    ...createDefaultStudioBundle(1), signature:'version', models:[],
+    audio:{ signature:'audio-version', voices:[], tracks:[{ id:1, voice_id:1, voice:{name:'Existing narrator'}, audio_url:'https://assets.example.com/audio.mp3',
+      captions_url:'https://assets.example.com/captions.vtt', bubble_text:'Keep this', sort_order:0, signature:'clip-version' }] },
+  } as unknown as StudioState;
+  t.mock.method(studioClient, 'get', async () => state);
+  t.mock.method(heritageAdminClient, 'fetchVttText', async () => null);
+  let saved: unknown;
+  t.mock.method(studioClient, 'save', async (_id: number, data: unknown) => { saved = data; return { signature:'next' } as StudioState; });
+  const loaded = await loadStudioSceneBundle(1);
+  assert.match(loaded.bundle.audio_read_error ?? '', /phụ đề/);
+  assert.equal(loaded.bundle.narrative?.description, 'Persisted narrative');
+  await saveStudioSceneBundle(1, loaded.bundle, { includeAudio:false });
+  assert.ok(saved && typeof saved === 'object' && !('audio' in saved));
+  await assert.rejects(saveStudioSceneBundle(1, loaded.bundle, { includeAudio:true }), /phụ đề/);
 });

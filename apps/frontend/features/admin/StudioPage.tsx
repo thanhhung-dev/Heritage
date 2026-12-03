@@ -96,7 +96,11 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (event.defaultPrevented || event.isComposing) return;
       const key = event.key.toLowerCase(), modifier = event.ctrlKey || event.metaKey;
       const editing = event.target instanceof Element && Boolean(event.target.closest('input,textarea,select,[contenteditable="true"]'));
-      if (modifier && key === 's') { event.preventDefault(); shortcutActions.current.save(); }
+      if (modifier && key === 's') {
+        event.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        queueMicrotask(() => shortcutActions.current.save());
+      }
       else if (!editing && modifier && (key === 'z' || key === 'y')) {
         event.preventDefault(); if (key === 'y' || event.shiftKey) shortcutActions.current.redo(); else shortcutActions.current.undo();
       } else if (!editing && !modifier && !event.altKey && key === 'k') { event.preventDefault(); shortcutActions.current.capture(); }
@@ -191,6 +195,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     } finally { if (mounted.current) setSaving(false); }
   }
   async function uploadModel(file: File) {
+    if (!file.name.toLowerCase().endsWith('.glb')) { setSaveError(true); setMessage('Studio này hiển thị model GLB. Chọn file .glb hoàn chỉnh.'); return; }
     if (dirty || busy) { setSaveError(true); setMessage('Lưu thay đổi phân cảnh trước khi tải model.'); return; }
     uploader.current?.abort();
     const controller = new AbortController(); uploader.current = controller;
@@ -293,12 +298,13 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           <button type="button" className={styles['btn']} disabled={busy || dirty} onClick={() => setModelOpen(true)}>Chọn model từ R2</button>
           {bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url) && <button type="button" className={styles['btn']} disabled={busy || dirty}
             onClick={() => void inheritModel()}>Dùng model chung của tour</button>}
-          <label className={styles['upload-label']}>+ Tải model<input aria-label="Tải model phân cảnh" type="file" accept=".glb,.splat,.sog" disabled={busy || dirty}
+          <label className={styles['upload-label']}>+ Tải model GLB<input aria-label="Tải model phân cảnh" type="file" accept=".glb" disabled={busy || dirty}
             onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
           {dirty && <small>Lưu thay đổi trước khi tải model.</small>}</div>
         <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
+        selectedKeyframeId={activeKeyframe}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />

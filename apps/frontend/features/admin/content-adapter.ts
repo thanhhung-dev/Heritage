@@ -1168,7 +1168,7 @@ export async function saveStudioSceneBundle(
   const state = await studioClient.save(sceneId, { expected_signature: bundle.studio_signature,
     camera: bundle.camera, environment: bundle.environment, exploreArea: bundle.exploreArea, hotspots: bundle.hotspots,
     ...(bundle.water !== undefined ? { water: bundle.water } : {}),
-    ...(bundle.narrative ? { narrative: bundle.narrative } : {}),
+    ...(bundle.narrative ? { narrative: { ...bundle.narrative, title: bundle.narrative.title.trim() } } : {}),
     camera_path_url: options?.cameraPathUrl ?? null, instant_move: options?.instantMove ?? false,
     ...(includeAudio ? { audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
       id: track.id > 0 ? track.id : null, voice_id: track.voice_id, audio_url: track.audio_url || null,

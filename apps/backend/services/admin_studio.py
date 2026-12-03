@@ -160,6 +160,7 @@ class StudioService(SceneConfigService):
     async def signature(self, scene, workspace, interactives, highlights):
         value = {'scene': {key: getattr(scene,key) for key in ('title','description','sequence','sky_preset_id','use_interior_model','use_ambient_audio_alt', *CAMERA_COLUMNS.values())},
             'version': workspace.version if workspace else 0,
+            'settings': workspace.settings if workspace else None,
             'interactive': [{col.name:getattr(row,col.name) for col in Interactive.__table__.columns if col.name != 'created_at'} for row in interactives],
             'highlights': [{col.name:getattr(row,col.name) for col in InteractiveHighlight.__table__.columns if col.name != 'created_at'} for row in highlights]}
         value['models'] = [{'id':item.id, 'url':item.file_url, 'lod':item.lod_level,
@@ -183,6 +184,8 @@ class StudioService(SceneConfigService):
         if data.expected_signature != await self.signature(scene, workspace, interactives, highlights):
             raise HTTPException(409, 'Studio changed. Reload before selecting a model.')
         assets = await self.assets(scene_id)
+        if data.purpose == 'world' and verified['file_url'] in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
+            raise HTTPException(422, 'This asset is the current camera path. Choose a separate world model.')
         row = next((item for item in assets if item.file_url == verified['file_url']), None)
         if row is None and data.purpose == 'world':
             row = next((item for item in assets if item.format == 'glb' and item.file_url not in {
@@ -191,6 +194,11 @@ class StudioService(SceneConfigService):
             row = ModelAsset(scene_id=scene_id, format='glb', lod_level=0 if data.purpose == 'world' else 10)
             self.db.add(row)
         row.file_url, row.file_size_bytes, row.compression = verified['file_url'], verified['size_bytes'], None
+        if data.purpose == 'world':
+            row.lod_level = 0
+            for other in assets:
+                if other is not row and other.format == 'glb' and other.file_url not in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
+                    await self.db.delete(other)
         if data.purpose == 'camera_path':
             scene.camera_path_url = row.file_url
             if workspace:
@@ -237,7 +245,7 @@ class StudioService(SceneConfigService):
         settings = workspace.settings if workspace else {}
         interactives, highlights = await self.components(scene_id)
         config = await self.output(scene)
-        camera = dict(settings.get('camera') or {'duration_sec':12,'easing':'easeInOut','fov':45,'loop':False,'keyframes':[]})
+        camera = {'duration_sec':12,'easing':'easeInOut','fov':45,'loop':False,'keyframes':[], **(settings.get('camera') or {})}
         camera.update(mode='path' if scene.camera_path_url else settings.get('camera',{}).get('mode','ab'), start_pos=vector(scene.cam_start_pos,camera.get('start_pos')),
             start_target=vector(scene.cam_start_target,camera.get('start_target')),end_pos=vector(scene.cam_zoom_pos,camera.get('end_pos')),end_target=vector(scene.cam_zoom_target,camera.get('end_target')))
         environment = settings.get('environment') or {'sky_preset':'morning_hue','hdri_url':'',

@@ -20,6 +20,7 @@ interface Props {
   environment: StudioEnvironmentConfig; water: HeritageWater | null;
   exploreArea: StudioExploreAreaConfig;
   useInterior?: boolean;
+  selectedKeyframeId?: string;
   endpoint: CameraEndpoint; narrationUrl: string | null; busy: boolean;
   onEndpoint: (endpoint: CameraEndpoint) => void;
   onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
@@ -28,7 +29,7 @@ interface Props {
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
-  environment, water, exploreArea, useInterior, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
+  environment, water, exploreArea, useInterior, selectedKeyframeId, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
   const [content, setContent] = useState<TourContent | null>(null);
   const [loadError, setLoadError] = useState('');
   const [modelError, setModelError] = useState('');
@@ -48,8 +49,9 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const playbackToken = useRef(0);
   const elapsed = useRef(0);
   const playingRef = useRef(false);
+  const fittedPose = useRef<EditorPose | null>(null);
   const duration = camera.mode === 'path' && audioDuration > 0 ? audioDuration : camera.duration_sec;
-  const sampleCamera = useMemo(() => createStudioCameraSampler(camera), [camera]);
+  const sampleCamera = useMemo(() => createStudioCameraSampler({ ...camera, loop:false }), [camera]);
   const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl, useInterior) : null;
   const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
   const issues = studioCameraIssues(camera, pathUrl);
@@ -63,6 +65,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     setPlaying(false);
     setExplorePreview(false);
   }, []);
+  useEffect(() => { stop(); setModelError(''); setProgress(0); }, [modelUrl, stop]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,7 +76,11 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     return () => controller.abort();
   }, [sceneId, revision, attempt]);
 
-  const ready = useCallback((value: TourEngine | null) => { setEngine(value); }, []);
+  const ready = useCallback((value: TourEngine | null) => {
+    const pose = value?.getCameraPose();
+    fittedPose.current = pose ? { position:pose.position.toArray(), target:pose.target.toArray(), up:pose.up.toArray(), fov:pose.fov } : null;
+    setEngine(value);
+  }, []);
   const failed = useCallback((error: string) => { setModelError(error === 'WEBGL_UNSUPPORTED' ? 'Trình duyệt không hỗ trợ WebGL.' : error); }, []);
   const applyPose = useCallback((pose: EditorPose) => engine?.restoreCameraPose({
     position: new THREE.Vector3(...pose.position), target: new THREE.Vector3(...pose.target),
@@ -116,10 +123,13 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     elapsed.current = 0;
     setSeconds(0);
     if (camera.mode === 'ab' && issues.length === 0) applyPose(getStudioPose(camera, endpoint));
-    if (camera.mode === 'keyframes') { const pose = sampleCamera(0); if (pose) applyPose(pose); }
+    if (camera.mode === 'keyframes') {
+      const time = camera.keyframes.find(shot => shot.id === selectedKeyframeId)?.time_sec ?? 0;
+      const pose = sampleCamera(time); if (pose) { elapsed.current = time; setSeconds(time); applyPose(pose); }
+    }
   // Editing camera values should reposition only the active authored endpoint.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera, endpoint, applyPose, stop]);
+  }, [camera, endpoint, selectedKeyframeId, applyPose, stop]);
 
   useEffect(() => {
     if (!engine) return;
@@ -218,7 +228,9 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   return <section className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
     <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
-      <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !exploreArea.enabled || busy || playing} aria-pressed={explorePreview}
+      <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !fittedPose.current || busy || playing || camera.mode === 'path'}
+        onClick={() => { engine?.exitExplore(); stop(); if (fittedPose.current) applyPose(fittedPose.current); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
+        <button type="button" className={styles['vp-btn']} disabled={!engine || !exploreArea.enabled || busy || playing} aria-pressed={explorePreview}
         onClick={() => { const next = !explorePreview; stop(); setExplorePreview(next); }}>{explorePreview ? 'Thoát khám phá' : 'Thử khám phá'}</button>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
         disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={endpoint === target} onClick={() => { stop(); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
         Góc {target === 'start' ? 'A' : 'B'}</button>)}</div></div>

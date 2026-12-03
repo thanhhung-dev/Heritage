@@ -105,11 +105,28 @@ try {
   await writeFile(path.join(output, 'index.html'), `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><style>body{margin:0;background:#f8f7f3}button,input,select{box-sizing:border-box}</style><div id="root"></div><script>sessionStorage.setItem('heritage_admin_access_token','studio-isolated-test');</script><script type="module" src="/app.js"></script></html>`);
   browser = await chromium.launch({ headless: true, executablePath: argument('--chromium') || process.env.STUDIO_CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  if(realModel){
+    // Real R2 permits localhost:3000, not this ephemeral fixture origin. Adapt
+    // CORS in the TEST browser only; never change a bucket or production header.
+    const cache=new Map();
+    await page.route(new URL(realModel).origin+'/**',async route=>{
+      const key=route.request().url()+':'+(route.request().headers().range||'');
+      let cached=cache.get(key);
+      if(!cached){
+        const response=await route.fetch({timeout:120000}),body=await response.body();
+        const headers={...response.headers(),'access-control-allow-origin':origin,'content-length':String(body.length)};
+        delete headers['content-encoding'];cached={status:response.status(),headers,body};cache.set(key,cached);
+      }
+      await route.fulfill(cached);
+    });
+  }
   const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(realModel?120000:30000);
   await page.goto(origin); await page.getByRole('heading', { name: 'Chưa mở được phân cảnh' }).waitFor(); unavailable = false;
   await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
   const capture = page.getByRole('button', { name: '◎ Lấy góc B từ camera hiện tại', exact: true }); await capture.waitFor();
   await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(b => b.textContent.includes('Lấy góc B từ camera'))?.disabled);
+  await page.getByRole('button',{name:'Vừa khung model',exact:true}).click();
+  await page.getByRole('button',{name:'◎ Lấy góc A từ camera hiện tại',exact:true}).click();
   const canvas = page.locator('canvas'); assert.equal(await canvas.count(), 1); await page.evaluate(() => { window.__studioCanvas = document.querySelector('canvas'); });
   const box = await canvas.boundingBox(); await page.mouse.move(box.x + box.width * .5, box.y + box.height * .5); await page.mouse.down(); await page.mouse.move(box.x + box.width * .7, box.y + box.height * .6, { steps: 12 }); await page.mouse.up(); await capture.click();
   await page.waitForFunction(() => Number(document.querySelector('input[aria-label="B Position X"]').value) !== -6, null, { timeout: 5000 });
@@ -117,12 +134,12 @@ try {
   await page.getByLabel('FOV góc B (độ)', { exact: true }).fill('65'); await page.getByRole('heading', { name: 'Camera A → B', exact: true }).click();
   await page.getByRole('button', { name: 'Phát preview', exact: true }).click(); await page.waitForFunction(() => Number(document.querySelector('input[type=range]').value) > .1); await page.getByRole('button', { name: 'Tạm dừng preview', exact: true }).click();
   const slider = page.getByRole('slider', { name: 'Thời điểm preview' }); await slider.focus(); await slider.press('End'); assert.equal(Number(await slider.inputValue()), 8);
-  await page.screenshot({ path: path.join(output, 'studio-desktop.png'), fullPage: true });
+  await page.screenshot({ path: path.join(output, 'studio-desktop.png'), fullPage: false });
   await page.getByRole('button', { name: 'Mặt nước', exact: true }).click(); await page.getByRole('checkbox', { name: 'Bật mặt nước' }).check(); await page.getByLabel('Nước Y', { exact: true }).fill('-1'); await page.getByRole('heading', { name: 'Mặt nước', exact: true }).click();
   rejectSave = 500; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByRole('alert').filter({ hasText: 'Save failed for test' }).waitFor(); assert.equal(await page.getByLabel('Nước Y', { exact: true }).inputValue(), '-1');
   rejectSave = 0; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByText('Đã lưu phân cảnh vào database.', { exact: true }).waitFor();
   assert.equal(writes.at(-1).water.position[1], -1); assert.equal(writes.at(-1).camera.end_fov, 65); assert.ok(!('audio' in writes.at(-1))); assert.equal(await page.evaluate(() => window.__studioCanvas === document.querySelector('canvas')), true);
-  await page.screenshot({ path: path.join(output, 'studio-water.png'), fullPage: true });
+  await page.screenshot({ path: path.join(output, 'studio-water.png'), fullPage: false });
   await page.getByRole('button',{name:'Câu chuyện',exact:true}).click();
   const narrative = page.getByRole('textbox',{name:'Nội dung câu chuyện',exact:true});
   await narrative.fill('Câu chuyện được biên tập trong Admin Studio.');
@@ -135,12 +152,15 @@ try {
   await page.getByRole('button',{name:'Camera Path',exact:true}).click();await page.getByLabel('Kiểu chuyển động camera').selectOption('keyframes');
   const addShot=page.getByRole('button',{name:'+ Thêm góc quay từ camera hiện tại',exact:true});await addShot.waitFor();await addShot.click();
   await page.getByLabel('Tên góc quay 3',{exact:true}).fill('Góc chi tiết');await page.getByLabel('FOV góc quay 3',{exact:true}).fill('72');
+  // Ctrl+S must commit an in-progress numeric input before reading the draft.
+  await page.keyboard.press('Control+s');await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();assert.equal(state.camera.keyframes[2].fov,72);
   await page.getByRole('heading',{name:'Camera Path · Keyframes',exact:true}).click();
   await page.getByRole('button',{name:'Tua tới góc quay 3',exact:true}).click();assert.equal(Number(await page.getByRole('slider',{name:'Thời điểm preview'}).inputValue()),12);
   await page.getByRole('button',{name:'Phát preview',exact:true}).click();await page.getByRole('button',{name:'Tạm dừng preview',exact:true}).click();
-  await page.getByRole('button',{name:'Lưu phân cảnh',exact:true}).click();await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();
+  await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();
   assert.equal(state.camera.mode,'keyframes');assert.equal(state.camera.keyframes.length,3);assert.equal(state.camera.keyframes[2].fov,72);
-  await page.screenshot({path:path.join(output,'studio-story-keyframes.png'),fullPage:true});
+  assert.ok(await page.evaluate(()=>{const stage=document.querySelector('[class*="editor-stage"]').getBoundingClientRect();return stage.height<innerHeight&&window.scrollY<100}), 'Long keyframe inspectors must scroll independently of the viewport');
+  await page.screenshot({path:path.join(output,'studio-story-keyframes.png'),fullPage:false});
   await page.reload();await page.getByRole('button',{name:'Camera Path',exact:true}).click();await page.getByRole('button',{name:'Tua tới góc quay 3',exact:true}).waitFor();
   assert.equal(await page.getByLabel('FOV góc quay 3',{exact:true}).inputValue(),'72');
   await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).click();await page.getByRole('button',{name:'storage',exact:true}).click();
@@ -162,4 +182,4 @@ try {
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ status: 'PASS', model:realModel?'real public R2 GLB (read only)':'synthetic test geometry', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', 'narrative reload', 'undo/redo', 'Ctrl+S', 'keyframe capture and reload', 'R2 model picker', 'model inheritance', 'story order', 'new scene navigation', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
 } catch (error) { if (page) { await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}); console.error((await page.locator('body').innerText()).slice(-2500)); } console.error('Browser artifacts:', output); throw error; }
-finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+finally { if(page)await page.unrouteAll({behavior:'ignoreErrors'}); await browser?.close(); await new Promise(resolve => server.close(resolve)); }
