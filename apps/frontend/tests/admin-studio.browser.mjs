@@ -1,0 +1,99 @@
+/** Isolated UI regression: actual Studio/engine, synthetic model/API, no real database writes.
+ * Needs existing Playwright (STUDIO_PLAYWRIGHT_MODULE) and optionally STUDIO_CHROMIUM_PATH.
+ */
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url);
+const { build } = require('esbuild');
+const argument = name => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
+const { chromium } = require(argument('--playwright') || process.env.STUDIO_PLAYWRIGHT_MODULE || 'playwright');
+const THREE = require('three');
+const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const output = await mkdtemp(path.join(tmpdir(), 'heritage-admin-studio-'));
+let unavailable = true, rejectSave = 0, version = 0;
+const writes = [];
+const heritage = { id: 1, slug: 'studio-test', title: 'Di sản · Kiểm thử Studio', publish_state: 'draft', updated_at: '2026-12-03T00:00:00Z', exterior_model_url: '/model.glb', interior_model_url: null, lat: null, lng: null, language1: { code: 'vi', name: 'Tiếng Việt' }, language2: null, scene_count: 2 };
+let state = { signature: 'a'.repeat(64), heritage, scene: { id: 1, heritage_id: 1, sequence: 0, title: 'Phân cảnh kiểm thử', description: '', instant_move: false, camera_path_url: null },
+  camera: { mode: 'ab', duration_sec: 8, easing: 'linear', fov: 50, start_fov: 50, end_fov: 55, start_pos: { x: 8, y: 5, z: 10 }, start_target: { x: 0, y: 1, z: 0 }, end_pos: { x: -6, y: 4, z: 8 }, end_target: { x: 0, y: 1.5, z: 0 }, start_up: { x: 0, y: 1, z: 0 }, end_up: { x: 0, y: 1, z: 0 }, loop: false, keyframes: [] },
+  environment: { sky_preset: 'morning_hue', hdri_url: '', sun_elevation: 45, sun_azimuth: 0, exposure: 1, ambient_intensity: 1, fog_enabled: false, fog_color: '#ffffff', fog_near: 1, fog_far: 1000 },
+  exploreArea: { enabled: false, mode: 'orbit', min_bounds: { x: -10, y: -10, z: -10 }, max_bounds: { x: 10, y: 10, z: 10 }, spawn_pos: { x: 0, y: 2, z: 4 }, spawn_target: { x: 0, y: 0, z: 0 }, min_distance: 0, max_distance: 100, max_polar_deg: 90, collision_enabled: false },
+  water: null, hotspots: [], models: [], audio: { signature: 'b'.repeat(64), tracks: [], voices: [] } };
+function content() {
+  const scene = { ...state.scene, slug: 's1', camera: { node_name: null, start_position: state.camera.start_pos, start_target: state.camera.start_target, zoom_position: state.camera.end_pos, zoom_target: state.camera.end_target, path_url: null, instant_move: false }, sky: null, water: state.water, models: [], voice_clips: [], media: [], interactive: [], highlights: [] };
+  return { modelUrl: heritage.exterior_model_url, payload: { heritage, overview: null, scenes: [scene, { ...scene, id: 2, sequence: 1, slug: 's2', title: 'Phân cảnh thứ hai' }] }, playback: {} };
+}
+function model() {
+  const geometry = new THREE.BoxGeometry(4, 3, 2).toNonIndexed();
+  const p = Buffer.from(geometry.attributes.position.array.buffer), n = Buffer.from(geometry.attributes.normal.array.buffer), bin = Buffer.concat([p, n]);
+  const doc = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, translation: [0, 1.5, 0] }], meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, material: 0 }] }], materials: [{ pbrMetallicRoughness: { baseColorFactor: [.68, .5, .32, 1], metallicFactor: 0, roughnessFactor: .8 }, doubleSided: true }], buffers: [{ byteLength: bin.length }], bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: p.length }, { buffer: 0, byteOffset: p.length, byteLength: n.length }], accessors: [{ bufferView: 0, componentType: 5126, count: geometry.attributes.position.count, type: 'VEC3', min: [-2, -1.5, -1], max: [2, 1.5, 1] }, { bufferView: 1, componentType: 5126, count: geometry.attributes.normal.count, type: 'VEC3' }] };
+  let json = Buffer.from(JSON.stringify(doc)); json = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 32)]);
+  const head = Buffer.alloc(20); head.writeUInt32LE(0x46546c67, 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(28 + json.length + bin.length, 8); head.writeUInt32LE(json.length, 12); head.writeUInt32LE(0x4e4f534a, 16);
+  const chunk = Buffer.alloc(8); chunk.writeUInt32LE(bin.length); chunk.writeUInt32LE(0x004e4942, 4); geometry.dispose(); return Buffer.concat([head, json, chunk, bin]);
+}
+const glb = model();
+const server = createServer(async (req, res) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const json = (body, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  if (pathname === '/api/admin/scenes/1/studio') {
+    if (unavailable) return json({ detail: 'API fixture unavailable' }, 503);
+    if (req.method === 'PUT') {
+      const chunks = []; for await (const chunk of req) chunks.push(chunk); const body = JSON.parse(Buffer.concat(chunks)); writes.push(body);
+      if (rejectSave) return json({ detail: 'Save failed for test' }, rejectSave);
+      state = { ...state, camera: body.camera, environment: body.environment, exploreArea: body.exploreArea, hotspots: body.hotspots, water: 'water' in body ? body.water : state.water, signature: (++version).toString(16).padStart(64, '0') };
+    }
+    return json(state);
+  }
+  if (pathname === '/api/admin/heritages/1/content') return json(content().payload);
+  if (pathname === '/api/admin/scenes/1/preview') return json(content());
+  if (pathname === '/model.glb') { res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': glb.length }); res.end(glb); return; }
+  if (pathname.startsWith('/api/')) return json({ detail: 'Unexpected test request' }, 404);
+  try { const name = pathname === '/' ? 'index.html' : path.basename(pathname); const data = await readFile(path.join(output, name)); res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html' }); res.end(data); }
+  catch { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let browser, page;
+try {
+  await build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import StudioPage from ${JSON.stringify(path.join(frontend, 'features/admin/StudioPage.tsx'))};createRoot(document.getElementById('root')).render(<StudioPage/>);`, resolveDir: frontend, sourcefile: 'studio-check.tsx', loader: 'tsx' }, bundle: true, outdir: output, entryNames: 'app', format: 'esm', splitting: true, jsx: 'automatic', tsconfig: path.join(frontend, 'tsconfig.json'), nodePaths: [path.join(frontend, 'node_modules')],
+    define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_API_URL': JSON.stringify(`${origin}/api`), 'process.env': '{}' }, loader: { '.module.css': 'local-css', '.svg': 'file', '.png': 'file', '.webp': 'file', '.jpg': 'file', '.wasm': 'file' },
+    plugins: [{ name: 'isolated-next-router', setup(b) {
+      b.onResolve({ filter: /^next\/(navigation|link)$/ }, args => ({ path: args.path, namespace: 'test-router' }));
+      b.onLoad({ filter: /.*/, namespace: 'test-router' }, args => ({ resolveDir: frontend, contents: args.path.endsWith('/link') ? `import React from 'react';export default function Link({href,children,...rest}){return React.createElement('a',{href,...rest},children)}` : `export const useParams=()=>({sceneId:'1'});export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>({push:url=>{window.__studioNavigation=url}});` }));
+    } }], logLevel: 'warning' });
+  await writeFile(path.join(output, 'index.html'), `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><style>body{margin:0;background:#f8f7f3}button,input,select{box-sizing:border-box}</style><div id="root"></div><script>sessionStorage.setItem('heritage_admin_access_token','studio-isolated-test');</script><script type="module" src="/app.js"></script></html>`);
+  browser = await chromium.launch({ headless: true, executablePath: argument('--chromium') || process.env.STUDIO_CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
+  page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(20000);
+  await page.goto(origin); await page.getByRole('heading', { name: 'Chưa mở được phân cảnh' }).waitFor(); unavailable = false;
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  const capture = page.getByRole('button', { name: '◎ Lấy góc B từ camera hiện tại', exact: true }); await capture.waitFor();
+  await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(b => b.textContent.includes('Lấy góc B từ camera'))?.disabled);
+  const canvas = page.locator('canvas'); assert.equal(await canvas.count(), 1); await page.evaluate(() => { window.__studioCanvas = document.querySelector('canvas'); });
+  const box = await canvas.boundingBox(); await page.mouse.move(box.x + box.width * .5, box.y + box.height * .5); await page.mouse.down(); await page.mouse.move(box.x + box.width * .7, box.y + box.height * .6, { steps: 12 }); await page.mouse.up(); await capture.click();
+  await page.waitForFunction(() => Number(document.querySelector('input[aria-label="B Position X"]').value) !== -6, null, { timeout: 5000 });
+  assert.notEqual(Number(await page.getByLabel('B Position X', { exact: true }).inputValue()), -6);
+  await page.getByLabel('FOV góc B (độ)', { exact: true }).fill('65'); await page.getByRole('heading', { name: 'Camera A → B', exact: true }).click();
+  await page.getByRole('button', { name: 'Phát preview', exact: true }).click(); await page.waitForFunction(() => Number(document.querySelector('input[type=range]').value) > .1); await page.getByRole('button', { name: 'Tạm dừng preview', exact: true }).click();
+  const slider = page.getByRole('slider', { name: 'Thời điểm preview' }); await slider.focus(); await slider.press('End'); assert.equal(Number(await slider.inputValue()), 8);
+  await page.screenshot({ path: path.join(output, 'studio-desktop.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Mặt nước', exact: true }).click(); await page.getByRole('checkbox', { name: 'Bật mặt nước' }).check(); await page.getByLabel('Nước Y', { exact: true }).fill('-1'); await page.getByRole('heading', { name: 'Mặt nước', exact: true }).click();
+  rejectSave = 500; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByRole('alert').filter({ hasText: 'Save failed for test' }).waitFor(); assert.equal(await page.getByLabel('Nước Y', { exact: true }).inputValue(), '-1');
+  rejectSave = 0; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByText('Đã lưu phân cảnh vào database.', { exact: true }).waitFor();
+  assert.equal(writes.at(-1).water.position[1], -1); assert.equal(writes.at(-1).camera.end_fov, 65); assert.ok(!('audio' in writes.at(-1))); assert.equal(await page.evaluate(() => window.__studioCanvas === document.querySelector('canvas')), true);
+  await page.screenshot({ path: path.join(output, 'studio-water.png'), fullPage: true });
+  await page.getByLabel('Nước Y', { exact: true }).fill('-2'); await page.getByRole('heading', { name: 'Mặt nước', exact: true }).click(); rejectSave = 409; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByRole('alert').filter({ hasText: 'Dữ liệu đã được thay đổi' }).waitFor();
+  page.once('dialog', d => d.dismiss()); await page.getByRole('button', { name: 'Tải lại dữ liệu', exact: true }).click(); assert.equal(await page.getByLabel('Nước Y', { exact: true }).inputValue(), '-2');
+  page.once('dialog', d => d.dismiss()); await page.getByRole('link').filter({ hasText: 'Phân cảnh thứ hai' }).click(); assert.equal(new URL(page.url()).pathname, '/');
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: path.join(output, 'studio-mobile.png'), fullPage: true }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  rejectSave = 0; heritage.exterior_model_url = null;
+  // Reloading this isolated harness intentionally discards the unsaved local draft.
+  page.once('dialog', d => d.accept()); await page.reload(); await page.getByText('Chưa có model cho phân cảnh', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ status: 'PASS', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
+} catch (error) { if (page) { await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}); console.error((await page.locator('body').innerText()).slice(-2500)); } console.error('Browser artifacts:', output); throw error; }
+finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

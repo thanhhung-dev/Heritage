@@ -6,11 +6,20 @@ Backend tái sử dụng CRUD di sản/scene, upload R2, audio, audit và Studio
 Đợt này bổ sung tổng hợp Tour Manager, nhập JSON Dev Studio và trả cấu hình authoring
 trong API content/preview/public. Frontend chưa được nối API trong đợt này.
 
-Không có migration mới. Cấu hình mặt nước nằm trong
+Migration `apps/backend/migrations/2026-12-02_admin_scene_workspace.sql` tạo bảng
+`admin_scene_workspace` cho cấu hình authoring bổ sung. Cấu hình mặt nước nằm trong
 `admin_scene_workspace.settings.water`, camera authoring nằm trong `settings.camera`.
 Đây là nguồn cấu hình của API đợt này; không đọc/ghi cột `scene.water` trong migration
 mặt nước trước đó. Các cột camera hiện có vẫn lưu vị trí/target và camera path.
-Admin Studio cần các bảng workspace/audit của hệ thống hiện có; thiếu bảng trả 503.
+
+Trước khi dùng Admin Studio trên API database, áp dụng migration workspace.
+Endpoint `GET /api/admin/scenes/{scene_id}/studio` yêu cầu `admin_scene_workspace`;
+lưu cấu hình còn yêu cầu `admin_audit_event`, còn đăng ký model yêu cầu
+`admin_asset_upload` và `admin_audit_event`. Các bảng này không tự tạo khi khởi động;
+nếu thiếu, API trả 503.
+Xem [quy trình rollout Admin backend](../../../docs/admin-backend-rollout-2026-12-02.md)
+để áp dụng các migration SQL theo thứ tự trên đúng database.
+
 API public vẫn đọc được di sản cũ khi chưa có bảng workspace (camera mặc định, không có nước).
 
 ## Luồng tạo nội dung
