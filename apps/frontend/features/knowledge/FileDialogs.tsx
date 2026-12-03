@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Modal } from "antd";
 import { ApiError } from "../../lib/api";
-import { knowledgeApi, knowledgeError } from "../../services/knowledge.service";
-import type { KnowledgeFile } from "./types";
+import { changeR2Folder, knowledgeApi, knowledgeError } from "../../services/knowledge.service";
+import type { KnowledgeFile, KnowledgeFolder } from "./types";
 import styles from "./knowledge.module.css";
 
 export function CreateFolderDialog({ prefix, open, close, created }: { prefix: string; open: boolean; close: () => void; created: () => void }) {
@@ -48,5 +48,26 @@ export function DeleteFileDialog({ file, close, deleted }: { file: KnowledgeFile
     <p className={styles.muted}>Other files and folders will be kept.</p>
     {error && <p className={styles.formError} role="alert">{error}</p>}
     <div className={styles.dialogFooter}><Button disabled={busy} onClick={close}>Cancel</Button><Button danger type="primary" loading={busy} onClick={() => void remove()}>Delete file</Button></div>
+  </Modal>;
+}
+
+export function ManageFolderDialog({ folder, mode, close, saved }: { folder: KnowledgeFolder | null; mode: 'rename' | 'delete'; close: () => void; saved: () => void }) {
+  const [name, setName] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  useEffect(() => { setName(folder?.name ?? ''); setError(''); }, [folder]);
+  async function submit() {
+    if (!folder || lock.current) return;
+    lock.current = true; setBusy(true); setError('');
+    try { await changeR2Folder(folder.prefix, mode === 'rename' ? name : undefined); saved(); close(); }
+    catch (failure) { setError(knowledgeError(failure)); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  return <Modal title={mode === 'rename' ? 'Rename folder' : 'Delete folder?'} open={Boolean(folder)} onCancel={() => { if (!busy) close(); }}
+    onOk={() => void submit()} confirmLoading={busy} okText={mode === 'rename' ? 'Rename folder' : 'Delete folder'}
+    okButtonProps={{ danger: mode === 'delete', disabled: mode === 'rename' && !name.trim() }} closable={!busy} maskClosable={!busy} cancelButtonProps={{ disabled: busy }}>
+    <p>Only empty folders can be renamed or deleted. Move or remove their files first.</p>
+    <code className={styles.exactKey}>{folder?.prefix}</code>
+    {mode === 'rename' && <><label htmlFor="rename-r2-folder">Folder name</label><Input id="rename-r2-folder" value={name} onChange={event => setName(event.target.value)} disabled={busy} /></>}
+    {error && <p className={styles.formError} role="alert">{error}</p>}
   </Modal>;
 }

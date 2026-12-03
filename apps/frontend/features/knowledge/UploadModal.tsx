@@ -170,7 +170,7 @@ export function UploadDocumentsModal({
           <div className={styles.noticeBody}>
             <span className={styles.noticeTitle}>Upload does not publish to the chatbot</span>
             <p>
-              Files are stored in Cloudflare R2 only. Review and chatbot indexing are not available yet.
+              Files are stored in Cloudflare R2. Register metadata, then use the review queue and RAG pipeline to publish a source to search.
             </p>
           </div>
         </div>

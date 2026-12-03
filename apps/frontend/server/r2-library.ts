@@ -212,7 +212,7 @@ export function createR2LibraryHandler({ verify = readAdminIdentity, execute = w
           if (!/\.(md|txt|json|html|vtt|csv)$/i.test(object.name)) throw new LibraryError(415, 'Preview is available for text files. Download this file to view it.');
           if (object.size > TEXT_LIMIT) throw new LibraryError(413, 'This source is too large for inline preview. Download it instead.');
           const body = await boundedBody(await store.read(key, object.etag), TEXT_LIMIT);
-          let content: string; try { content = new TextDecoder('utf-8', { fatal: true }).decode(body); } catch { throw new LibraryError(415, 'This source is not UTF-8 text. Download it instead.'); }
+          let content: string; try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body); } catch { throw new LibraryError(415, 'This source is not UTF-8 text. Download it instead.'); }
           return respond({ key, content, contentType: 'text/plain; charset=utf-8', size: body.byteLength, etag: object.etag });
         }
         const registeredDoc = await registered(token, key, store.bucket, request.signal);

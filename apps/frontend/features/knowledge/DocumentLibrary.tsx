@@ -7,7 +7,7 @@ import { App, Dropdown, Tooltip } from "antd";
 import { knowledgeError } from "../../services/knowledge.service";
 import { DesignIcon } from "./DesignIcon";
 import { FolderBrowser, KnowledgeBreadcrumbs } from "./FolderBrowser";
-import { CreateFolderDialog, DeleteFileDialog } from "./FileDialogs";
+import { CreateFolderDialog, DeleteFileDialog, ManageFolderDialog } from "./FileDialogs";
 import { UploadDocumentsModal } from "./UploadModal";
 import { breadcrumbParts, documentHref, libraryHref, uploadHref } from "./folder-state";
 import { formatFileSize } from "./file-policy";
@@ -15,7 +15,7 @@ import { KnowledgeFeedback } from "./KnowledgeFeedback";
 import { useKnowledge } from "./KnowledgeProvider";
 import { downloadKnowledgeFile } from "./knowledge-actions";
 import { useKnowledgeFolder } from "./useKnowledgeFolder";
-import type { KnowledgeFile } from "./types";
+import type { KnowledgeFile, KnowledgeFolder } from "./types";
 import { documentIndexLabel, useDocumentStates } from "./useDocumentStates";
 import { useAdminAccess } from '@/features/admin/AdminShell';
 import { DocumentReplacement } from './DocumentReplacement';
@@ -63,6 +63,7 @@ export function DocumentLibrary() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [deleting, setDeleting] = useState<KnowledgeFile | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [folderAction, setFolderAction] = useState<{ folder: KnowledgeFolder; mode: 'rename' | 'delete' } | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -276,6 +277,10 @@ export function DocumentLibrary() {
                         <Link href={libraryHref(folder.prefix)} className={styles.rowActionLink}>
                           Open folder
                         </Link>
+                        {can('storage.manage') && <Dropdown menu={{ items: [
+                          { key: 'rename', label: 'Rename empty folder', onClick: () => setFolderAction({ folder, mode: 'rename' }) },
+                          { key: 'delete', label: 'Delete empty folder', danger: true, onClick: () => setFolderAction({ folder, mode: 'delete' }) },
+                        ] }} trigger={['click']}><button type="button" className={styles.rowActionLink} aria-label={`Manage folder ${folder.name}`}>Manage</button></Dropdown>}
                       </div>
                     </div>
                   </div>
@@ -456,10 +461,10 @@ export function DocumentLibrary() {
                     : "Select a document row above to inspect replacement options."}
                 </p>
               </div>
-              <DocumentReplacement document={indexing.documents.find(doc=>doc.object_key===selected?.key)} />
+              <DocumentReplacement document={indexing.documents.find(doc=>doc.object_key===selected?.key)} file={selected ?? undefined} onSaved={listing.refresh} />
             </div>
             <p className={styles.muted}>
-              Replacing a file creates a revision. Review and index the new revision before retiring its previous source.
+              Unregistered files are replaced in R2. Registered documents create a new revision for review and indexing.
             </p>
           </div>
 
@@ -467,13 +472,14 @@ export function DocumentLibrary() {
             <DesignIcon name="library-Info" />
             <div className={styles.noticeBody}>
               <p>
-                Upload supports multiple Markdown (.md), TXT (.txt), or JSON (.json) files. New uploads are stored in Cloudflare R2 (<code>{listing.page?.bucket ?? '?'}</code>) only. Save metadata and request reindexing from RAG pipeline to add a source to the search index. Review is a separate workflow.
+                Upload supports Markdown, TXT, JSON, HTML and PDF files up to 25 MiB each. New uploads are stored in Cloudflare R2 (<code>{listing.page?.bucket ?? '?'}</code>). Save metadata and request indexing from RAG pipeline to add a source to search.
               </p>
             </div>
           </div>
         </div>
       </div>
 
+      <ManageFolderDialog folder={folderAction?.folder ?? null} mode={folderAction?.mode ?? 'rename'} close={() => setFolderAction(null)} saved={listing.refresh} />
       <CreateFolderDialog
         prefix={listing.prefix}
         open={createOpen}

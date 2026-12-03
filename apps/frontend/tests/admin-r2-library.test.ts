@@ -27,7 +27,7 @@ function fixture(options: Partial<Parameters<typeof createR2LibraryHandler>[0]> 
     { method?: string; data?: unknown; ticket?: string; token?: string; fileKey?: string; headers?: Record<string, string> } = {}) => handler(new Request(
       'http://localhost/api/admin/r2/library?' + new URLSearchParams({ action, ...(ticket ? { ticket } : { key: fileKey }) }),
       { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(typeof data === 'object' && !(data instanceof Uint8Array) ? { 'Content-Type': 'application/json' } : {}), ...headers },
-        ...(data === undefined ? {} : { body: data instanceof Uint8Array || typeof data === 'string' ? data : JSON.stringify(data) }) }));
+        ...(data === undefined ? {} : { body: data instanceof Uint8Array ? new Uint8Array(data).buffer : typeof data === 'string' ? data : JSON.stringify(data) }) }));
   async function begin(name = 'Di sản Huế.md', size = 5, expectedEtag?: string) {
     const result = await request('upload', { method: 'POST', data: { folder: 'qa-library/', filename: name, size, contentType: 'text/markdown', expectedEtag } });
     assert.equal(result.status, 201); return await result.json() as KnowledgeUploadTicket;
