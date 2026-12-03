@@ -161,7 +161,6 @@ const STORAGE_KEY_HERITAGES = 'hg_admin_fe_heritages_v1';
 const STORAGE_KEY_SCENES = 'hg_admin_fe_scenes_v1';
 const STORAGE_KEY_STUDIO = 'hg_admin_fe_studio_v1';
 
-export const REGIONS = ['Miền Bắc', 'Miền Trung', 'Miền Nam'] as const;
 
 export const INITIAL_MOCK_HERITAGES: HeritageAdminItem[] = [
   {

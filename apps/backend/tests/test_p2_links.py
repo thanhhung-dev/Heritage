@@ -64,17 +64,23 @@ class SelectedBadgeTests(unittest.IsolatedAsyncioTestCase):
         repo.search_evidence.assert_not_awaited()
         generate.assert_not_called()
 
-    async def test_linked_but_over_budget_passage_never_reaches_the_model(self):
-        oversized = SimpleNamespace(id="linked", text="x" * 4800, active_area_id=AREA)
+    async def test_long_linked_passage_is_excerpted_before_generation(self):
+        fact = 'Bài văn Khiêm Cung Ký do vua Tự Đức tự tay soạn.'
+        oversized = SimpleNamespace(
+            id="linked", text="Cảnh quan sân vườn rộng rãi.\n" * 200 + fact, active_area_id=AREA,
+            to_source=lambda: {"passage_id": "linked", "active_area_id": AREA},
+        )
         repo = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(
             evidence=[oversized], graph_context=[])))
-        generate = Mock()
+        generate = Mock(return_value=json.dumps({"answer_type": "answered", "answer": fact,
+                                                 "source_ids": ["linked"]}))
         result = await answer_in_area(self.request(), repo, generate,
                                       lambda: SimpleNamespace(truncated=False),
                                       reply_context=self.snapshot(links={"linked": LINK}))
-        self.assertEqual(result["answer_type"], "insufficient_evidence")
-        self.assertEqual(result["sources"], [])
-        generate.assert_not_called()
+        self.assertEqual(result["answer_type"], "answered")
+        self.assertEqual([item['passage_id'] for item in result['sources']], ['linked'])
+        self.assertIn(fact, generate.call_args.kwargs['context'])
+        self.assertLess(len(generate.call_args.kwargs['context']), 4800)
 
     async def test_selected_badge_only_cites_its_passage_not_a_same_named_neighbour(self):
         evidence = [SimpleNamespace(id=identity, text=TEXT, active_area_id=AREA,

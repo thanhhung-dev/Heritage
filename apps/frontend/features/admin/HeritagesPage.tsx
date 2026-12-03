@@ -1,7 +1,22 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  Button,
+  Empty,
+  Input,
+  Pagination,
+  Segmented,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tag,
+  Typography,
+  type TableColumnsType,
+} from "antd";
 import {
   computeHeritageKpis,
   deleteHeritageItem,
@@ -9,35 +24,42 @@ import {
   formatShortDate,
   listHeritages,
   publishHeritageItem,
-  REGIONS,
   saveHeritageItem,
   type DataSourceMode,
   type HeritageAdminItem,
   type PublishState,
-} from './content-adapter';
-import HeritageDeleteModal from './heritages/HeritageDeleteModal';
-import HeritageEditorView from './heritages/HeritageEditorView';
-import styles from './heritages/heritages.module.css';
+} from "@/features/admin/content-adapter";
+import HeritageDeleteModal from "@/features/admin/heritages/HeritageDeleteModal";
+import HeritageEditorView from "@/features/admin/heritages/HeritageEditorView";
+import styles from "@/features/admin/heritages/heritages.module.css";
+
+const { Text } = Typography;
+
+const PUBLISH_TAG: Record<PublishState, { label: string; color: string }> = {
+  published: { label: "Published", color: "success" },
+  pending_review: { label: "Pending Review", color: "warning" },
+  draft: { label: "Draft", color: "default" },
+};
 
 function createEmptyHeritage(): HeritageAdminItem {
   return {
     id: 0,
-    slug: '',
-    title: '',
-    tagline: '',
-    headline: '',
-    description: '',
-    region: 'Miền Trung',
+    slug: "",
+    title: "",
+    tagline: "",
+    headline: "",
+    description: "",
+    region: "Miền Trung", // data value, kept as-is so it matches existing records
     lat: null,
     lng: null,
     map_zoom: 16,
-    languages: ['vi'],
-    publish_state: 'draft',
-    launch_date: '',
+    languages: ["vi"],
+    publish_state: "draft",
+    launch_date: "",
     updated_at: new Date().toISOString(),
     scene_count: 0,
-    exterior_status: 'missing',
-    interior_status: 'missing',
+    exterior_status: "missing",
+    interior_status: "missing",
     card_image_url: null,
     splash_image_url: null,
     hover_video_url: null,
@@ -51,21 +73,25 @@ function createEmptyHeritage(): HeritageAdminItem {
 }
 
 export default function HeritagesPage() {
+  const router = useRouter();
+
   const [items, setItems] = useState<HeritageAdminItem[]>([]);
-  const [source, setSource] = useState<DataSourceMode>('mock');
+  const [source, setSource] = useState<DataSourceMode>("mock");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const [statusFilter, setStatusFilter] = useState<'all' | PublishState>('all');
-  const [search, setSearch] = useState('');
-  const [regionFilter, setRegionFilter] = useState('all');
-  const [modelFilter, setModelFilter] = useState<'all' | 'ready' | 'attention'>('all');
-  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [statusFilter, setStatusFilter] = useState<"all" | PublishState>("all");
+  const [search, setSearch] = useState("");
+  const [regionFilter, setRegionFilter] = useState("all");
+  const [modelFilter, setModelFilter] = useState<"all" | "ready" | "attention">(
+    "all",
+  );
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
   const [editorState, setEditorState] = useState<{
-    mode: 'create' | 'edit';
+    mode: "create" | "edit";
     item: HeritageAdminItem;
   } | null>(null);
   const [deleting, setDeleting] = useState<HeritageAdminItem | null>(null);
@@ -84,18 +110,19 @@ export default function HeritagesPage() {
 
   const kpis = useMemo(() => computeHeritageKpis(items), [items]);
   const availableRegions = useMemo(
-    () => Array.from(new Set([...items.map(i => i.region).filter(Boolean), ...REGIONS])),
+    () => Array.from(new Set(items.map((i) => i.region).filter(Boolean))),
     [items],
   );
 
   const statusCounts = useMemo(
     () => ({
       all: items.length,
-      draft: items.filter(i => i.publish_state === 'draft').length,
-      pending_review: items.filter(i => i.publish_state === 'pending_review').length,
-      published: items.filter(i => i.publish_state === 'published').length,
+      draft: items.filter((i) => i.publish_state === "draft").length,
+      pending_review: items.filter((i) => i.publish_state === "pending_review")
+        .length,
+      published: items.filter((i) => i.publish_state === "published").length,
     }),
-    [items]
+    [items],
   );
 
   const filtered = useMemo(
@@ -106,25 +133,29 @@ export default function HeritagesPage() {
         region: regionFilter,
         model3d: modelFilter,
       }),
-    [items, statusFilter, search, regionFilter, modelFilter]
+    [items, statusFilter, search, regionFilter, modelFilter],
   );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const visibleRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visibleRows = filtered.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
 
   function resetFilters() {
-    setStatusFilter('all');
-    setSearch('');
-    setRegionFilter('all');
-    setModelFilter('all');
+    setStatusFilter("all");
+    setSearch("");
+    setRegionFilter("all");
+    setModelFilter("all");
     setPage(1);
   }
 
   async function handleSaveDraft(item: HeritageAdminItem) {
     setBusy(true);
     try {
-      const payload = editorState?.mode === 'create' ? { ...item, id: undefined } : item;
+      const payload =
+        editorState?.mode === "create" ? { ...item, id: undefined } : item;
       await saveHeritageItem(payload);
       await loadData();
       setEditorState(null);
@@ -137,9 +168,9 @@ export default function HeritagesPage() {
     setBusy(true);
     try {
       const saved = await saveHeritageItem(
-        editorState?.mode === 'create' ? { ...item, id: undefined } : item
+        editorState?.mode === "create" ? { ...item, id: undefined } : item,
       );
-      await publishHeritageItem(saved.item, 'published');
+      await publishHeritageItem(saved.item, "published");
       await loadData();
       setEditorState(null);
     } finally {
@@ -158,6 +189,121 @@ export default function HeritagesPage() {
     }
   }
 
+  const columns: TableColumnsType<HeritageAdminItem> = [
+    {
+      title: "Heritage / Slug",
+      key: "heritage",
+      width: 280,
+      render: (_, row) => (
+        <div className={styles["heritage-cell"]}>
+          <div className={styles["thumb"]}>
+            {row.card_image_url?.startsWith("http") ? (
+              <img src={row.card_image_url} alt={row.title} />
+            ) : (
+              <span>3D</span>
+            )}
+          </div>
+          <div>
+            <div className={styles["heritage-name"]}>{row.title}</div>
+            <div className={styles["heritage-slug"]}>{row.slug}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "Region",
+      dataIndex: "region",
+      key: "region",
+      render: (region: string) => region || "—",
+    },
+    {
+      title: "Scenes",
+      dataIndex: "scene_count",
+      key: "scene_count",
+      render: (n: number) => `${n} scenes`,
+    },
+    {
+      title: "3D Model",
+      key: "models",
+      render: (_, row) => (
+        <div className={styles["model-lines"]}>
+          <Text
+            type={
+              row.exterior_status === "ready"
+                ? "success"
+                : row.exterior_status === "review"
+                  ? "warning"
+                  : "danger"
+            }
+          >
+            {row.exterior_status === "ready"
+              ? "Exterior ✓"
+              : row.exterior_status === "review"
+                ? "Exterior Review"
+                : "Exterior Missing"}
+          </Text>
+          <Text type={row.interior_status === "ready" ? "success" : "danger"}>
+            {row.interior_status === "ready"
+              ? "Interior ✓ · GLB"
+              : "Interior Missing"}
+          </Text>
+        </div>
+      ),
+    },
+    {
+      title: "Status",
+      dataIndex: "publish_state",
+      key: "publish_state",
+      render: (state: PublishState) => (
+        <Tag color={PUBLISH_TAG[state].color} bordered={false}>
+          {PUBLISH_TAG[state].label}
+        </Tag>
+      ),
+    },
+    {
+      title: "Updated",
+      dataIndex: "updated_at",
+      key: "updated_at",
+      render: (value: string) => formatShortDate(value),
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      render: (_, row) => (
+        <Space size={6} wrap>
+          <Button
+            size="small"
+            onClick={() => setEditorState({ mode: "edit", item: row })}
+          >
+            Edit Info
+          </Button>
+          <Button
+            size="small"
+            onClick={() => router.push(`/admin/tours?heritage=${row.id}`)}
+          >
+            Open Tour Workspace
+          </Button>
+          <Button
+            size="small"
+            onClick={() =>
+              router.push(`/admin/studio/${row.id * 100 + 1}?tab=preview`)
+            }
+          >
+            Preview
+          </Button>
+          <Button
+            size="small"
+            type="link"
+            danger
+            onClick={() => setDeleting(row)}
+          >
+            Delete
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
   if (editorState) {
     return (
       <HeritageEditorView
@@ -171,373 +317,244 @@ export default function HeritagesPage() {
     );
   }
 
-  const startIdx = filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const endIdx = Math.min(safePage * pageSize, filtered.length);
+  const emptyNode = (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={
+        <>
+          <div className={styles["empty-title"]}>No heritages found</div>
+          <p className={styles["empty-desc"]}>
+            No results for “{search || "the current filters"}”. Try another
+            keyword or reset the filters to see all {items.length} heritages.
+          </p>
+        </>
+      }
+    >
+      <Button type="primary" onClick={resetFilters}>
+        Reset search &amp; filters
+      </Button>
+    </Empty>
+  );
 
   return (
-    <div className={styles['page']}>
-      <header className={styles['action-bar']}>
+    <div className={styles["page"]}>
+      <header className={styles["action-bar"]}>
         <div>
-          <div className={styles['eyebrow']}>HERITAGE LIBRARY</div>
-          <h1 className={styles['title']}>Di sản Việt Nam</h1>
-          <p className={styles['subtitle']}>
-            Quản lý thông tin, phân cảnh và mô hình 3D của từng di sản.
+          <div className={styles["eyebrow"]}>HERITAGE LIBRARY</div>
+          <h1 className={styles["title"]}>Vietnam Heritage</h1>
+          <p className={styles["subtitle"]}>
+            Manage information, scenes, and 3D models for each heritage site.
           </p>
         </div>
-        <div className={styles['bar-actions']}>
-          <Link href="/admin/tours" className={styles['btn']}>
-            Kịch bản Tour
+        <Space wrap>
+          <Link href="/admin/tours">
+            <Button>Tour Scripts</Button>
           </Link>
-          <Link href="/admin/heritages/files" className={styles['btn']}>
-            Kho R2 3D &amp; Media
+          <Link href="/admin/heritages/files">
+            <Button>R2 3D &amp; Media Storage</Button>
           </Link>
-          <button
-            type="button"
-            className={`${styles['btn']} ${styles['btn-primary']}`}
-            onClick={() => setEditorState({ mode: 'create', item: createEmptyHeritage() })}
+          <Button
+            type="primary"
+            onClick={() =>
+              setEditorState({ mode: "create", item: createEmptyHeritage() })
+            }
           >
             + Create Heritage
-          </button>
-        </div>
+          </Button>
+        </Space>
       </header>
 
-      <section className={styles['kpi-grid']} aria-label="Thống kê di sản">
-        <div className={styles['kpi-card']}>
-          <span className={styles['kpi-label']}>Tổng di sản</span>
-          <span className={styles['kpi-value']}>{kpis.total}</span>
-          <span className={styles['kpi-sub']}>
-            {source === 'mock' ? 'Trong thư viện mẫu' : 'Trong cơ sở dữ liệu'}
+      <section className={styles["kpi-grid"]} aria-label="Heritage statistics">
+        <div className={styles["kpi-card"]}>
+          <span className={styles["kpi-label"]}>Total heritages</span>
+          <span className={styles["kpi-value"]}>{kpis.total}</span>
+          <span className={styles["kpi-sub"]}>
+            {source === "mock" ? "In sample library" : "In database"}
           </span>
         </div>
-        <div className={styles['kpi-card']}>
-          <span className={styles['kpi-label']}>Đã xuất bản</span>
-          <span className={styles['kpi-value']}>{kpis.published}</span>
-          <span className={styles['kpi-sub']}>Sẵn sàng cho người xem</span>
+        <div className={styles["kpi-card"]}>
+          <span className={styles["kpi-label"]}>Published</span>
+          <span className={styles["kpi-value"]}>{kpis.published}</span>
+          <span className={styles["kpi-sub"]}>Ready for viewers</span>
         </div>
-        <div className={styles['kpi-card']}>
-          <span className={styles['kpi-label']}>Phân cảnh</span>
-          <span className={styles['kpi-value']}>{kpis.totalScenes}</span>
-          <span className={styles['kpi-sub']}>Trên toàn bộ di sản</span>
+        <div className={styles["kpi-card"]}>
+          <span className={styles["kpi-label"]}>Scenes</span>
+          <span className={styles["kpi-value"]}>{kpis.totalScenes}</span>
+          <span className={styles["kpi-sub"]}>Across all heritages</span>
         </div>
-        <div className={styles['kpi-card']}>
-          <span className={styles['kpi-label']}>Mô hình cần xử lý</span>
-          <span className={styles['kpi-value']}>{kpis.modelsNeedingAttention}</span>
-          <span className={styles['kpi-sub']}>Thiếu hoặc cần kiểm tra 3D</span>
+        <div className={styles["kpi-card"]}>
+          <span className={styles["kpi-label"]}>Models needing attention</span>
+          <span className={styles["kpi-value"]}>
+            {kpis.modelsNeedingAttention}
+          </span>
+          <span className={styles["kpi-sub"]}>Missing or 3D needs review</span>
         </div>
       </section>
 
-      <section className={styles['filter-card']} aria-label="Bộ lọc thư viện di sản">
-        <div className={styles['status-pills']}>
-          {(
-            [
-              ['all', 'All', statusCounts.all],
-              ['draft', 'Draft', statusCounts.draft],
-              ['pending_review', 'Pending Review', statusCounts.pending_review],
-              ['published', 'Published', statusCounts.published],
-            ] as const
-          ).map(([key, label, count]) => (
-            <button
-              key={key}
-              type="button"
-              className={`${styles['status-pill']} ${
-                statusFilter === key ? styles['status-pill-active'] : ''
-              }`}
-              onClick={() => {
-                setStatusFilter(key);
-                setPage(1);
-              }}
-            >
-              <span>{label}</span>
-              <span className={styles['pill-count']}>{count}</span>
-            </button>
-          ))}
+      <section
+        className={styles["filter-card"]}
+        aria-label="Heritage library filters"
+      >
+        <Segmented<"all" | PublishState>
+          value={statusFilter}
+          onChange={(value) => {
+            setStatusFilter(value);
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: `All (${statusCounts.all})` },
+            { value: "draft", label: `Draft (${statusCounts.draft})` },
+            {
+              value: "pending_review",
+              label: `Pending Review (${statusCounts.pending_review})`,
+            },
+            {
+              value: "published",
+              label: `Published (${statusCounts.published})`,
+            },
+          ]}
+        />
+
+        <div className={styles["filter-caption"]}>
+          Search and filter the heritage library
         </div>
 
-        <div className={styles['filter-caption']}>Tìm kiếm và lọc thư viện di sản</div>
-
-        <div className={styles['filter-controls']}>
-          <div className={styles['field-group']}>
-            <label className={styles['field-label']} htmlFor="heritage-search">
-              Tìm kiếm
+        <div className={styles["filter-controls"]}>
+          <div className={styles["field-group"]}>
+            <label className={styles["field-label"]} htmlFor="heritage-search">
+              Search
             </label>
-            <input
+            <Input.Search
               id="heritage-search"
-              type="search"
-              className={styles['input']}
-              placeholder="Tìm theo tiêu đề, slug hoặc vùng miền..."
+              allowClear
+              placeholder="Search by title, slug, or region..."
               value={search}
-              onChange={event => {
+              onChange={(event) => {
                 setSearch(event.target.value);
                 setPage(1);
               }}
             />
           </div>
 
-          <div className={styles['field-group']}>
-            <label className={styles['field-label']} htmlFor="heritage-region-filter">
-              Vùng miền
-            </label>
-            <select
-              id="heritage-region-filter"
-              className={styles['select']}
+          <div className={styles["field-group"]}>
+            <label className={styles["field-label"]}>City</label>
+            <Select
               value={regionFilter}
-              onChange={event => {
-                setRegionFilter(event.target.value);
+              onChange={(value) => {
+                setRegionFilter(value);
                 setPage(1);
               }}
-            >
-              <option value="all">Tất cả vùng miền</option>
-              {availableRegions.map(r => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "all", label: "All cities" },
+                ...availableRegions.map((r) => ({ value: r, label: r })),
+              ]}
+            />
           </div>
 
-          <div className={styles['field-group']}>
-            <label className={styles['field-label']} htmlFor="heritage-model-filter">
-              Mô hình 3D
-            </label>
-            <select
-              id="heritage-model-filter"
-              className={styles['select']}
+          <div className={styles["field-group"]}>
+            <label className={styles["field-label"]}>3D Model</label>
+            <Select
               value={modelFilter}
-              onChange={event => {
-                setModelFilter(event.target.value as 'all' | 'ready' | 'attention');
+              onChange={(value) => {
+                setModelFilter(value);
                 setPage(1);
               }}
-            >
-              <option value="all">Tất cả mô hình</option>
-              <option value="ready">Đủ Exterior &amp; Interior</option>
-              <option value="attention">Thiếu / Cần kiểm tra</option>
-            </select>
+              options={[
+                { value: "all", label: "All models" },
+                { value: "ready", label: "Exterior & Interior complete" },
+                { value: "attention", label: "Missing / Needs review" },
+              ]}
+            />
           </div>
 
-          <div className={styles['view-toggle']} role="group" aria-label="Chế độ hiển thị">
-            <button
-              type="button"
-              className={`${styles['view-btn']} ${viewMode === 'table' ? styles['view-btn-active'] : ''}`}
-              onClick={() => setViewMode('table')}
-            >
-              Table
-            </button>
-            <button
-              type="button"
-              className={`${styles['view-btn']} ${viewMode === 'grid' ? styles['view-btn-active'] : ''}`}
-              onClick={() => setViewMode('grid')}
-            >
-              Grid
-            </button>
-          </div>
+          <Segmented<"table" | "grid">
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: "table", label: "Table" },
+              { value: "grid", label: "Grid" },
+            ]}
+          />
         </div>
       </section>
 
-      <section className={styles['list-card']}>
-        <div className={styles['list-header']}>
+      <section className={styles["list-card"]}>
+        <div className={styles["list-header"]}>
           <div>
-            <h2 className={styles['list-title']}>Danh sách di sản</h2>
-            <p className={styles['list-note']}>
+            <h2 className={styles["list-title"]}>Heritage list</h2>
+            <p className={styles["list-note"]}>
               {filtered.length === 0
-                ? `0 kết quả phù hợp${source === 'mock' ? ' · Dữ liệu mẫu' : ''}`
-                : source === 'mock'
-                  ? 'Đang hiển thị dữ liệu mẫu FE để kiểm thử giao diện; kết nối BE/R2 qua content-adapter.ts.'
-                  : `Đang đồng bộ trực tiếp với Backend API (${items.length} di sản).`}
+                ? `0 matching results${source === "mock" ? " · Sample data" : ""}`
+                : source === "mock"
+                  ? "Showing FE sample data for UI testing; connect BE/R2 via content-adapter.ts."
+                  : `Syncing live with Backend API (${items.length} heritages).`}
             </p>
           </div>
-          {source === 'mock' && <span className={styles['sample-badge']}>Dữ liệu mẫu</span>}
+          {source === "mock" && <Tag>Sample data</Tag>}
         </div>
 
-        {loading ? (
-          <div className={styles['empty-state']}>
-            <p className={styles['empty-desc']}>Đang tải thư viện di sản…</p>
+        {viewMode === "table" ? (
+          <Table<HeritageAdminItem>
+            rowKey="id"
+            columns={columns}
+            dataSource={visibleRows}
+            loading={loading}
+            pagination={false}
+            scroll={{ x: 980 }}
+            locale={{ emptyText: loading ? " " : emptyNode }}
+          />
+        ) : loading ? (
+          <div className={styles["empty-state"]}>
+            <Spin />
           </div>
         ) : visibleRows.length === 0 ? (
-          <div className={styles['empty-state']}>
-            <div className={styles['empty-marker']} aria-hidden="true">
-              0
-            </div>
-            <h3 className={styles['empty-title']}>Không tìm thấy di sản</h3>
-            <p className={styles['empty-desc']}>
-              Không có kết quả cho “{search || 'bộ lọc hiện tại'}”. Thử từ khóa khác hoặc đặt lại bộ lọc để xem toàn bộ {items.length} di sản.
-            </p>
-            <button
-              type="button"
-              className={`${styles['btn']} ${styles['btn-primary']}`}
-              onClick={resetFilters}
-            >
-              Đặt lại tìm kiếm &amp; bộ lọc
-            </button>
-            <span className={styles['empty-hint']}>Tìm theo tiêu đề, slug hoặc vùng miền.</span>
-          </div>
-        ) : viewMode === 'table' ? (
-          <div className={styles['table-scroll']}>
-            <table className={styles['table']}>
-              <thead>
-                <tr>
-                  <th>Di sản / Slug</th>
-                  <th>Vùng miền</th>
-                  <th>Phân cảnh</th>
-                  <th>Mô hình 3D</th>
-                  <th>Trạng thái</th>
-                  <th>Cập nhật</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map(row => (
-                  <tr key={row.id}>
-                    <td>
-                      <div className={styles['heritage-cell']}>
-                        <div className={styles['thumb']}>
-                          {row.card_image_url?.startsWith('http') ? (
-                            <img src={row.card_image_url} alt={row.title} />
-                          ) : (
-                            <span>3D</span>
-                          )}
-                        </div>
-                        <div>
-                          <div className={styles['heritage-name']}>{row.title}</div>
-                          <div className={styles['heritage-slug']}>{row.slug}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td>{row.region || '—'}</td>
-                    <td>{row.scene_count} scenes</td>
-                    <td>
-                      <div className={styles['model-lines']}>
-                        <span
-                          className={
-                            row.exterior_status === 'ready'
-                              ? styles['model-ok']
-                              : row.exterior_status === 'review'
-                                ? styles['model-warn']
-                                : styles['model-missing']
-                          }
-                        >
-                          {row.exterior_status === 'ready'
-                            ? 'Exterior ✓'
-                            : row.exterior_status === 'review'
-                              ? 'Exterior Review'
-                              : 'Exterior Missing'}
-                        </span>
-                        <span
-                          className={
-                            row.interior_status === 'ready'
-                              ? styles['model-ok']
-                              : styles['model-missing']
-                          }
-                        >
-                          {row.interior_status === 'ready' ? 'Interior ✓ · GLB' : 'Interior Missing'}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <span
-                        className={`${styles['badge']} ${
-                          row.publish_state === 'published'
-                            ? styles['badge-published']
-                            : row.publish_state === 'pending_review'
-                              ? styles['badge-review']
-                              : styles['badge-draft']
-                        }`}
-                      >
-                        {row.publish_state === 'published'
-                          ? 'Published'
-                          : row.publish_state === 'pending_review'
-                            ? 'Pending Review'
-                            : 'Draft'}
-                      </span>
-                    </td>
-                    <td>{formatShortDate(row.updated_at)}</td>
-                    <td>
-                      <div className={styles['row-actions']}>
-                        <button
-                          type="button"
-                          className={`${styles['btn']} ${styles['btn-sm']}`}
-                          onClick={() => setEditorState({ mode: 'edit', item: row })}
-                        >
-                          Edit Info
-                        </button>
-                        <Link
-                          href={`/admin/tours?heritage=${row.id}`}
-                          className={`${styles['btn']} ${styles['btn-sm']}`}
-                        >
-                          Open Tour Workspace
-                        </Link>
-                        <Link
-                          href={`/admin/studio/${row.id * 100 + 1}?tab=preview`}
-                          className={`${styles['btn']} ${styles['btn-sm']}`}
-                        >
-                          Preview
-                        </Link>
-                        <button
-                          type="button"
-                          className={styles['btn-link-danger']}
-                          onClick={() => setDeleting(row)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <div className={styles["empty-state"]}>{emptyNode}</div>
         ) : (
-          <div className={styles['card-grid']}>
-            {visibleRows.map(row => (
-              <article key={row.id} className={styles['heritage-card']}>
-                <div className={styles['card-cover']}>
-                  <span className={styles['sample-badge']}>{row.region}</span>
-                  <span
-                    className={`${styles['badge']} ${
-                      row.publish_state === 'published'
-                        ? styles['badge-published']
-                        : row.publish_state === 'pending_review'
-                          ? styles['badge-review']
-                          : styles['badge-draft']
-                    }`}
+          <div className={styles["card-grid"]}>
+            {visibleRows.map((row) => (
+              <article key={row.id} className={styles["heritage-card"]}>
+                <div className={styles["card-cover"]}>
+                  <Tag>{row.region}</Tag>
+                  <Tag
+                    color={PUBLISH_TAG[row.publish_state].color}
+                    bordered={false}
                   >
-                    {row.publish_state === 'published'
-                      ? 'Published'
-                      : row.publish_state === 'pending_review'
-                        ? 'Pending Review'
-                        : 'Draft'}
-                  </span>
+                    {PUBLISH_TAG[row.publish_state].label}
+                  </Tag>
                 </div>
-                <div className={styles['card-body']}>
+                <div className={styles["card-body"]}>
                   <div>
-                    <div className={styles['heritage-name']}>{row.title}</div>
-                    <div className={styles['heritage-slug']}>{row.slug}</div>
+                    <div className={styles["heritage-name"]}>{row.title}</div>
+                    <div className={styles["heritage-slug"]}>{row.slug}</div>
                   </div>
-                  <div className={styles['card-meta-row']}>
+                  <div className={styles["card-meta-row"]}>
                     <span>{row.scene_count} scenes</span>
-                    <span>Cập nhật {formatShortDate(row.updated_at)}</span>
+                    <span>Updated {formatShortDate(row.updated_at)}</span>
                   </div>
                 </div>
-                <div className={styles['card-footer']}>
-                  <button
-                    type="button"
-                    className={`${styles['btn']} ${styles['btn-sm']}`}
-                    onClick={() => setEditorState({ mode: 'edit', item: row })}
+                <div className={styles["card-footer"]}>
+                  <Button
+                    size="small"
+                    onClick={() => setEditorState({ mode: "edit", item: row })}
                   >
                     Edit Info
-                  </button>
-                  <Link
-                    href={`/admin/tours?heritage=${row.id}`}
-                    className={`${styles['btn']} ${styles['btn-sm']}`}
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      router.push(`/admin/tours?heritage=${row.id}`)
+                    }
                   >
                     Tour Workspace
-                  </Link>
-                  <button
-                    type="button"
-                    className={styles['btn-link-danger']}
+                  </Button>
+                  <Button
+                    size="small"
+                    type="link"
+                    danger
                     onClick={() => setDeleting(row)}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </div>
               </article>
             ))}
@@ -545,38 +562,24 @@ export default function HeritagesPage() {
         )}
 
         {filtered.length > 0 && (
-          <div className={styles['pagination']}>
-            <span className={styles['pagination-info']}>
-              Hiển thị {startIdx}–{endIdx} / {filtered.length} di sản
-            </span>
-            <div className={styles['pagination-controls']}>
-              <button
-                type="button"
-                className={`${styles['btn']} ${styles['btn-sm']}`}
-                disabled={safePage <= 1}
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-              >
-                ‹ Trước
-              </button>
-              <button type="button" className={`${styles['btn']} ${styles['btn-sm']} ${styles['btn-primary']}`}>
-                {safePage}
-              </button>
-              <button
-                type="button"
-                className={`${styles['btn']} ${styles['btn-sm']}`}
-                disabled={safePage >= totalPages}
-                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              >
-                Sau ›
-              </button>
-              <span className={styles['sample-badge']}>{pageSize} / trang</span>
-            </div>
+          <div className={styles["pagination"]}>
+            <Pagination
+              current={safePage}
+              pageSize={pageSize}
+              total={filtered.length}
+              showSizeChanger={false}
+              onChange={setPage}
+              showTotal={(total, [start, end]) =>
+                `Showing ${start}–${end} of ${total} heritages`
+              }
+            />
           </div>
         )}
       </section>
 
-      <div className={styles['footer-note']}>
-        Tài sản minh họa dùng chung · Kết nối API thực tế qua <code>features/admin/content-adapter.ts</code>.
+      <div className={styles["footer-note"]}>
+        Shared illustrative assets · Connect the real API via{" "}
+        <code>features/admin/content-adapter.ts</code>.
       </div>
 
       <HeritageDeleteModal
@@ -584,7 +587,7 @@ export default function HeritagesPage() {
         source={source}
         busy={busy}
         onCancel={() => setDeleting(null)}
-        onConfirm={item => void handleDeleteConfirm(item)}
+        onConfirm={(item) => void handleDeleteConfirm(item)}
       />
     </div>
   );

@@ -140,9 +140,13 @@ def build_global_response(answer, context_reports, reports, communities, units, 
 
 
 def snapshot_files(root):
-    return [root / 'source-manifest.json', root / 'settings.yaml'] + [
+    paths = [root / 'source-manifest.json', root / 'settings.yaml'] + [
         root / 'output' / f'{table}.parquet' for table in TABLES
     ]
+    index = root / 'graph-index.json'
+    if index.is_file() and json.loads(index.read_text(encoding='utf-8')).get('schema_version') == 2:
+        paths.append(index)
+    return paths
 
 
 def snapshot_hashes(root):
@@ -150,7 +154,7 @@ def snapshot_hashes(root):
             for path in snapshot_files(root)}
 
 def graph_index_items(entities, relationships, units, documents, manifest) -> list[dict]:
-    """Passage-linked names only. Descriptions stay out of the chat prompt."""
+    """Export source-linked entities and directed relation hints for local retrieval."""
     by_unit = {str(unit['id']): unit for unit in units}
     by_document = {str(document['id']): document for document in documents}
     items = []
@@ -174,6 +178,8 @@ def graph_index_items(entities, relationships, units, documents, manifest) -> li
             items.append({
                 'kind': kind, 'id': str(record['id']),
                 **{key: record[key] for key in fields},
+                **({'description': str(record['description'])[:2000]}
+                   if kind == 'relationship' and record.get('description') else {}),
                 'source_passage_ids': passage_ids,
             })
     return items
@@ -181,6 +187,7 @@ def graph_index_items(entities, relationships, units, documents, manifest) -> li
 
 def write_graph_index(root, entities, relationships, units, documents, manifest) -> None:
     (root / 'graph-index.json').write_text(json.dumps({
+        'schema_version': 2,
         'snapshot_id': manifest.get('snapshot_id'),
         'items': graph_index_items(entities, relationships, units, documents, manifest),
     }, ensure_ascii=False), encoding='utf-8')

@@ -164,7 +164,7 @@ class PassageStore:
             raise SearchError('Không xóa hết chunk cũ; cần kiểm tra và chạy lại reindex.')
 
     async def search(self, question, vector, limit=20, *, active_area_id=None, artifact_key=None,
-                     passage_ids=None):
+                     passage_ids=None, similarity_gate: bool = True):
         if passage_ids is not None and not passage_ids:
             return []
         threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
@@ -194,7 +194,7 @@ class PassageStore:
                         # Faiss cosine score = (1 + cosine) / 2. Gate returned
                         # scores: 3.3's filtered exact radial fallback converts
                         # knn.min_score incorrectly for cosinesimil.
-                        'min_score': (1 + threshold) / 2,
+                        **({'min_score': (1 + threshold) / 2} if similarity_gate else {}),
                     }},
                 ]}},
             })
@@ -207,7 +207,7 @@ class PassageStore:
                 continue
             if passage_ids is not None and hit['_id'] not in passage_ids:
                 continue
-            if not _keep_hit(question, vector, source, threshold):
+            if similarity_gate and not _keep_hit(question, vector, source, threshold):
                 continue
             source.pop('embedding', None)
             rows.append({**source, 'id': hit['_id'], 'score': hit['_score']})

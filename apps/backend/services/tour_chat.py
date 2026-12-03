@@ -25,6 +25,7 @@ from apps.backend.services.evidence_context import (
     compact_evidence, is_overview_question,
 )
 from apps.backend.services.heritage_graph import grounded_follow_ups
+from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
@@ -166,7 +167,6 @@ async def _answer_in_area(
             item for item in result.evidence
             if getattr(item, "active_area_id", None) == area.id
             and (links is None or str(item.id) in links)
-            and (links is None or len(item.text) < 4800)
         ]
         graph_context = result.graph_context
 
@@ -174,6 +174,11 @@ async def _answer_in_area(
                   if story.id == reply_context.story_id), None) if reply_context else None
     required_ids = frozenset(str(sid) for sid in story.source_ids) if story else frozenset()
     focus_title = focus.title if focus else ""
+    web_assessment = search_assessment(
+        question, area_title=area.title,
+        scene_title=reply_context.scene_title if reply_context else "",
+        artifact_title=(reply_context.highlight_title or "") if selected_marker else "",
+    )
 
     web_evidence = ()
     research_status = "disabled"
@@ -191,7 +196,7 @@ async def _answer_in_area(
                 question, area.title, area.names, area_id=area.id,
                 context=internal_assessment_context,
                 focus=focus_title, generate=generate, generation_details=generation_details,
-                force=True, assessment=search_assessment(question), **research_options,
+                force=True, assessment=web_assessment, **research_options,
             )
             web_evidence = research.evidence
             research_status = research.status
@@ -258,6 +263,7 @@ async def _answer_in_area(
         cited = grounded_source_ids(answer.source_ids, ids)
         spoken = visible_answer(answer.answer)
         if (spoken and cited and not story_evidence_missing
+                and complete_relation_citations(set(cited), evidence)
                 and (not story or set(story.source_ids) <= set(cited))
                 and allowed_tour_output(spoken, "answered", area)):
             return spoken, cited
@@ -329,6 +335,8 @@ async def _answer_in_area(
             active_area_id=area.id, user_history=[] if grounded_question else user_history,
             dialogue=[] if grounded_question else dialogue,
             artifact_title=focus.title if focus else None, viewing_context=viewing_context,
+            **({'relation_groups': evidence_relation_groups(evidence)}
+               if evidence_relation_groups(evidence) else {}),
         )
         return raw, generation_details()
 
@@ -411,7 +419,7 @@ async def _answer_in_area(
         research = await research_heritage(
             question, area.title, area.names, area_id=area.id, context=context,
             focus=focus_title, generate=generate, generation_details=generation_details,
-            force=True, assessment=search_assessment(question), **research_options,
+            force=True, assessment=web_assessment, **research_options,
         )
         searched_web = True
         research_status = research.status

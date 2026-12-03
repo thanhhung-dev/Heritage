@@ -42,10 +42,11 @@ class LLMCitationTests(unittest.TestCase):
             payload = completion(json)
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
 
-        model = Mock(model_path='test-model')
+        model = Mock(model_path='test-model', n_ctx=Mock(return_value=4096))
         model.create_chat_completion.side_effect = lambda **kwargs: completion(kwargs)
         with ExitStack() as stack:
             stack.enter_context(patch.object(provider, 'get_model', return_value=(model, None, backend)))
+            stack.enter_context(patch.object(provider, '_count_prompt_tokens', return_value=1000))
             stack.enter_context(patch.object(provider, 'llama_http_post', side_effect=post))
             yield requests
 

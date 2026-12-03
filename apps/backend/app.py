@@ -9,7 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from apps.backend.api import admin_highlights, admin_knowledge, auth, chat, health, heritage, profile
+from apps.backend.api import admin_highlights, admin_knowledge, auth, chat, graphrag, health, heritage, profile
 from apps.backend.api.admin.auth import router as admin_auth_router
 from apps.backend.api.admin.accounts import router as admin_accounts_router
 from apps.backend.api.admin.members import router as admin_members_router
@@ -126,6 +126,7 @@ app.include_router(admin_scene_config_router)
 app.include_router(admin_knowledge.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
+app.include_router(graphrag.router, prefix="/api")
 app.include_router(heritage.router, prefix="/api")
 app.include_router(admin_highlights.router, prefix="/api")
 app.include_router(profile.router)

@@ -70,7 +70,7 @@ export async function withR2Folders<T>(space: R2Space, signal: AbortSignal, acti
     async put(key) { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: new Uint8Array(0), ContentLength: 0, ContentType: 'application/x-directory', IfNoneMatch: '*' }), { abortSignal: signal }); },
     async remove(key) { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }); },
   };
-  try { return await action(store); } finally { client.destroy(); }
+  return action(store);
 }
 
 export function createFolderHandler({ verify = readAdminIdentity, execute = withR2Folders }: {
@@ -105,6 +105,8 @@ export function createFolderHandler({ verify = readAdminIdentity, execute = with
       if (error instanceof FolderError) return respond({ detail: error.message }, error.status);
       if (error instanceof RangeError) return respond({ detail: 'Unknown storage workspace.' }, 400);
       if (error && typeof error === 'object' && 'name' in error && error.name === 'PreconditionFailed') return respond({ detail: 'This folder already exists. Refresh before continuing.' }, 409);
+      if (request.signal.aborted) return new Response(null, { status: 499 });
+      console.error('[r2-folders] Folder operation failed:', error);
       return respond({ detail: 'R2 could not complete the folder operation. Check bucket write permission and try again.' }, 503);
     }
   };

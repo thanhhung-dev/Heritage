@@ -235,13 +235,13 @@ class OpenSearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         semantic = PassageRepository(self.store, embedder=lambda texts: [vectors(['Thiên Mụ'])[0]])
         self.assertIn('1601', (await semantic.search_evidence('ancient pagoda', 1)).evidence[0].text)
 
-    async def test_context_budget_preserves_whole_chunks(self):
+    async def test_retrieval_preserves_whole_chunks_for_later_context_selection(self):
         content = 'Chùa Thiên Mụ ở Huế. ' + 'Di sản văn hóa. ' * 120
         await import_passages([{'text': content, 'id': str(i)} for i in range(3)],
                               store=self.store, embedder=vectors)
         result = await PassageRepository(self.store, embedder=vectors).search_evidence('Chùa Thiên Mụ')
         self.assertTrue(result.evidence)
-        self.assertLessEqual(sum(len(e.text) for e in result.evidence), 4800)
+        self.assertEqual(len(result.evidence), 3)
         self.assertTrue(all(e.text == content for e in result.evidence))
 
     async def test_semantic_threshold_is_cosine_not_opensearch_score(self):

@@ -23,6 +23,7 @@ def patched_llama_http(**kwargs):
     with (
         patch("apps.backend.core.llm.llama_http_post", mock),
         patch("apps.backend.ai.providers.llm.llama_http_post", mock),
+        patch("apps.backend.core.llm._count_prompt_tokens", return_value=1000),
     ):
         yield mock
 

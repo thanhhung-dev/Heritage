@@ -48,7 +48,11 @@ export function createR2BrowserHandler({ verify = readAdminIdentity, list = list
       || (cursor?.length ?? 0) > 4096) return respond({ detail: 'Invalid folder or pagination cursor.' }, 400);
     try {
       return respond(await list(prefix, cursor, request.signal, space));
-    } catch {
+    } catch (error) {
+      if (request.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
+      console.error('[r2-browser] Failed to list R2 entries:', { space, prefix, error });
       return respond({ detail: 'Cannot read R2 storage. Check the server R2 configuration and bucket read permission.' }, 503);
     }
   };
