@@ -22,6 +22,7 @@ import { appendStudioKeyframe, captureStudioKeyframe } from './studio/studio-key
 import StudioModelPicker from './studio/StudioModelPicker';
 import { studioClient } from './heritages/studio-client';
 import StudioStoryboardPanel from './studio/StudioStoryboardPanel';
+import StudioShotDialog from './studio/StudioShotDialog';
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -61,6 +62,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
   const [activeKeyframe, setActiveKeyframe] = useState<string>();
   const [modelOpen, setModelOpen] = useState(false);
+  const [shotOpen, setShotOpen] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
@@ -218,6 +220,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           onChange={event => { if (!dirty || window.confirm('Đổi phân cảnh và bỏ các thay đổi chưa lưu?')) router.push(`/admin/studio/${event.target.value}`); }}>
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
         <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
+          onAdd={() => setShotOpen(true)}
           onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Đổi phân cảnh và bỏ thay đổi chưa lưu?'))) router.push(`/admin/studio/${id}`); }} />
         <div className={styles['tree-heading']}><span>TÀI NGUYÊN 3D</span></div>
         {[{ label: 'Exterior · Ngoại thất', url: heritage.exterior_model_url }, { label: 'Interior · Nội thất', url: heritage.interior_model_url }].map(asset => <div key={asset.label} className={styles['asset-card']}>
@@ -261,5 +264,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />
+    {bundle.narrative && <StudioShotDialog sceneId={sceneId} signature={bundle.studio_signature ?? ''} source={bundle.narrative} open={shotOpen} close={() => setShotOpen(false)}
+      onBusyChange={setAssetBusy} created={id => router.push(`/admin/studio/${id}`)} />}
   </div>;
 }
