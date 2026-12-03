@@ -79,6 +79,28 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const uploader = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const busy = saving || assetBusy || audioBusy;
+  const shortcutActions = useRef({ save: () => {}, undo: () => {}, redo: () => {}, capture: () => {} });
+  shortcutActions.current = {
+    save: () => { if (dirty && !busy && !conflict && !modelOpen && !shotOpen) void save(); },
+    undo: () => restoreHistory('undo'), redo: () => restoreHistory('redo'),
+    capture: () => {
+      if (!modelReady || busy || modelOpen || shotOpen) return;
+      if (bundle?.camera.mode === 'keyframes') captureKeyframe(activeKeyframe);
+      else viewport.current?.capture(endpoint);
+    },
+  };
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const key = event.key.toLowerCase(), modifier = event.ctrlKey || event.metaKey;
+      const editing = event.target instanceof Element && Boolean(event.target.closest('input,textarea,select,[contenteditable="true"]'));
+      if (modifier && key === 's') { event.preventDefault(); shortcutActions.current.save(); }
+      else if (!editing && modifier && (key === 'z' || key === 'y')) {
+        event.preventDefault(); if (key === 'y' || event.shiftKey) shortcutActions.current.redo(); else shortcutActions.current.undo();
+      } else if (!editing && !modifier && !event.altKey && key === 'k') { event.preventDefault(); shortcutActions.current.capture(); }
+    };
+    window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
+  }, []);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; uploader.current?.abort(); }; }, []);
   useEffect(() => {
@@ -271,7 +293,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           <label className={styles['upload-label']}>+ Tải model<input aria-label="Tải model phân cảnh" type="file" accept=".glb,.splat,.sog" disabled={busy || dirty}
             onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
           {dirty && <small>Lưu thay đổi trước khi tải model.</small>}</div>
-        <p className={styles['editor-note']}>1. Di chuyển camera<br />2. Lấy góc A và B<br />3. Phát preview<br />4. Lưu phân cảnh</p>
+        <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
