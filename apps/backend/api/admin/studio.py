@@ -6,7 +6,7 @@ from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, Heritag
 from apps.backend.services.admin_studio import StudioService
 from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
-from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioStoryboard
+from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioStoryboard, StudioShotCreate
 from apps.backend.services.studio_assets import StudioAssetStore
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
@@ -34,6 +34,11 @@ def studio_storage():
 @router.get('/{scene_id}/studio/storyboard', response_model=StudioStoryboard)
 async def storyboard(scene_id: Identifier, svc=Depends(service)):
     return await svc.storyboard(scene_id)
+
+
+@router.post('/{scene_id}/studio/shots', response_model=StudioState, status_code=201)
+async def create_shot(scene_id: Identifier, data: StudioShotCreate, svc=Depends(service)):
+    return await svc.create_shot(scene_id, data)
 
 
 @router.get('/{scene_id}/studio/assets', response_model=StudioAssetPage)

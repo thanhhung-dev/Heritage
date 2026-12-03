@@ -50,6 +50,45 @@ class StudioService(SceneConfigService):
                 keyframe_count=len(camera.get('keyframes', [])), model_url=policy.resolve(model)))
         return dict(heritage_id=heritage.id, title=heritage.title, scenes=scenes)
 
+    async def create_shot(self, scene_id, data):
+        from copy import deepcopy
+        from sqlalchemy import func
+        from fastapi import HTTPException
+        from apps.backend.models.scene import Scene
+        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.services.admin_audit import record_event
+        from apps.backend.schemas.admin_studio import StudioState
+        await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
+        source = await self.locate(scene_id, lock=True)
+        workspace = await self.db.get(AdminSceneWorkspace, scene_id)
+        interactives, highlights = await self.components(scene_id)
+        if data.expected_signature != await self.signature(source, workspace, interactives, highlights):
+            raise HTTPException(409, 'The source scene changed. Reload before adding a shot.')
+        maximum = await self.db.scalar(select(func.max(Scene.sequence)).where(Scene.heritage_id == source.heritage_id))
+        sequence = max(0, (maximum if maximum is not None else -1) + 1)
+        if sequence >= 2**31:
+            raise HTTPException(409, 'Reorder scenes before adding a shot.')
+        row = Scene(heritage_id=source.heritage_id, sequence=sequence, title=data.title,
+            description=data.description, use_interior_model=data.use_interior_model,
+            use_ambient_audio_alt=data.use_ambient_audio_alt, sky_preset_id=source.sky_preset_id,
+            **{column:deepcopy(getattr(source, column)) for column in CAMERA_COLUMNS.values()})
+        self.db.add(row)
+        await self.db.flush()
+        if workspace:
+            settings = deepcopy(workspace.settings)
+            settings.pop('hotspot_extras', None)
+            self.db.add(AdminSceneWorkspace(scene_id=row.id, version=1, settings=settings))
+        # Reuse URLs only: a new story shot never downloads or duplicates large model bytes.
+        for asset in await self.assets(source.id):
+            self.db.add(ModelAsset(scene_id=row.id, file_url=asset.file_url, format=asset.format,
+                lod_level=asset.lod_level, compression=asset.compression, file_size_bytes=asset.file_size_bytes))
+        await self.db.flush()
+        await record_event(self.db, self.actor_id, 'studio.shot_create', 'scene', row.id,
+            metadata={'source_scene_id':source.id, 'heritage_id':source.heritage_id})
+        result = StudioState.model_validate(await self.state(row.id))
+        await self.commit()
+        return result
+
     async def register_model(self,scene_id,data):
         from fastapi import HTTPException
         from apps.backend.models.admin_asset import AdminAssetUpload
