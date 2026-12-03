@@ -2,16 +2,26 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from apps.backend.ai.providers.embedding import embed_texts
-from apps.backend.core.observability import rag_observation
+from apps.backend.ai.providers.reranker import (
+    RerankError,
+    RerankSettings,
+    score_passages_async,
+)
 from apps.backend.common.utils.text import strip_accents
-from apps.backend.services.tour_scope import resolve_area
+from apps.backend.core.observability import rag_observation
 from apps.backend.services.graph_index import graph_for_passages
 from apps.backend.services.tour_passages import matches_reviewed_passage
+from apps.backend.services.tour_scope import resolve_area
+
+log = logging.getLogger(__name__)
 
 
 class EmbeddingError(RuntimeError):
@@ -53,9 +63,11 @@ class PassageSearch:
 
 
 class PassageRepository:
-    def __init__(self, store, *, embedder=embed_texts):
+    def __init__(self, store, *, embedder=embed_texts,
+                 reranker: Callable[[str, list[str]], Sequence[float]] | None = None):
         self.store = store
         self.embedder = embedder
+        self.reranker = reranker
 
     async def search_evidence(
         self, question: str, limit: int = 6, *, active_area_id: str | None = None,
@@ -70,6 +82,7 @@ class PassageRepository:
         if not question or limit <= 0 or passage_links is not None and not passage_links:
             return PassageSearch(query, [])
         retrieval_text = f'{area.title}: {question}' if area else question
+        rerank = RerankSettings.from_env()
 
         def in_scope(row):
             return (
@@ -95,9 +108,50 @@ class PassageRepository:
                     options['artifact_key'] = artifact_key
                 if passage_links is not None:
                     options['passage_ids'] = list(passage_links)
+                if rerank.enabled:
+                    options['limit'] = rerank.candidates
+                    options['similarity_gate'] = rerank.filter_similarity
                 rows = [row for row in await self.store.search(retrieval_text, vectors[0], **options)
                         if in_scope(row)]
+            candidate_count = len(rows)
+            rerank_seconds = 0.0
+            if rerank.enabled:
+                seen = set()
+                candidates = []
+                for row in rows:
+                    if row['id'] in seen or not row['text'].strip():
+                        continue
+                    seen.add(row['id'])
+                    candidates.append(row)
+                    if len(candidates) >= rerank.candidates:
+                        break
+                rows = candidates
+                candidate_count = len(rows)
+                if rows:
+                    if on_status:
+                        on_status('analyzing')
+                    started = time.perf_counter()
+                    with rag_observation('retrieval.rerank', metadata={'candidate_count': len(rows)}):
+                        try:
+                            texts = [row['text'] for row in rows]
+                            if self.reranker is not None:
+                                scores = await asyncio.to_thread(self.reranker, retrieval_text, texts)
+                            else:
+                                scores = await score_passages_async(retrieval_text, texts, settings=rerank)
+                            scores = [float(score) for score in scores]
+                            if len(scores) != len(rows) or not all(math.isfinite(score) for score in scores):
+                                raise ValueError('Invalid reranker score count or value.')
+                        except Exception as error:
+                            log.warning('passage_rerank_failed error_type=%s', type(error).__name__)
+                            raise RerankError('Passage reranking failed.') from error
+                        # Python's stable sort preserves retrieval order for equal scores.
+                        rows = [row for _, row in sorted(
+                            zip(scores, rows), key=lambda item: item[0], reverse=True,
+                        )]
+                    rerank_seconds = time.perf_counter() - started
             methods = {row['id']: ('opensearch_hybrid',) for row in rows}
+            if rerank.enabled:
+                methods = {row['id']: ('opensearch_hybrid', 'cross_encoder_rerank') for row in rows}
             picked = []
             size = 0
             for row in rows:
@@ -117,5 +171,9 @@ class PassageRepository:
             selected = {p.id for p in picked}
             graph_context = graph_for_passages(selected, active_area_id=area.id if area else None)
             observation.update(output=[p.to_source() for p in picked],
-                               metadata={'selected_count': len(picked), 'context_chars': size})
+                               metadata={'selected_count': len(picked), 'context_chars': size,
+                                         'candidate_count': candidate_count, 'rerank_enabled': rerank.enabled,
+                                         'rerank_seconds': rerank_seconds})
+            log.info('passage_selection candidates=%d selected=%d context_chars=%d rerank=%s rerank_seconds=%.3f',
+                     candidate_count, len(picked), size, rerank.enabled, rerank_seconds)
             return PassageSearch(query, picked, graph_context)
