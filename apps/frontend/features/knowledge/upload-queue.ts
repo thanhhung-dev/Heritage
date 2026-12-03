@@ -74,17 +74,20 @@ export class KnowledgeUploadQueue {
     if (this.disposed) return [];
     const errors: string[] = [];
     const added: UploadEntry[] = [];
+    const occupied = new Set(this.entries.filter(entry => this.active.has(entry.id) || !['cancelled', 'failed'].includes(entry.state))
+      .map(entry => entry.folder + entry.file.name));
     for (const { file, relativePath } of files) {
       try {
         const contentType = uploadFileType(file);
         const { folder } = uploadLocation(file, destination, relativePath);
         // Repeated clicks/selections must not create duplicate active sessions.
-        if ([...this.entries, ...added].some(entry => entry.folder === folder && entry.file.name === file.name
-            && (this.active.has(entry.id) || !["cancelled", "failed"].includes(entry.state)))) {
+        const key = folder + file.name;
+        if (occupied.has(key)) {
           errors.push(`${relativePath}: already in this upload queue.`); continue;
         }
         added.push({ id: this.options.id?.() ?? crypto.randomUUID(), file, folder, destination, relativePath, contentType,
           state: "queued", loaded: 0, total: file.size });
+        occupied.add(key);
       } catch (error) { errors.push(`${relativePath}: ${error instanceof Error ? error.message : "Invalid file."}`); }
     }
     if (added.length) { this.entries = [...this.entries, ...added]; this.emit(); if (this.started) this.pump(); }
