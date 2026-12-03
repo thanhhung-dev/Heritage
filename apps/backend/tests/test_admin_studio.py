@@ -196,3 +196,35 @@ class StudioTests(unittest.TestCase):
         self.assertNotEqual(saved.json()['signature'], state['signature'])
         self.assertEqual(self.client.post(self.url+'/studio/model-reference', headers=self.admin, json=payload).status_code, 409)
         self.assertEqual(len(self.sql('SELECT id FROM model_asset')), 1)
+
+    def test_model_inheritance_preserves_camera_paths_and_rejects_missing_shared_model(self):
+        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/override.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/path.glb','glb',10)")
+        self.sql("UPDATE scene SET camera_path_url='heritage/path.glb' WHERE id=1")
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        data = dict(expected_signature=state['signature'])
+        self.assertEqual(self.client.post(self.url+'/studio/inherit-model', headers=self.admin, json=data).status_code, 422)
+        self.assertEqual(len(self.sql('SELECT id FROM model_asset')), 2)
+        self.sql("UPDATE heritage SET exterior_model_url='heritage/shared.glb'")
+        saved = self.client.post(self.url+'/studio/inherit-model', headers=self.admin, json=data)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual([item['file_url'] for item in saved.json()['models']], ['heritage/path.glb'])
+        self.assertEqual(saved.json()['scene']['camera_path_url'], 'heritage/path.glb')
+
+    def test_narrative_and_lighting_rollback_after_hotspot_ownership_failure(self):
+        data = self.payload()
+        data['narrative'] = dict(title='Must roll back', description='Unsaved content')
+        data['hotspots'] = [dict(id=99999, scene_id=1, interactive_id=0, title='Foreign pin', category='history', popup_text='', artifact_key='',
+            pin_pos={'x':0,'y':0,'z':0}, cam_pos={'x':1,'y':2,'z':3}, cam_target={'x':0,'y':0,'z':0},
+            media_url='', audio_url='', sort_order=0, visible=True, signature='foreign')]
+        response = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.sql('SELECT title FROM scene WHERE id=1')[0][0], 'Scene')
+        self.assertEqual(self.sql('SELECT id FROM sky_preset'), [])
+        self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'), [])
+
+    def test_new_studio_routes_require_authenticated_admin(self):
+        for method, suffix, payload in [('get','/studio/storyboard',None), ('post','/studio/shots',dict(expected_signature='a'*64,title='No access')),
+                ('post','/studio/inherit-model',dict(expected_signature='a'*64))]:
+            response = self.client.request(method, self.url+suffix, **({'json':payload} if payload else {}))
+            self.assertIn(response.status_code, (401,403), response.text)

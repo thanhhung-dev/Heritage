@@ -35,3 +35,15 @@ class StudioAssetTests(unittest.TestCase):
         self.assertEqual(studio_key('', folder=True), '')
         with self.assertRaises(HTTPException):
             studio_key('folder', folder=True)
+
+    def test_corrupt_or_changed_glb_bytes_are_rejected_and_streams_close(self):
+        streams = []
+        class Storage:
+            bucket = 'heritage'
+            def call(self, method, **options):
+                if method == 'head_object': return dict(ContentLength=120, ETag='"version"')
+                stream = io.BytesIO(b'not-a-model!'); streams.append(stream); return {'Body':stream}
+        with self.assertRaises(HTTPException) as error:
+            StudioAssetStore(Storage()).verify_model('storage/model.glb')
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertTrue(streams[0].closed)

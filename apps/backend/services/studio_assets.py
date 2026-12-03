@@ -47,6 +47,8 @@ class StudioAssetStore:
             sample = stream.read(13)
         finally:
             stream.close()
+        if len(sample) != 12:
+            raise HTTPException(409, 'The model changed during header verification.')
         try:
             inspect_asset(sample, PurePosixPath(key).name, size)
         except ValueError:
