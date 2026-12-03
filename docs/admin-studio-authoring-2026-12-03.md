@@ -26,3 +26,47 @@ Figma file `hyZGcP7zvicYLg3O7X2E2F` is identified. The existing contract documen
 Thirty focused commits cover: schema/source audit; atomic narrative metadata; keyframe validation; storyboard reads; shot creation and reuse of model references; verified R2 model attachment; typed Studio contracts; narrative inspector; story navigation/order; camera capture/keyframe tools; deterministic timeline preview; HDRI/explore preview; R2 asset selection; undo/redo and keyboard actions; conflict/permission/error handling; persistence and browser regressions; operational documentation and final verification.
 
 All production reads use authenticated APIs or server-side R2 access. Tests use isolated database fixtures for mutations. Existing R2 models may be inspected read-only for preview verification; production scenes and model objects are not rewritten for tests.
+
+## Authoring workflow
+
+1. Open `/admin/studio/<real scene id>` from the existing Admin tour. Studio reads that scene, its heritage, model references, saved camera settings and audio from the configured Admin API.
+2. Edit **Câu chuyện** for the scene title, narrative and interior/exterior preference. Changes remain in the draft until **Lưu phân cảnh**.
+3. Use A → B for two poses, or **Camera Path → Nhiều góc quay** for keyframes. Move the real camera, capture a shot, edit its time/FOV/easing and preview using timeline markers. Preview uses the same sampler as the tour runtime. A GLB camera path remains a separate mode and requires an animated camera.
+4. Change lighting/HDRI, water or exploration in the existing inspector. **Thử khám phá** applies draft orbit/walk settings. An HDRI upload creates a verified asset, but does not publish the scene until its configuration is saved.
+5. **Chọn model từ R2** browses the configured Heritage bucket. Applying a model checks its real object size, ETag and GLB 2 header on the backend before changing its scene association. No object is copied or deleted. **Dùng model chung của tour** removes the scene override only; a shared model must exist and camera-path associations are preserved.
+6. Save the current scene, then **Thêm phân cảnh cùng model** to continue the story. Camera/environment settings and model URLs are reused, while narration and hotspots start separately. The creation consumes the source signature to prevent replayed requests from creating extra scenes. Move scenes up/down in the story panel; overview stays pinned and stale orders return 409.
+7. Save/reload to verify the server version. The editor retains drafts on failed saves or conflicts. Undo/redo is bounded to 50 in-memory changes; it does not undo already-saved database changes. Ctrl/⌘ S saves, Ctrl/⌘ Z and Shift Z undo/redo outside text inputs, and K captures the selected camera pose.
+
+## REST additions
+
+All paths are under `/api/admin/scenes/{scene_id}` and require the existing current-database Admin guard. Responses use `Cache-Control: private, no-store`.
+
+| Method/path | Request | Effect |
+| --- | --- | --- |
+| `PUT /studio` | Existing full write plus optional `narrative: {title, description, use_interior_model, use_ambient_audio_alt}` | Narrative, camera, lighting, exploration, hotspots and optional audio share the existing transaction/signature |
+| `GET /studio/storyboard` | None | Actual heritage scene order, titles, camera durations, modes, keyframe counts and model sources |
+| `POST /studio/shots` | `expected_signature`, user-authored title/description and source flags | Append a normal scene using the saved camera/model references; no R2 copy |
+| `GET /studio/assets` | `prefix`, optional opaque `cursor` | Immediate R2 folders and GLB files; pagination preserved |
+| `POST /studio/model-reference` | `expected_signature`, `object_key`, `purpose: world | camera_path` | Validate the actual R2 object and update a scene reference |
+| `POST /studio/inherit-model` | `expected_signature` | Return to an existing shared model without deleting R2 files |
+
+Story ordering reuses `PATCH /api/admin/heritages/{heritage_id}/scenes/order` with the complete normal-scene IDs and expected current order. Existing callers that omit `narrative` retain their scene metadata. No database migration or new dependency was introduced.
+
+## Server rollout
+
+Deploy the matching frontend **and backend** commit; the currently inspected live OpenAPI already has the earlier Studio endpoints, but the additions above are new code. A frontend refresh alone cannot install backend routes.
+
+- Keep the Admin API pointed to the intended dev database. Do not use localhost seed accounts as a fallback.
+- The pre-existing `admin_scene_workspace` and `admin_audit_event` tables must be installed through the normal approved migration process. This task does not apply migrations to the live database.
+- Configure server-only `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, **`R2_HERITAGE_BUCKET=heritage`** and the matching **`R2_HERITAGE_PUBLIC_BASE_URL`**. Model selection never falls back to the knowledge bucket. The actual model/CDN host must be permitted by the existing asset URL policy.
+- R2 selection needs ListBucket/GetObject permissions. Existing asset uploads also need the existing upload configuration and write permissions. Private credentials never enter the browser.
+- Direct browser loading of a public model needs the bucket/CDN's existing CORS configuration and reachable asset URLs. Selection verifies bounded bytes on the server; the viewer reports decoding, camera-animation or network failures instead of inserting sample geometry.
+- Saved edits on published heritages follow the existing immediate-visibility behavior, explicitly shown in Studio. This work does not add a separate publishing/draft storage system.
+
+## Verification and boundaries
+
+The focused backend suite covers real HTTP authorization with isolated SQLite, optimistic signatures, narrative persistence and rollback, model-reference inheritance, immutable R2 reads, story creation/replay and ordering. Frontend tests cover camera parity, keyframe identities/timing, overview protection, history and API payload preservation. The Chrome regression exercises actual WebGL, capture, timeline, narrative/keyframe reload, undo/redo, keyboard save, model selection, scene creation/order, conflicts and mobile width.
+
+`apps/frontend/tests/admin-studio.browser.mjs` can use an already-installed Playwright runtime and Chrome. `--model-url <public R2 GLB URL>` reads a real model while keeping every mutation on the isolated fixture API. `--output <directory>` retains screenshots. The ordinary run uses synthetic geometry to make UI regression deterministic; it is not a production fallback. Backend mutation tests do not prove deployed-schema migrations or live database write permissions.
+
+The Figma limit described above remains a verification limit: the existing layout was reused, but a fresh visual comparison against the connected file was unavailable.
