@@ -247,8 +247,10 @@ class StudioService(SceneConfigService):
                 if position == target: raise HTTPException(422,'Camera position must differ from target.')
             scene.cam_start_pos,scene.cam_start_target = data.camera.start_pos.model_dump(),data.camera.start_target.model_dump()
             scene.cam_zoom_pos,scene.cam_zoom_target = data.camera.end_pos.model_dump(),data.camera.end_target.model_dump()
-        if metadata is not None:
-            scene.title, scene.description = metadata['title'], metadata['description']
+        narrative = metadata if metadata is not None else (data.narrative.model_dump() if data.narrative else None)
+        if narrative is not None:
+            for field, value in narrative.items():
+                setattr(scene, field, value)
         scene.camera_path_url = data.camera_path_url if data.camera.mode == 'path' else None
         scene.instant_move = data.instant_move
         settings = dict(workspace.settings) if workspace else {}

@@ -63,6 +63,27 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.client.put(self.url+'/studio',headers=self.admin,json=data).status_code,422)
         self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'),[])
 
+    def test_narrative_and_camera_save_atomically_and_survive_reload(self):
+        data = self.payload()
+        data['narrative'] = dict(title='A real narrative', description='Story content', use_interior_model=True, use_ambient_audio_alt=True)
+        saved = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        self.assertEqual(state['scene']['description'], 'Story content')
+        self.assertTrue(state['scene']['use_interior_model'])
+        self.assertEqual(state['camera']['start_pos']['x'], 1)
+        data['narrative']['title'] = 'Stale text'
+        self.assertEqual(self.client.put(self.url+'/studio', headers=self.admin, json=data).status_code, 409)
+        self.assertEqual(self.sql('SELECT title FROM scene WHERE id=1')[0][0], 'A real narrative')
+
+    def test_narrative_changes_roll_back_if_other_scene_settings_are_invalid(self):
+        data = self.payload()
+        data['narrative'] = dict(title='Must not persist', description='Unsaved')
+        data['camera']['mode'] = 'path'
+        data['camera_path_url'] = 'unowned.glb'
+        self.assertEqual(self.client.put(self.url+'/studio', headers=self.admin, json=data).status_code, 422)
+        self.assertEqual(self.sql('SELECT title FROM scene WHERE id=1')[0][0], 'Scene')
+
     def test_hotspot_create_hide_delete_and_cross_scene_guard(self):
         data=self.payload()
         pin=dict(id=-1,scene_id=1,interactive_id=0,title='Actual pin',category='history',popup_text='Text',artifact_key='actual-pin',
