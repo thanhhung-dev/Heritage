@@ -23,6 +23,9 @@ import StudioModelPicker from './studio/StudioModelPicker';
 import { studioClient } from './heritages/studio-client';
 import StudioStoryboardPanel from './studio/StudioStoryboardPanel';
 import StudioShotDialog from './studio/StudioShotDialog';
+import { moveStudioStoryScene } from './studio/studio-story';
+import { heritageAdminClient } from './heritages/client';
+import type { StudioStoryboard, StudioStoryScene } from '@/types/studio';
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
@@ -186,6 +189,14 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không đổi được nguồn model.'); } }
     finally { if (mounted.current) setAssetBusy(false); }
   }
+  async function reorderStory(item: StudioStoryScene, direction: -1 | 1, board: StudioStoryboard) {
+    if (busy || dirty) throw Error('Lưu phân cảnh trước khi sắp xếp câu chuyện.');
+    const order = moveStudioStoryScene(board, item.id, direction);
+    if (!order) return;
+    setAssetBusy(true);
+    try { await heritageAdminClient.reorderScenes(board.heritage_id, order); if (mounted.current) setLoadVersion(value => value + 1); }
+    finally { if (mounted.current) setAssetBusy(false); }
+  }
 
   if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Đang mở 3D Studio</h1><p>Đang tải phân cảnh và cấu hình đã lưu…</p></section>;
   if (loadError || !bundle || !scene || !heritage) return <section className={styles['workspace-state']} role="alert">
@@ -221,6 +232,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
         <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
           onAdd={() => setShotOpen(true)}
+          onOrder={reorderStory}
           onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Đổi phân cảnh và bỏ thay đổi chưa lưu?'))) router.push(`/admin/studio/${id}`); }} />
         <div className={styles['tree-heading']}><span>TÀI NGUYÊN 3D</span></div>
         {[{ label: 'Exterior · Ngoại thất', url: heritage.exterior_model_url }, { label: 'Interior · Nội thất', url: heritage.interior_model_url }].map(asset => <div key={asset.label} className={styles['asset-card']}>
