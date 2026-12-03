@@ -292,11 +292,11 @@ def generate_response_with_details(
                         f"\n\nYêu cầu cần đánh giá:\n{question}"
                     )}]
         schema = GRADE_SCHEMA
-        max_tokens = min(max_tokens, 256)
+        max_tokens = min(max_tokens, 512)
     elif rewrite:
         messages = rewrite_messages(question, user_history or [], dialogue=dialogue, viewing_context=viewing_context)
         schema = FollowupResolution.model_json_schema()
-        max_tokens = min(max_tokens, 256)
+        max_tokens = min(max_tokens, 384)
     elif conversation:
         context, citation_aliases = alias_passage_headers(context)
         messages = conversation_messages(

@@ -9,9 +9,11 @@ import time
 import unicodedata
 from collections.abc import Callable
 
+import httpx
+
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
-    dialogue_turns, is_dialogue_question, is_social_turn, is_visitor_ops,
+    dialogue_turns, is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops,
     prior_user_questions, rewrite_followup, visible_answer,
 )
 from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
@@ -22,6 +24,7 @@ from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, is_overview_question,
 )
+from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
@@ -75,7 +78,6 @@ async def _answer_in_area(
     if not question:
         raise TourChatError(400, "message trống")
 
-    force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
     resolution = None
     recall = is_dialogue_question(question)
@@ -90,8 +92,11 @@ async def _answer_in_area(
                 )
         except TimeoutError:
             raise
+        except httpx.HTTPError as error:
+            log.warning("tour_resolution_failed reason=llm_unavailable error_type=%s", type(error).__name__)
+            raise TourChatError(503, "Model trả lời hiện chưa sẵn sàng. Bạn thử gửi lại sau ít giây nhé.") from None
         except Exception as error:
-            log.warning("tour_resolution_failed error_type=%s", type(error).__name__)
+            log.warning("tour_resolution_failed reason=invalid_resolution error_type=%s", type(error).__name__)
             raise TourChatError(503, "AI hiện chưa xác định được ngữ cảnh. Bạn thử gửi lại nhé.") from None
         question = resolution.standalone_question
         recall = resolution.decision == "recall"
@@ -121,19 +126,14 @@ async def _answer_in_area(
 
     if resolution and resolution.decision == "clarify":
         return response(resolution.clarification_question, "clarification")
-    if is_visitor_ops(question) and not force_web and destination is None and not unmapped_marker:
-        return response(
-            "Kho tư liệu di sản không có giá vé, giờ mở cửa hay chỗ gửi xe đang áp dụng. "
-            "Bạn xem thông báo chính thức của điểm tham quan nhé.",
-            "insufficient_evidence",
-        )
+    ops = is_visitor_ops(question)
+    force_web = web_search_requested(original_question) or ops
 
     scene_hint = request.scene_context
     if reply_context:
         scene_hint = {"title": reply_context.scene_title, "key": reply_context.scene_key,
                       "mode": reply_context.mode, "highlight_title": reply_context.highlight_title or "",
                       "narration": request.tour_context.narration}
-        # Only server-owned story labels enter this hint; client history is not evidence.
         scene_hint["completed_stories"] = "; ".join(
             story.label for (area_id, _, _), stories in GUIDE_STORIES.items() if area_id == area.id
             for story in stories if story.id in request.tour_context.completed_story_ids
@@ -144,12 +144,7 @@ async def _answer_in_area(
     if not social and destination is None and not unmapped_marker and not recall:
         search_question = question
         scene_title = scene_hint.get("title") if isinstance(scene_hint, dict) else None
-        scene_reference = re.search(
-            r"\b(?:(?:bia|vat|co vat) (?:nay|day|do|gi)|o day|"
-            r"(?:noi|cho|canh|diem|cong trinh|cai) (?:nay|day|do)|"
-            r"(?:dang xem|dang an vao) (?:gi|co vat)?|day la (?:bia|vat|co vat))\b",
-            normalized(question),
-        )
+        scene_reference = is_scene_deictic(question)
         if focus:
             search_question += f"\nĐiểm đang chọn: {focus.title}"
         elif ((scene_reference or (reply_context and reply_context.story_id))
@@ -171,6 +166,7 @@ async def _answer_in_area(
             item for item in result.evidence
             if getattr(item, "active_area_id", None) == area.id
             and (links is None or str(item.id) in links)
+            and (links is None or len(item.text) < 4800)
         ]
         graph_context = result.graph_context
 
@@ -230,6 +226,12 @@ async def _answer_in_area(
     evidence = selected
     if selected_marker and not evidence and not social and destination is None and not dialogue:
         return response(scoped_missing(area), "insufficient_evidence")
+    if ops and not web_evidence and not social and destination is None and not recall:
+        return response(
+            "Mình chưa tra được thông tin hiện hành về câu này. "
+            "Bạn xem thông báo chính thức của điểm tham quan nhé.",
+            "insufficient_evidence",
+        )
     ids = {str(item.id) for item in evidence}
     story_evidence_missing = bool(story and not set(story.source_ids) <= ids)
 
@@ -304,7 +306,16 @@ async def _answer_in_area(
                      "hit" if checked else "rejected" if cached else "miss", time.perf_counter() - started)
             if checked:
                 spoken, cited = checked
-                return response(spoken, "answered", [item.to_source() for item in evidence if str(item.id) in cited])
+                cited_internal = [item for item in evidence if str(item.id) in cited
+                                  and item.to_source().get("source_type") != "web"]
+                questions = grounded_follow_ups(
+                    question, spoken, cited_internal, area_title=area.title,
+                    focus_title=focus.title if focus else "",
+                    recent_suggestions=request.recent_suggestions,
+                )
+                return response(spoken, "answered",
+                                [item.to_source() for item in evidence if str(item.id) in cited],
+                                questions=questions)
         if bypass:
             log.info("answer_cache_bypass reason=%s", bypass)
 
@@ -434,6 +445,13 @@ async def _answer_in_area(
         if checked:
             spoken, cited = checked
             sources = [item.to_source() for item in evidence if str(item.id) in cited]
+            cited_internal = [item for item in evidence if str(item.id) in cited
+                              and item.to_source().get("source_type") != "web"]
+            questions = grounded_follow_ups(
+                question, spoken, cited_internal, area_title=area.title,
+                focus_title=focus.title if focus else "",
+                recent_suggestions=request.recent_suggestions,
+            )
             if (fingerprint is not None and set(public_story.source_ids) <= set(cited)
                     and len(cited) <= 8 and all(len(value) <= 200 for value in cited)):
                 started = time.perf_counter()
@@ -441,7 +459,7 @@ async def _answer_in_area(
                 log.info("answer_cache_write outcome=%s seconds=%.4f",
                          "stored" if stored else "skipped", time.perf_counter() - started)
             return response(
-                spoken, "answered", sources,
+                spoken, "answered", sources, questions=questions,
                 graph_context=accepted_graph, evidence=evidence,
             )
         return abstain("citation_or_scope_failed")

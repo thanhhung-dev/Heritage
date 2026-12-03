@@ -36,6 +36,7 @@ class CachedAnswer(BaseModel):
     answer: str = Field(min_length=1)
     source_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=8)
     sources: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=8)
+    follow_up_questions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=2)
 
 
 class CachedSuggestions(BaseModel):
@@ -130,7 +131,7 @@ class RedisAnswerStore:
         if time.monotonic() < self._down_until:
             return False
         try:
-            payload = answer.model_dump_json()
+            payload = answer.model_dump_json(exclude_defaults=True)
             if len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
                 return False
         except (ValueError, UnicodeError):

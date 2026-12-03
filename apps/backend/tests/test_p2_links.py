@@ -10,14 +10,17 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine
+from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from apps.backend.api import admin_highlights
 from apps.backend.api.public.chat.schemas import ChatRequest, TourReplyContext
+from apps.backend.core import security
 from apps.backend.core.security import create_access_token
 from apps.backend.models.interactive_highlight_passage import InteractiveHighlightPassage
+from apps.backend.models.revoked_token import RevokedToken
 from apps.backend.services.tour_chat import answer_in_area
 from apps.backend.services.tour_guide import resolve_tour_context
 
@@ -205,6 +208,34 @@ class LinkResolutionTests(unittest.TestCase):
 
 class AdminLinkTests(unittest.TestCase):
     def test_auth_area_hash_and_unlink(self):
+        self.enterContext(patch.dict(os.environ, {
+            "JWT_SECRET_KEY": "test-only-admin-link-auth-secret", "JWT_ISSUER": "", "JWT_AUDIENCE": "",
+        }))
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
+            conn.execute(text("""CREATE TABLE account (
+                id INTEGER PRIMARY KEY, email TEXT, username TEXT, password_hash TEXT,
+                is_active BOOLEAN, locked_until TIMESTAMP, token_version INTEGER NOT NULL DEFAULT 0,
+                role_id INTEGER)"""))
+            conn.execute(text("INSERT INTO roles VALUES (1, 'USER'), (2, 'ADMIN')"))
+            conn.execute(text("""INSERT INTO account
+                (id, email, username, password_hash, is_active, role_id)
+                VALUES (:id, :email, :username, '', 1, :role_id)"""), [
+                    {"id": 1, "email": "admin@example.com", "username": "admin", "role_id": 2},
+                    {"id": 2, "email": "user@example.com", "username": "user", "role_id": 1},
+                ])
+            RevokedToken.__table__.create(conn)
+
+        async def auth_db():
+            with Session(engine) as session:
+                class AuthSession:
+                    async def execute(self, stmt, params=None):
+                        return session.execute(stmt, params or {})
+
+                yield AuthSession()
+
         class Database:
             def __init__(self):
                 self.links = {}
@@ -236,9 +267,10 @@ class AdminLinkTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(admin_highlights.router, prefix="/api")
         app.dependency_overrides[admin_highlights.get_db] = lambda: db
+        app.dependency_overrides[security.get_auth_db] = auth_db
         base = "/api/admin/interactive-highlights/61/passages"
         headers = {"Authorization": f"Bearer {create_access_token({'sub': '1', 'role': 'admin'})}"}
-        user = {"Authorization": f"Bearer {create_access_token({'sub': '2', 'role': 'user'})}"}
+        user = {"Authorization": f"Bearer {create_access_token({'sub': '2', 'role': 'admin'})}"}
         with patch.object(admin_highlights, "PassageStore", return_value=store), TestClient(app) as client:
             for method in ("get", "post", "delete"):
                 kwargs = {"json": {"passage_id": "PSG-a"}} if method == "post" else (
