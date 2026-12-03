@@ -147,6 +147,33 @@ class PassageRerankingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RerankCandidateSearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_similarity_gate_ignores_unused_legacy_threshold(self):
+        store = PassageStore(client=object())
+        store._request = AsyncMock(return_value={'hits': {'hits': []}})
+        with patch.dict(os.environ, {'PASSAGE_MIN_SIMILARITY': 'unused-legacy-value'}):
+            result = await store.search('Ai soạn bia?', [1.0, 0.0], similarity_gate=False)
+        self.assertEqual(result, [])
+        self.assertNotIn('min_score', store._request.call_args.kwargs['json'][
+            'query']['hybrid']['queries'][1]['function_score'])
+
+    async def test_default_policy_reranks_low_cosine_candidates_without_similarity_floor(self):
+        store = PassageStore(client=object())
+        store._request = AsyncMock(return_value={'hits': {'hits': [{
+            '_id': 'answer', '_score': 0.1, '_source': {
+                **row('answer', 'Một văn bản không trùng từ khóa.'), 'embedding': [0.0, 1.0],
+            },
+        }]}})
+        score = Mock(return_value=[0.9])
+        repository = PassageRepository(store, embedder=lambda _: [[1.0, 0.0]], reranker=score)
+        with patch.dict(os.environ, {}, clear=True):
+            result = await repository.search_evidence('zzqxv', limit=4, active_area_id=AREA)
+        self.assertEqual([item.id for item in result.evidence], ['answer'])
+        score.assert_called_once()
+        request = store._request.call_args.kwargs['json']
+        self.assertEqual(request['size'], 20)
+        self.assertNotIn('min_score', request['query']['hybrid']['queries'][1]['function_score'])
+        self.assertIn('cross_encoder_rerank', result.evidence[0].to_source()['retrieval_methods'])
+
     async def test_low_cosine_candidate_survives_only_when_gate_explicitly_disabled(self):
         def hit(identity, area):
             return {'_id': identity, '_score': 0.9, '_source': {
@@ -170,6 +197,13 @@ class RerankCandidateSearchTests(unittest.IsolatedAsyncioTestCase):
 class RerankerProviderTests(unittest.TestCase):
     def setUp(self):
         self.provider = importlib.import_module('apps.backend.ai.providers.reranker')
+
+    def test_defaults_enable_reranking_without_similarity_filter(self):
+        for settings in (self.provider.RerankSettings(), self.provider.RerankSettings.from_env({})):
+            with self.subTest(settings=settings):
+                self.assertTrue(settings.enabled)
+                self.assertFalse(settings.filter_similarity)
+                self.assertEqual(settings.candidates, 20)
 
     def test_settings_are_bounded_and_invalid_config_is_rejected(self):
         for key, bad in (('PASSAGE_RERANK_ENABLED', 'typo'),

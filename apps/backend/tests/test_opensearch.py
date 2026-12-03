@@ -167,6 +167,7 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {'GRAPHRAG_ENABLED': 'false'}):
             result = await PassageRepository(
                 store, embedder=lambda texts: [[0.0] * 1024],
+                reranker=lambda question, texts: [1.0] * len(texts),
             ).search_evidence('Chùa Thiên Mụ')
         self.assertEqual([item.id for item in result.evidence], [str(i) for i in range(6)])
 

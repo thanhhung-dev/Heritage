@@ -14,6 +14,7 @@ from apps.backend.ai.answering.conversation import (
     is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops, prior_user_questions,
     retrieval_question, rewrite_followup, visible_answer,
 )
+from apps.backend.common.config import chat_requires_sources
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
@@ -89,19 +90,32 @@ async def answer_as_companion(
     area = resolve_area(area_id) if area_id else None
     viewing = {"area_title": area.title} if area else {}
     if reply_context:
-        viewing.update(reply_context.model_dump(include={
-            "scene_id", "scene_key", "scene_title", "mode", "highlight_id", "highlight_title",
-        }))
+        viewing.update({
+            "scene_id": reply_context.scene_id,
+            "scene_key": reply_context.scene_key,
+            "scene_title": reply_context.scene_title,
+            "mode": reply_context.mode,
+            "highlight_id": reply_context.highlight_id,
+            "selected_point_title": reply_context.highlight_title,
+            "selected_point_description": reply_context.highlight_description,
+        })
     elif isinstance(request.scene_context, dict):
         viewing["client_scene_hint"] = request.scene_context
 
     snapshot = reply_context.model_copy(update={"story_id": None}).model_dump() if reply_context else None
+
+    def unconfirmed_answer(message: str):
+        return {'answer': message, 'answer_type': 'insufficient_evidence', 'sources': [],
+                'active_area_id': area_id, 'reply_context': snapshot, 'follow_up_questions': [],
+                'resolution_status': 'not_found'}
+
     if is_social_turn(question):
         return {"answer": "Mình là trợ lý AI HeritageGraph.", "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
     evidence = []
     retrieval_failed = False
+    knowledge_fallback = False
     context = ""
     research_status = "not_required"
     fingerprint = None
@@ -167,6 +181,7 @@ async def answer_as_companion(
                     "question": unicodedata.normalize("NFC", question),
                     "heritage_id": request.heritage_id, "area": area.id, "use_rag": request.use_rag,
                     "snapshot": reply_context.model_dump(mode="json"),
+                    "selected_point_description": reply_context.highlight_description,
                     "passage_links": reply_context.passage_links,
                     "story": public_story.model_dump(mode="json"),
                 }
@@ -214,18 +229,9 @@ async def answer_as_companion(
 
         searched_web = False
 
-        def missing_answer():
-            internal_status = "Kho dữ liệu nội bộ hiện không khả dụng. " if retrieval_failed else ""
-            message = internal_status + {
-                "disabled": "Kho dữ liệu chưa trả lời được chi tiết bạn hỏi. Tìm kiếm web hiện chưa được bật hoặc chưa cấu hình khóa truy cập.",
-                "unavailable": "Kho dữ liệu chưa trả lời được chi tiết bạn hỏi và tìm kiếm web hiện không khả dụng. Bạn thử lại sau nhé.",
-            }.get(research_status, "Mình chưa tìm được nguồn xác nhận chi tiết bạn hỏi trong kho dữ liệu và kết quả web.")
-            return {"answer": message, "answer_type": "insufficient_evidence", "sources": [],
-                    "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
-                    "resolution_status": "not_found"}
-
-        async def lookup_web() -> ResearchResult:
+        async def lookup_web(reason: str) -> ResearchResult:
             nonlocal evidence, context, research_status, searched_web
+            internal_count = len(evidence)
             searched_web = True
             if on_status:
                 on_status("analyzing")
@@ -238,31 +244,53 @@ async def answer_as_companion(
                         scene_title=reply_context.scene_title if reply_context else "",
                         artifact_title=focus,
                     ),
+                    internal_evidence=tuple(evidence),
                 )
             research_status = research.status
+            if research.internal_source_ids is not None:
+                retained_ids = set(research.internal_source_ids)
+                # Preserve atomic relation bundles when at least one supported link is retained.
+                for item in evidence:
+                    group = set(getattr(item, 'relation_group', ()))
+                    if group & retained_ids:
+                        retained_ids.update(group)
+                evidence = [item for item in evidence if item.id in retained_ids]
+                evidence, context = _assemble_evidence(evidence, (), question,
+                    focus=effective_focus, area_title=area_title)
             if research.evidence:
                 evidence, context = _assemble_evidence(
                     evidence, research.evidence, question, focus=effective_focus, area_title=area_title,
                 )
-            log.info("companion_web_fallback status=%s evidence_count=%d", research_status, len(evidence))
+            web_count = sum(item.to_source().get('source_type') == 'web' for item in evidence)
+            log.info("companion_web_fallback status=%s reason=%s internal_evidence_count=%d "
+                     "web_evidence_count=%d web_returned_count=%d evidence_count=%d",
+                     research_status, reason, internal_count, web_count,
+                     len(research.evidence), len(evidence))
             return research
 
         if force_web or not evidence:
-            research = await lookup_web()
+            research = await lookup_web('forced_web' if force_web else
+                                        'retrieval_failed' if retrieval_failed else 'no_internal_evidence')
             if not evidence:
-                return missing_answer()
+                if chat_requires_sources():
+                    return unconfirmed_answer('Chi tiết này cần được kiểm tra thêm trong tư liệu của địa điểm. '
+                                              'Bạn muốn tập trung vào khía cạnh nào?')
+                knowledge_fallback = True
+                log.info('companion_knowledge_fallback reason=no_internal_or_web_evidence')
         else:
             research_status = "not_needed"
 
     def infer():
-        answer_history = [] if context and not recall else history
-        groups = evidence_relation_groups(evidence)
+        answer_context = '' if knowledge_fallback else context
+        answer_history = [] if answer_context and not recall else history
+        groups = () if knowledge_fallback else evidence_relation_groups(evidence)
         raw = generate(question=original_question, resolved_question=question, dialogue_recall=recall,
-                       context=context, conversation=True, max_tokens=answer_max_tokens(question),
-                       retrieval_status="available" if evidence else "not_required",
+                       context=answer_context, conversation=True, max_tokens=answer_max_tokens(question),
+                       retrieval_status=('knowledge_fallback' if knowledge_fallback else
+                                         'available' if evidence else 'not_required'),
                        active_area_id=area_id, user_history=prior_user_questions(answer_history),
                        dialogue=dialogue_turns(answer_history),
-                       artifact_title=reply_context.highlight_title if reply_context else None,
+                       selected_point_title=reply_context.highlight_title if reply_context else None,
                        viewing_context=json.dumps(viewing, ensure_ascii=False) if viewing else None,
                        **({'relation_groups': groups} if groups else {}))
         # Providers keep details in thread-local state; read them in the generating thread.
@@ -274,10 +302,38 @@ async def answer_as_companion(
         payload = json.loads(raw)
         if isinstance(payload, dict):
             # Only citations backed by retrieved evidence can leave this service.
-            if not evidence:
+            if not evidence or knowledge_fallback:
                 payload["source_ids"] = []
             payload["follow_up_questions"] = []
         return ConversationAnswer.model_validate(payload)
+
+    def unverified_answer(answer):
+        kind = answer.answer_type if answer.answer_type in {'insufficient_evidence', 'out_of_scope'} else 'conversation'
+        return {'answer': visible_answer(answer.answer), 'answer_type': kind, 'sources': [],
+                'active_area_id': area_id, 'reply_context': snapshot, 'follow_up_questions': [],
+                'resolution_status': ('not_found' if kind == 'insufficient_evidence' else
+                                      'resolved' if kind == 'out_of_scope' else 'unverified')}
+
+    async def missing_answer(*, invalid_citations: bool = False):
+        nonlocal knowledge_fallback
+        # Model memory cannot repair an incomplete chain of historical evidence.
+        if any(getattr(item, 'relation_group', ()) for item in evidence):
+            return unconfirmed_answer('Mình chưa xác nhận được đầy đủ các mắt xích của quan hệ này. '
+                                      'Bạn muốn tìm hiểu riêng nhân vật hay sự kiện nào trước?')
+        if invalid_citations or chat_requires_sources():
+            return unconfirmed_answer('Mình chưa thể xác nhận chi tiết này từ tư liệu vừa tra được. '
+                                      'Bạn muốn mình tập trung kiểm tra một ý cụ thể?')
+        knowledge_fallback = True
+        log.info('companion_knowledge_fallback reason=grounded_answer_unavailable')
+        if on_status:
+            on_status('synthesizing')
+        try:
+            with stage_timer('knowledge_fallback'):
+                fallback = parse(*await asyncio.to_thread(infer))
+        except Exception as error:
+            log.warning('companion_generation_failed error_type=%s', type(error).__name__)
+            raise CompanionChatError(503, 'AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.') from None
+        return unverified_answer(fallback)
 
     if on_status:
         on_status("synthesizing")
@@ -288,10 +344,13 @@ async def answer_as_companion(
         log.warning("companion_generation_failed error_type=%s", type(error).__name__)
         raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
 
+    if knowledge_fallback:
+        return unverified_answer(answer)
+
     if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
-        research = await lookup_web()
+        research = await lookup_web('model_insufficient_evidence')
         if not research.evidence:
-            return missing_answer()
+            return await missing_answer()
         if on_status:
             on_status("synthesizing")
         try:
@@ -305,25 +364,25 @@ async def answer_as_companion(
                 "resolution_status": "resolved"}
     if answer.answer_type == "conversation":
         if any(getattr(item, 'relation_group', ()) for item in evidence):
-            return missing_answer()
+            return await missing_answer()
         return {"answer": answer.answer, "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
 
     if retrieve and answer.answer_type == "insufficient_evidence":
-        return missing_answer()
+        return await missing_answer()
 
 
     cited = grounded_source_ids(answer.source_ids, {evidence_cite_id(item) for item in evidence})
     if not complete_relation_citations(set(cited), evidence):
         log.warning('companion_answer_contract_failed reason=incomplete_relation_citations')
-        return missing_answer()
+        return await missing_answer(invalid_citations=True)
     sources = [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
     if evidence and not sources:
         log.warning("companion_answer_contract_failed answer_type=%s cited_count=%d evidence_count=%d",
                     answer.answer_type, len(answer.source_ids), len(evidence))
         if retrieve:
-            return missing_answer()
+            return await missing_answer(invalid_citations=True)
         return {"answer": visible_answer(answer.answer), "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}

@@ -167,9 +167,11 @@ class PassageStore:
                      passage_ids=None, similarity_gate: bool = True):
         if passage_ids is not None and not passage_ids:
             return []
-        threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
-        if not math.isfinite(threshold) or not 0 <= threshold <= 1:
-            raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')
+        threshold = 0.0
+        if similarity_gate:
+            threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
+            if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+                raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')
         model_filter = {'term': {'embedding_model': EMBEDDING_ID}}
         filters = [model_filter]
         if active_area_id is not None:

@@ -37,7 +37,8 @@ class TourContextTests(unittest.TestCase):
         interactive = Table("interactive", metadata, Column("id", Integer, primary_key=True),
                             Column("scene_id", Integer), Column("mode", Text))
         highlight = Table("interactive_highlight", metadata, Column("id", Integer, primary_key=True),
-                          Column("interactive_id", Integer), Column("popup_title", Text))
+                          Column("interactive_id", Integer), Column("popup_title", Text),
+                          Column("popup_text", Text))
         Table("interactive_highlight_passage", metadata, Column("highlight_id", Integer, primary_key=True),
               Column("passage_id", Text, primary_key=True), Column("content_hash", Text),
               Column("object_key", Text), Column("bucket", Text))
@@ -59,8 +60,10 @@ class TourContextTests(unittest.TestCase):
                 {"id": 52, "scene_id": 32, "mode": "standard"},
             ])
             connection.execute(highlight.insert(), [
-                {"id": 61, "interactive_id": 51, "popup_title": "Điểm đã xác minh"},
-                {"id": 62, "interactive_id": 52, "popup_title": "Điểm của cảnh khác"},
+                {"id": 61, "interactive_id": 51, "popup_title": "Điểm đã xác minh",
+                 "popup_text": "Mô tả điểm đã xác minh từ máy chủ."},
+                {"id": 62, "interactive_id": 52, "popup_title": "Điểm của cảnh khác",
+                 "popup_text": "Mô tả của điểm khác."},
             ])
         with Session(engine) as session:
             async def execute(statement):
@@ -75,6 +78,8 @@ class TourContextTests(unittest.TestCase):
             self.assertEqual(resolved.scene_key, "s3")
             self.assertEqual(resolved.scene_title, "Cảnh đã xác minh")
             self.assertEqual(resolved.highlight_title, "Điểm đã xác minh")
+            self.assertEqual(resolved.highlight_description, "Mô tả điểm đã xác minh từ máy chủ.")
+            self.assertNotIn("highlight_description", resolved.model_dump())
             ordinary = asyncio.run(resolve_tour_context(request(scene_id=32), db))
             self.assertEqual(ordinary.mode, "scene")
             self.assertIsNone(ordinary.highlight_id)
@@ -313,6 +318,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
             evidence=[a, b], graph_context=[])))
         snapshot = TourReplyContext(scene_id=31, scene_key="s3", scene_title="Cảnh bia",
                                     mode="standard", highlight_id=61, highlight_title="Bia Khiêm Cung Ký",
+                                    highlight_description="Mô tả đã xác minh từ điểm bia.",
                                     passage_links={"a-source": {"content_hash": "hash", "object_key": "", "bucket": ""}})
         request = ChatRequest(message="Ai khắc chữ trên bia?", active_area_id="lang-tu-duc", heritage_id=7,
                               tour_context={"scene_id": 31, "mode": "standard", "highlight_id": 61})
@@ -323,7 +329,9 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
                                         lambda: SimpleNamespace(truncated=False), reply_context=snapshot)
         self.assertEqual([item["passage_id"] for item in selected["sources"]], ["a-source"])
         self.assertNotIn("b-source", generate.call_args.kwargs["context"])
-        self.assertEqual(generate.call_args.kwargs["artifact_title"], "Bia Khiêm Cung Ký")
+        self.assertEqual(generate.call_args.kwargs["selected_point_title"], "Bia Khiêm Cung Ký")
+        self.assertIn("selected_point_description", generate.call_args.kwargs["viewing_context"])
+        self.assertIn("Mô tả đã xác minh từ điểm bia.", generate.call_args.kwargs["viewing_context"])
         self.assertEqual(repository.search_evidence.call_args.kwargs["passage_links"], snapshot.passage_links)
 
         repository.search_evidence.reset_mock()
