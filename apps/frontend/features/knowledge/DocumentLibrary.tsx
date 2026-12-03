@@ -146,7 +146,7 @@ export function DocumentLibrary() {
         {Boolean(indexing.error) && <Alert className={styles.inlineAlert} type="warning" showIcon title="Review and ingestion status unavailable. Your R2 files are still accessible." />}
         {Boolean(listing.error) && <Alert className={styles.inlineAlert} type="error" showIcon title="Could not load this folder" description={knowledgeError(listing.error)} action={<Button size="small" onClick={listing.refresh}>Try again</Button>} />}
         {listing.loading ? <div className={styles.empty}><Skeleton active paragraph={{ rows: 5 }} /></div>
-          : view === 'list' ? <Table<LibraryEntry> className={styles.table} rowKey="id" columns={columns} dataSource={visible} pagination={false} tableLayout="fixed" locale={{ emptyText: empty }}
+          : listing.error && !listing.page ? null : view === 'list' ? <Table<LibraryEntry> className={styles.table} rowKey="id" columns={columns} dataSource={visible} pagination={false} tableLayout="fixed" locale={{ emptyText: empty }}
             onRow={entry => ({ onClick: () => open(entry) })} />
           : visible.length ? <div className={styles.grid}>{visible.map(entry => <article className={styles.gridCard} key={entry.id}>
             <div className={styles.gridTop}>{entryIcon(entry)}{actions(entry)}</div>
@@ -155,7 +155,7 @@ export function DocumentLibrary() {
             {entry.kind === 'file' && <div className={styles.status}>{status(entry)}</div>}
           </article>)}</div> : empty}
         <div className={styles.footer}>
-          <span>{entries.length ? `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, entries.length)} of ${entries.length} loaded items` : '0 items'}</span>
+          <span>{!listing.page ? 'Items unavailable' : entries.length ? `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, entries.length)} of ${entries.length} loaded items` : '0 items'}</span>
           {listing.page?.nextContinuationToken && <Button size="small" loading={listing.more} onClick={() => void listing.loadMore()}>Load more from R2</Button>}
           <Pagination size="small" current={currentPage} pageSize={pageSize} total={entries.length} onChange={setPage} showSizeChanger={false} hideOnSinglePage showLessItems />
         </div>
