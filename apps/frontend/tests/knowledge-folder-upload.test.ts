@@ -3,6 +3,8 @@ import test from 'node:test';
 import { uploadLocation, readDroppedUploads } from '../features/knowledge/upload-selection';
 import { KnowledgeUploadQueue } from '../features/knowledge/upload-queue';
 import type { KnowledgeApi } from '../features/knowledge/types';
+import { invalidateUploadedFolders } from '../features/knowledge/folder-state';
+import type { KnowledgePage } from '../features/knowledge/types';
 
 function selected(name: string, relativePath: string) {
   const file = new File(['source'], name);
@@ -35,6 +37,13 @@ test('recursive drops read all directory batches and report empty folders withou
   assert.equal(fallback.files[0].relativePath, 'plain.txt');
 });
 
+test('verified uploads invalidate every ancestor listing without discarding unrelated folders', () => {
+  const cached = Object.fromEntries(['', 'knowledge/', 'knowledge/Huế/', 'knowledge/Huế/nested/', 'knowledge/Huế-other/', 'curated/'].map(prefix => [prefix,
+    { bucket: 'knowledge-heritage', prefix, folders: [], files: [], nextContinuationToken: null } satisfies KnowledgePage]));
+  assert.deepEqual(Object.keys(invalidateUploadedFolders(cached, 'knowledge/Huế/nested/source.md')), ['knowledge/Huế-other/', 'curated/']);
+  assert.equal(Object.keys(cached).length, 6, 'The current render snapshot must not be mutated');
+});
+
 test('queue distinguishes same-named files in different folders and only publishes verified objects', async () => {
   const requests: string[] = [], published: string[] = [];
   let release!: () => void;
@@ -60,7 +69,7 @@ test('queue distinguishes same-named files in different folders and only publish
     assert.deepEqual(requests.sort(), ['knowledge/Root/a/source.md', 'knowledge/Root/b/source.md']);
     assert.equal(published.length, 0); assert.ok(queue.getSnapshot().every(entry => entry.state === 'verifying'));
     release();
-    for (let i = 0; i < 100 && published.length !== 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    for (let i = 0; i < 100 && queue.getSnapshot().some(entry => entry.state !== 'stored'); i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(published.length, 2); assert.ok(queue.getSnapshot().every(entry => entry.state === 'stored'));
   } finally { release(); queue.dispose(); }
 });

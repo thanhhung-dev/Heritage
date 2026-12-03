@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
 import { isAborted, knowledgeApi } from "../../services/knowledge.service";
-import { readKnowledgePage } from "./folder-state";
+import { invalidateUploadedFolders, readKnowledgePage } from "./folder-state";
 import { KnowledgeFeedback } from "./KnowledgeFeedback";
 import { KnowledgeUploadQueue } from "./upload-queue";
 import { uploadKnowledgeFile } from "./upload-transport";
@@ -53,9 +53,19 @@ export function KnowledgeProvider({ children, storageRequired = true }: { childr
     if (session.status !== "ready") { setOwnedQueue(null); return; }
     // Construct inside the effect so React Strict Mode gets a fresh controller
     // after its development-only setup/cleanup cycle.
-    const current = new KnowledgeUploadQueue(knowledgeApi, uploadKnowledgeFile, { onStored: () => setRevision(value => value + 1) });
+    const current = new KnowledgeUploadQueue(knowledgeApi, uploadKnowledgeFile, { onStored: object => {
+      seed.current = null;
+      setFolderPages(previous => invalidateUploadedFolders(previous, object.key));
+      setRevision(value => value + 1);
+    } });
     setOwnedQueue({ account, queue: current });
-    return () => current.dispose();
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (current.getSnapshot().some(entry => ['preparing', 'uploading', 'verifying'].includes(entry.state))) {
+        event.preventDefault(); event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => { window.removeEventListener('beforeunload', beforeUnload); current.dispose(); };
   }, [session.status, account]);
 
   // Account switches must hide the previous account's cache and queue during

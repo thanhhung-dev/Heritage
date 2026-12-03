@@ -2,6 +2,11 @@ import { ApiError } from "../../lib/api";
 import type { KnowledgeApi, KnowledgePage } from "./types";
 import { isKnowledgeFile } from "./response-policy";
 
+/** R2 virtual folders appear in every ancestor listing after a new object is stored. */
+export function invalidateUploadedFolders(pages: Readonly<Record<string, KnowledgePage>>, objectKey: string): Record<string, KnowledgePage> {
+  return Object.fromEntries(Object.entries(pages).filter(([prefix]) => !objectKey.startsWith(prefix)));
+}
+
 export function checkedPage(page: KnowledgePage): KnowledgePage {
   if (typeof page?.bucket !== 'string' || !page.bucket || typeof page.prefix !== "string"
       || (page.prefix !== "" && !page.prefix.endsWith("/"))
