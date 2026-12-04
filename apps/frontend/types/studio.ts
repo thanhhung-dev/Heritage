@@ -33,6 +33,26 @@ export interface StudioAssetPage {
   next_cursor: string | null;
 }
 
+export type StudioModelPurpose = 'world' | 'camera_path';
+export interface StudioAssetInspection {
+  key: string;
+  size_bytes: number;
+  mesh_count: number;
+  camera_count: number;
+  animations: { name: string; duration_sec: number | null; animated_camera: boolean }[];
+  camera_path_eligible: boolean;
+  duration_sec: number | null;
+  clip_name: string | null;
+}
+export interface StudioPreflight {
+  scene_id: number;
+  signature: string;
+  ready: boolean;
+  model_source: 'scene' | 'exterior' | 'interior' | 'missing';
+  model_url: string | null;
+  issues: { field: 'model' | 'camera' | 'story' | 'environment' | 'explore'; code: string; message: string }[];
+}
+
 export interface CameraKeyframe {
   id: string;
   label: string;

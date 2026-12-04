@@ -4,7 +4,7 @@ import type { AdminHeritageOut } from './contracts';
 import type { SceneAudio } from './audio-client';
 import type { HeritageWater } from '@/types/heritage';
 import type { TourContent } from '@/lib/heritage';
-import type { StudioAssetPage, StudioNarrative, StudioStoryboard } from '@/types/studio';
+import type { StudioAssetPage, StudioNarrative, StudioStoryboard, StudioAssetInspection, StudioPreflight, StudioModelPurpose } from '@/types/studio';
 
 export interface StudioState extends Pick<StudioSceneBundle, 'camera' | 'environment' | 'exploreArea' | 'hotspots'> {
   water?: HeritageWater | null;
@@ -18,6 +18,10 @@ export const studioClient = {
   preview: (id: number, signal?: AbortSignal) => adminApi<TourContent>(`/scenes/${id}/preview`, { signal }),
   get: (id: number, signal?: AbortSignal) => adminApi<StudioState>(`/scenes/${id}/studio`, { signal }),
   storyboard: (id: number, signal?: AbortSignal) => adminApi<StudioStoryboard>(`/scenes/${id}/studio/storyboard`, { signal }),
+  preflight: (id: number, signal?: AbortSignal) => adminApi<StudioPreflight>(`/scenes/${id}/studio/preflight`, { signal }),
+  inspectAsset: (id: number, key: string, signal?: AbortSignal) => adminApi<StudioAssetInspection>(`/scenes/${id}/studio/assets/inspect?` + new URLSearchParams({ key }), { signal }),
+  attachUpload: (id: number, expected_signature: string, upload_id: string, purpose: StudioModelPurpose, signal?: AbortSignal) =>
+    adminApi<StudioState>(`/scenes/${id}/studio/model-upload`, { method: 'POST', ...jsonBody({ expected_signature, upload_id, purpose }), signal }),
   createShot: (id: number, expected_signature: string, narrative: StudioNarrative) => adminApi<StudioState>(`/scenes/${id}/studio/shots`, { method: 'POST', ...jsonBody({ expected_signature, ...narrative }) }),
   assets: (id: number, prefix: string, cursor?: string, signal?: AbortSignal) => adminApi<StudioAssetPage>(`/scenes/${id}/studio/assets?` + new URLSearchParams({ prefix, ...(cursor ? { cursor } : {}) }), { signal }),
   selectModel: (id: number, expected_signature: string, object_key: string, purpose: 'world' | 'camera_path') => adminApi<StudioState>(`/scenes/${id}/studio/model-reference`, { method: 'POST', ...jsonBody({ expected_signature, object_key, purpose }) }),
