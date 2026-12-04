@@ -25,11 +25,12 @@ interface Props {
   onEndpoint: (endpoint: CameraEndpoint) => void;
   onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
   onReadyChange: (ready: boolean) => void;
+  onSetupModel: () => void;
 }
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
-  environment, water, exploreArea, useInterior, selectedKeyframeId, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange }, ref) {
+  environment, water, exploreArea, useInterior, selectedKeyframeId, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange, onSetupModel }, ref) {
   const [content, setContent] = useState<TourContent | null>(null);
   const [loadError, setLoadError] = useState('');
   const [modelError, setModelError] = useState('');
@@ -244,7 +245,9 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
         onProgress={value => setProgress(value.ratio)} viewportClassName={styles['editor-canvas']} />}
       {(!content || loadError || !modelUrl || modelError || !engine) && <div className={styles['stage-overlay']} role={loadError || modelError ? 'alert' : 'status'}>
         <strong>{loadError || modelError || (!content ? 'Đang tải dữ liệu phân cảnh…' : !modelUrl ? 'Chưa có model cho phân cảnh' : `Đang tải model… ${Math.round(progress * 100)}%`)}</strong>
-        {content && !modelUrl && !loadError && <p>Gán model trong Tour Manager hoặc tải model phân cảnh ở cột tài nguyên bên trái.</p>}
+        {content && !modelUrl && !loadError && <><p>Thêm model đầu tiên để bắt đầu xây dựng câu chuyện và góc quay.</p>
+          <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy} onClick={onSetupModel}>Chọn GLB từ R2</button>
+          <p>Hoặc tải file .glb ở cột tài nguyên · Tối đa 512 MiB.</p></>}
         {(loadError || modelError) && <button type="button" className={styles['btn']} onClick={() => { setModelError(''); setProgress(0); setAttempt(value => value + 1); }}>Thử lại</button>}
       </div>}
       {engine && <div className={styles['editor-hud']}><span>{camera.mode === 'path' ? 'GLB camera path' : camera.mode === 'keyframes' ? `${camera.keyframes.length} góc quay` : `Đang chỉnh góc ${endpoint === 'start' ? 'A' : 'B'}`}</span><span>{water ? 'Mặt nước bật' : 'Mặt nước tắt'}</span></div>}

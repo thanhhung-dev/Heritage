@@ -28,6 +28,7 @@ import { moveStudioStoryScene } from './studio/studio-story';
 import { heritageAdminClient } from './heritages/client';
 import type { StudioStoryboard, StudioStoryScene, StudioModelPurpose } from '@/types/studio';
 import StudioAssetsPanel from './studio/StudioAssetsPanel';
+import StudioPreflightPanel from './studio/StudioPreflightPanel';
 import { StudioHistory } from './studio/studio-history';
 
 interface StudioDraftState { bundle: StudioSceneBundle; scene: TourSceneItem }
@@ -298,12 +299,17 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           busy={busy} dirty={dirty} pendingUpload={pendingUpload?.name} onBrowse={purpose => { setModelPurpose(purpose); setModelOpen(true); }}
           onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onRetry={() => void retryUpload()}
           onRemovePath={() => { setScene({ ...scene, camera_path_url:null }); update({ camera:{ ...bundle.camera, mode:'ab' } }); }} />
+        <StudioPreflightPanel sceneId={sceneId} revision={bundle.studio_signature} dirty={dirty} onOpen={field => {
+          if (field === 'model') { if (!busy && !dirty) { setModelPurpose('world'); setModelOpen(true); } }
+          else setActiveModule(field === 'camera' ? (bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path') : field);
+        }} />
         <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} revision={bundle.studio_signature} camera={bundle.camera} pathUrl={scene.camera_path_url}
         selectedKeyframeId={activeKeyframe}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
+        onSetupModel={() => { if (!dirty && !busy) { setModelPurpose('world'); setModelOpen(true); } else { setSaveError(true); setMessage('Lưu thay đổi trước khi gán model.'); } }}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
         {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
