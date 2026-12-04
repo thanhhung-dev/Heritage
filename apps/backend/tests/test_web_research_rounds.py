@@ -59,14 +59,14 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
         lookup.assert_awaited_once()
         generate.assert_called_once()
 
-    async def test_partial_evidence_is_preserved_when_second_round_has_no_answer(self):
+    async def test_partial_first_source_stops_without_second_round(self):
         item = source('partial', 'Lăng Tự Đức khởi công năm 1864.')
         generate = self.generate({'partial': 'partial'})
-        with patch.object(web, '_lookup', AsyncMock(side_effect=[web.ResearchResult((item,), 'available'),
-                web.ResearchResult(status='not_found')])) as lookup:
+        with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((item,), 'available'))) as lookup:
             result = await self.research(generate)
         self.assertEqual(result.evidence, (item,))
-        self.assertEqual(lookup.await_count, 2)
+        lookup.assert_awaited_once()
+        generate.assert_called_once()
 
     async def test_equivalent_query_is_not_searched_twice(self):
         generate = self.generate({}, queries=(QUESTION.upper(),))

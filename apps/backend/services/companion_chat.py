@@ -246,7 +246,7 @@ async def answer_as_companion(
                         scene_title=reply_context.scene_title if reply_context else "",
                         artifact_title=focus,
                     ),
-                    internal_evidence=tuple(evidence),
+                    internal_evidence=() if reason == 'model_insufficient_evidence' else tuple(evidence),
                 )
             research_status = research.status
             if research.internal_source_ids is not None:

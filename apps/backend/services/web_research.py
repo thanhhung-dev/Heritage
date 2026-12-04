@@ -630,7 +630,7 @@ async def research_heritage(
                 log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
                     len(candidates), len(accepted), len(candidates) - len(accepted),
                     'web_evidence_retained' if accepted else 'no_web_evidence_retained')
-                if sufficient_ids:
+                if accepted:
                     return selected_result('not_found')
             if round_number == 2:
                 break
