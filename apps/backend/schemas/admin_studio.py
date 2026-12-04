@@ -101,6 +101,11 @@ class StudioModelReset(AdminWrite):
     expected_signature: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
+class StudioUploadAttach(StudioModelReset):
+    upload_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
+    purpose: Literal['world', 'camera_path'] = 'world'
+
+
 class StudioAssetFolder(BaseModel):
     name: str
     prefix: str

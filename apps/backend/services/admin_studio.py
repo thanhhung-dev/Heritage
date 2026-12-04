@@ -118,6 +118,20 @@ class StudioService(SceneConfigService):
         await self.commit()
         return result
 
+    async def attach_upload(self, scene_id, data, store):
+        from fastapi import HTTPException
+        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.schemas.admin_studio import StudioModelReference
+        await require_tables(self.db, 'admin_asset_upload')
+        await self.locate(scene_id)
+        ticket = await self.db.get(AdminAssetUpload, data.upload_id)
+        if ticket is None or ticket.actor_account_id != self.actor_id:
+            raise HTTPException(404, 'Model upload not found.')
+        if ticket.completed_at is None or ticket.purpose != 'model' or ticket.bucket != store.storage.bucket:
+            raise HTTPException(409, 'Complete a verified model upload in the Heritage bucket first.')
+        return await self.attach_r2_model(scene_id, StudioModelReference(
+            expected_signature=data.expected_signature, object_key=ticket.object_key, purpose=data.purpose), store)
+
     async def register_media(self,scene_id,data):
         from fastapi import HTTPException
         from apps.backend.models.admin_asset import AdminAssetUpload

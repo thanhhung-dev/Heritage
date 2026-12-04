@@ -8,7 +8,7 @@ from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
 from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioModelReset, StudioStoryboard, StudioShotCreate
 from apps.backend.services.studio_assets import StudioAssetStore
-from apps.backend.schemas.admin_studio import StudioAssetInspection
+from apps.backend.schemas.admin_studio import StudioAssetInspection, StudioUploadAttach
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
 Identifier = Annotated[int,Path(gt=0,lt=2**63)]
@@ -66,6 +66,11 @@ async def inspect_asset(scene_id: Identifier, key: str = Query(min_length=1, max
 @router.post('/{scene_id}/studio/inherit-model', response_model=StudioState)
 async def inherit_model(scene_id: Identifier, data: StudioModelReset, svc=Depends(service)):
     return await svc.inherit_model(scene_id, data)
+
+
+@router.post('/{scene_id}/studio/model-upload', response_model=StudioState)
+async def attach_upload(scene_id: Identifier, data: StudioUploadAttach, svc=Depends(service), store=Depends(studio_storage)):
+    return await svc.attach_upload(scene_id, data, store)
 
 
 @router.get('/{scene_id}/studio',response_model=StudioState)
