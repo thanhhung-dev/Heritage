@@ -122,7 +122,6 @@ async def answer_as_companion(
     public_story = None
     recall = is_dialogue_question(question)
     if dialogue_turns(history):
-        force_web = force_web or is_visitor_ops(question)
         try:
             with stage_timer("rewrite"):
                 resolution = await asyncio.to_thread(
@@ -142,6 +141,9 @@ async def answer_as_companion(
                     "resolution_status": "not_found"}
         question = resolution.standalone_question
         recall = resolution.decision == "recall"
+
+    visitor_ops = is_visitor_ops(question)
+    force_web = force_web or visitor_ops
 
     def cited_sources(answer):
         ids = {evidence_cite_id(item) for item in evidence}
@@ -200,7 +202,7 @@ async def answer_as_companion(
         search_text = retrieval_question(
             question, area_title=area_title, scene_title=scene_title, artifact_title=focus,
         )
-        if request.use_rag:
+        if request.use_rag and not visitor_ops:
             if on_status:
                 on_status("searching")
             options = {"active_area_id": area_id} if area_id else {}

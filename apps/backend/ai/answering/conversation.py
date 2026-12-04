@@ -19,10 +19,14 @@ _PURE_SOCIAL = re.compile(
     r"(?:\s+(?:ban|anh|chi|em|ad|admin|nha|nhe|nhieu|lam|a|minh|oi))*$"
 )
 _VISITOR_OPS = re.compile(
-    r"\b(?:gia ve|ve tham quan|phi tham quan|gio mo cua|gio dong cua|gui xe|bai do xe|mua ve)\b"
+    r"\b(?:gia ve|ve tham quan|phi tham quan|gio mo cua|gio dong cua|"
+    r"mo (?:cua )?(?:luc )?may gio|may gio (?:thi )?mo cua|"
+    r"dong (?:cua )?(?:luc )?may gio|may gio (?:thi )?dong cua|"
+    r"gui xe|bai do xe|mua ve)\b"
 )
-_HERITAGE_FACT = re.compile(
-    r"\b(?:vua|lang|chua|den|bia|di san|lich su|kien truc|nien dai|nam nao|ai xay|ai soan|ai viet)\b"
+_HERITAGE_QUESTION = re.compile(
+    r"\b(?:lich su|kien truc|nien dai|nam nao|ai xay|ai soan|ai viet|"
+    r"xay (?:dung )?(?:tu |vao )?(?:nam |khi )|ai la|do ai)\b"
 )
 
 
@@ -34,7 +38,7 @@ def is_social_turn(question: str) -> bool:
 def is_visitor_ops(question: str) -> bool:
     """Ticket, hours and parking are not a heritage-graph lookup."""
     norm = normalized(question)
-    return bool(_VISITOR_OPS.search(norm)) and not _HERITAGE_FACT.search(norm)
+    return bool(_VISITOR_OPS.search(norm)) and not _HERITAGE_QUESTION.search(norm)
 
 _DIALOGUE_QUESTION = re.compile(
     r"(?:^| )(?:nay h|nai |luc nay|vua noi|vua hoi|vua tra loi|nhac lai|lap lai|"

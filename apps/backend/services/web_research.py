@@ -13,6 +13,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import ip_address
+from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -24,6 +25,8 @@ from apps.backend.ai.answering.conversation import (
     retrieval_question,
 )
 from apps.backend.core.llm import llama_abort_scope
+from apps.backend.core.prompt_budget import PromptBudgetError
+from apps.backend.services.evidence_context import compact_evidence
 from apps.backend.services.tour_scope import normalized, referenced_areas
 
 log = logging.getLogger(__name__)
@@ -446,7 +449,7 @@ async def _assess_sources(
     question: str, evidence: tuple, *, area_title: str,
     generate, generation_details,
 ) -> _SourceAssessment:
-    """Assess internal and web evidence together, without one inference per source."""
+    """Grade bounded snippets; split only when the model cannot fit the batch."""
     if not evidence:
         return _SourceAssessment()
     ids = {item.id for item in evidence}
@@ -467,11 +470,19 @@ async def _assess_sources(
     }
 
     def grade():
+        budget = min(500, max(300, 2100 // len(evidence)))
+        snippets = []
+        for item in evidence:
+            pack = compact_evidence(
+                [SimpleNamespace(id=item.id, text=item.text)], question,
+                area_title=area_title, budget=budget, id_fn=lambda source: source.id,
+            )
+            snippets.append({"source_id": item.id, "text": pack.context.partition('\n')[2]})
+        grading_context = json.dumps(snippets, ensure_ascii=False)
         raw = generate(
             question=json.dumps({"question": question, "area": area_title}, ensure_ascii=False),
-            context=json.dumps([{"source_id": item.id, "text": item.text} for item in evidence],
-                               ensure_ascii=False),
-            web_grade_schema=schema, max_tokens=min(768, max(256, len(evidence) * 80)),
+            context=grading_context, web_grade_schema=schema,
+            max_tokens=min(768, max(256, len(evidence) * 80)),
         )
         if generation_details().truncated:
             raise ValueError("Truncated web grades")
@@ -486,18 +497,35 @@ async def _assess_sources(
                     or row.get("coverage") not in ("sufficient", "partial", "none")):
                 raise ValueError("Invalid web grade")
             grades[row["source_id"]] = row["coverage"]
-        return _SourceAssessment(
+        return (_SourceAssessment(
             tuple(item for item in evidence if grades[item.id] in {"sufficient", "partial"}),
             tuple(item.id for item in evidence if grades[item.id] == 'sufficient'),
-        )
+        ), len(grading_context))
 
     try:
+        started = time.perf_counter()
         async with llama_abort_scope():
-            result = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
-        log.info('web_evidence_grading before=%d after=%d rejected=%d reason=%s',
+            result, prompt_chars = await asyncio.wait_for(asyncio.to_thread(grade), timeout=20.0)
+        log.info('web_evidence_grading before=%d after=%d rejected=%d input_chars=%d '
+                 'prompt_chars=%d seconds=%.3f reason=%s',
                  len(evidence), len(result.retained), len(evidence) - len(result.retained),
-                 'grader_retained' if result.retained else 'grader_rejected_all')
+                 sum(len(item.text) for item in evidence), prompt_chars,
+                 time.perf_counter() - started, 'grader_retained' if result.retained else 'grader_rejected_all')
         return result
+    except PromptBudgetError:
+        if len(evidence) > 1:
+            midpoint = len(evidence) // 2
+            log.info('web_evidence_grading_split sources=%d left=%d right=%d',
+                     len(evidence), midpoint, len(evidence) - midpoint)
+            left = await _assess_sources(question, evidence[:midpoint], area_title=area_title,
+                                         generate=generate, generation_details=generation_details)
+            right = await _assess_sources(question, evidence[midpoint:], area_title=area_title,
+                                          generate=generate, generation_details=generation_details)
+            if left.available and right.available:
+                return _SourceAssessment(left.retained + right.retained,
+                                         left.sufficient_ids + right.sufficient_ids)
+        log.warning('web_evidence_assessment_failed error_type=PromptBudgetError')
+        return _SourceAssessment(available=False)
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
         return _SourceAssessment(available=False)

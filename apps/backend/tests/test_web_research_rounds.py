@@ -158,7 +158,7 @@ class CompanionSourceSelectionTests(unittest.IsolatedAsyncioTestCase):
                                'source_ids': ['WEB-ticket']})
 
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((ticket,), 'available'))):
-            result = await answer_as_companion(ChatRequest(message='Giá vé ở đây bao nhiêu?',
+            result = await answer_as_companion(ChatRequest(message='Giá vé Lăng Tự Đức bao nhiêu?',
                 active_area_id='lang-tu-duc'), generate,
                 lambda: SimpleNamespace(truncated=False), repository=repository)
 
@@ -201,7 +201,7 @@ class WebGradingBudgetTests(unittest.IsolatedAsyncioTestCase):
 
         def generate(**kwargs):
             contexts.append(kwargs['context'])
-            if len(kwargs['context']) > 3000:
+            if len(kwargs['context']) > 2000:
                 raise PromptBudgetError('Oversized grading prompt')
             items = json.loads(kwargs['context'])
             return json.dumps({'grades': [{'source_id': item['source_id'],
@@ -214,5 +214,5 @@ class WebGradingBudgetTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.available)
         self.assertEqual([item.id for item in result.retained], ['internal-3', 'WEB-2'])
-        self.assertTrue(contexts)
-        self.assertLessEqual(len(contexts[-1]), 3000)
+        self.assertGreater(len(contexts), 1)
+        self.assertLessEqual(len(contexts[-1]), 2000)
