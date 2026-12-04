@@ -137,6 +137,10 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     const sky: HeritageSkyPreset = { id: sourceScene?.sky?.id ?? 0, name: environment.sky_preset,
       turbidity: sourceScene?.sky?.turbidity ?? null, rayleigh: sourceScene?.sky?.rayleigh ?? null,
       ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
+      turbidity: environment.turbidity ?? sourceScene?.sky?.turbidity ?? null,
+      rayleigh: environment.rayleigh ?? sourceScene?.sky?.rayleigh ?? null,
+      cloudCoverage: environment.cloud_coverage ?? sourceScene?.sky?.cloudCoverage ?? null,
+      cloudDensity: environment.cloud_density ?? sourceScene?.sky?.cloudDensity ?? null,
       light_settings: { ...sourceScene?.sky?.light_settings, hemi: { intensity: environment.ambient_intensity },
         fog: { color: environment.fog_color, density: environment.fog_enabled ? 2 / environment.fog_far : 0 } } };
     void engine.setSky(sky, environment).catch(error => {

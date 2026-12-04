@@ -71,6 +71,10 @@ export interface StudioEnvironmentConfig {
   fog_color: string;
   fog_near: number;
   fog_far: number;
+  turbidity?: number | null;
+  rayleigh?: number | null;
+  cloud_coverage?: number | null;
+  cloud_density?: number | null;
 }
 
 export interface StudioExploreAreaConfig {

@@ -50,6 +50,10 @@ class Environment(AdminWrite):
     fog_color: str = Field(pattern=r'^#[0-9a-fA-F]{6}$')
     fog_near: float = Field(ge=0,le=1000000)
     fog_far: float = Field(gt=0,le=1000000)
+    turbidity: float | None = Field(default=None, ge=0, le=20)
+    rayleigh: float | None = Field(default=None, ge=0, le=4)
+    cloud_coverage: float | None = Field(default=None, ge=0, le=1)
+    cloud_density: float | None = Field(default=None, ge=0, le=1)
 
     @field_validator('hdri_url')
     @classmethod

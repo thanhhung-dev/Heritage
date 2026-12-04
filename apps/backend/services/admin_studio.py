@@ -403,6 +403,10 @@ class StudioService(SceneConfigService):
             original=await self.db.get(SkyPreset,scene.sky_preset_id) if scene.sky_preset_id else None
             inherited={column.name:getattr(original,column.name) for column in SkyPreset.__table__.columns
                 if column.name not in {'id','name','created_at','elevation','azimuth','exposure','light_settings'}} if original else {}
+            for field in ('turbidity', 'rayleigh', 'cloud_coverage', 'cloud_density'):
+                value = getattr(data, field)
+                if value is not None:
+                    inherited[field] = value
             lights=dict(original.light_settings or {}) if original else {}
             lights['hemi']={**lights.get('hemi',{}),'intensity':data.ambient_intensity}
             lights['fog']={**lights.get('fog',{}),'color':data.fog_color,'density':2/data.fog_far if data.fog_enabled else 0}
