@@ -16,8 +16,9 @@ export default function StudioKeyframePanel({ camera, onChange, onCapture, onSel
         onChange={event => onChange(event.target.value === 'keyframes' ? toKeyframeMotion(camera) : { ...camera, mode: event.target.value as StudioCameraConfig['mode'] })}>
         <option value="ab">Camera A → B</option><option value="keyframes">Nhiều góc quay · Keyframes</option><option value="path" disabled={!hasPath}>GLB camera path{!hasPath ? ' · Chưa gán' : ''}</option>
       </select></label>
-      <StudioNumberField label="Thời lượng keyframes (giây)" min={0.1} max={86400} value={camera.duration_sec} onChange={duration_sec => onChange({ ...camera, duration_sec })} />
-      <label className={styles['check-field']}><input type="checkbox" checked={camera.loop} onChange={event => onChange({ ...camera, loop: event.target.checked })} />Lặp preview</label>
+      {camera.mode !== 'path' ? <StudioNumberField label="Thời lượng keyframes (giây)" min={0.1} max={86400} value={camera.duration_sec} onChange={duration_sec => onChange({ ...camera, duration_sec })} />
+        : <p className={styles['editor-note']}>GLB giữ thời lượng animation gốc. Timeline hiển thị thời lượng thực sau khi đọc file; thuyết minh dài hơn sẽ giữ camera tại góc cuối.</p>}
+      <label className={styles['check-field']}><input type="checkbox" checked={camera.loop} disabled={camera.mode === 'path'} onChange={event => onChange({ ...camera, loop: event.target.checked })} />Lặp preview</label>
       {camera.mode === 'keyframes' && <button type="button" className={styles['capture-btn']} disabled={!ready || camera.keyframes.length >= 1000} onClick={() => onCapture()}>+ Thêm góc quay từ camera hiện tại</button>}
       <p className={styles['editor-note']}>Di chuyển trên model rồi lấy góc quay. Thời điểm tính bằng giây; easing áp dụng từ góc này tới góc kế tiếp.</p>
     </section>

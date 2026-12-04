@@ -298,6 +298,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         <StudioAssetsPanel models={bundle.models} exterior={heritage.exterior_model_url} interior={heritage.interior_model_url} pathUrl={scene.camera_path_url}
           busy={busy} dirty={dirty} pendingUpload={pendingUpload?.name} onBrowse={purpose => { setModelPurpose(purpose); setModelOpen(true); }}
           onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onRetry={() => void retryUpload()}
+          onDismissUpload={() => { setPendingUpload(undefined); setMessage('File đã tải được giữ trên R2. Bạn có thể chọn lại trong trình duyệt tài nguyên.'); setSaveError(false); }}
           onRemovePath={() => { setScene({ ...scene, camera_path_url:null }); update({ camera:{ ...bundle.camera, mode:'ab' } }); }} />
         <StudioPreflightPanel sceneId={sceneId} revision={bundle.studio_signature} dirty={dirty} onOpen={field => {
           if (field === 'model') { if (!busy && !dirty) { setModelPurpose('world'); setModelOpen(true); } }
@@ -315,6 +316,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
           hasInterior={Boolean(heritage.interior_model_url)} hasSceneModel={Boolean(bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url))} />
           : activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
+          instantMove={scene.instant_move} onInstantMove={instant_move => { setScene({ ...scene, instant_move }); update({}); }}
           onSelect={target => { setEndpoint(target); viewport.current?.show(target); }} onCapture={target => viewport.current?.capture(target)} onChange={camera => update({ camera })} />
           : activeModule === 'camera_path' ? <StudioKeyframePanel camera={bundle.camera} onChange={camera => update({ camera })} ready={modelReady}
             hasPath={Boolean(scene.camera_path_url)} activeId={activeKeyframe} onCapture={captureKeyframe}

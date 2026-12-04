@@ -19,7 +19,7 @@ const output = argument('--output') ? path.resolve(argument('--output')) : await
 await mkdir(output, { recursive:true });
 const realModel = argument('--model-url');
 if (realModel && (new URL(realModel).protocol !== 'https:' || !new URL(realModel).hostname.endsWith('.r2.dev'))) throw Error('Use a public R2 GLB URL for read-only model verification.');
-let unavailable = true, rejectSave = 0, version = 0;
+let unavailable = true, rejectSave = 0, version = 0, rejectAttach = false, uploadRequests = 0;
 const writes = [];
 const heritage = { id: 1, slug: 'studio-test', title: 'Di sản · Kiểm thử Studio', publish_state: 'draft', updated_at: '2026-12-03T00:00:00Z', exterior_model_url: realModel || '/model.glb', interior_model_url: null, lat: null, lng: null, language1: { code: 'vi', name: 'Tiếng Việt' }, language2: null, scene_count: 2 };
 let state = { signature: 'a'.repeat(64), heritage, scene: { id: 1, heritage_id: 1, sequence: 0, title: 'Phân cảnh kiểm thử', description: '', instant_move: false, camera_path_url: null },
@@ -53,11 +53,25 @@ const server = createServer(async (req, res) => {
       if (rejectSave) return json({ detail: 'Save failed for test' }, rejectSave);
       state = { ...state, camera: body.camera, environment: body.environment, exploreArea: body.exploreArea, hotspots: body.hotspots, water: 'water' in body ? body.water : state.water, signature: (++version).toString(16).padStart(64, '0') };
       if (body.narrative) Object.assign(state.scene, body.narrative);
+      state.scene.instant_move=body.instant_move;
     }
     return json(state);
   }
   if (pathname === '/api/admin/scenes/1/studio/storyboard') return json({ heritage_id:1, title:heritage.title,
     scenes:storyScenes().map(scene=>({...scene,duration_sec:state.camera.duration_sec,camera_mode:state.camera.mode,keyframe_count:state.camera.keyframes.length,model_url:heritage.exterior_model_url})) });
+  if (pathname === '/api/admin/scenes/1/studio/preflight') return json({ scene_id:1, signature:state.signature,
+    ready:!!heritage.exterior_model_url, model_source:state.models.length?'scene':heritage.exterior_model_url?'exterior':'missing', model_url:heritage.exterior_model_url,
+    issues:heritage.exterior_model_url?[]:[{field:'model',code:'model_missing',message:'Chọn model từ R2.'}] });
+  if (pathname === '/api/admin/scenes/1/studio/assets/inspect') return json({ key:new URL(req.url,'http://localhost').searchParams.get('key'), size_bytes:glb.length,
+    mesh_count:1,camera_count:0,animations:[],camera_path_eligible:false,duration_sec:null,clip_name:null });
+  if (pathname === '/api/admin/assets/uploads') { uploadRequests++; return json({upload_id:'00000000-0000-0000-0000-000000000011',object_key:'storage/upload.glb',upload_url:'https://studio-upload.example/upload',headers:{'Content-Type':'model/gltf-binary'},expires_at:new Date(Date.now()+600000).toISOString()}); }
+  if (pathname === '/upload') { for await (const chunk of req) void chunk;res.writeHead(200);res.end();return; }
+  if (pathname.endsWith('/00000000-0000-0000-0000-000000000011/complete')) return json({public_url:heritage.exterior_model_url,object_key:'storage/upload.glb'});
+  if (pathname === '/api/admin/scenes/1/studio/model-upload') {
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));assert.equal(body.expected_signature,state.signature);
+    if(rejectAttach)return json({detail:'Attachment failed for test'},503);
+    assert.equal(body.purpose,'world');state.models=[{id:10,file_url:heritage.exterior_model_url,format:'glb',lod_level:0,file_size_bytes:glb.length}];advance();return json(state);
+  }
   if (pathname === '/api/admin/scenes/1/studio/shots') {
     const chunks=[]; for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
     assert.equal(body.expected_signature,state.signature);advance();
@@ -105,6 +119,10 @@ try {
   await writeFile(path.join(output, 'index.html'), `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><style>body{margin:0;background:#f8f7f3}button,input,select{box-sizing:border-box}</style><div id="root"></div><script>sessionStorage.setItem('heritage_admin_access_token','studio-isolated-test');</script><script type="module" src="/app.js"></script></html>`);
   browser = await chromium.launch({ headless: true, executablePath: argument('--chromium') || process.env.STUDIO_CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  await page.route('https://studio-upload.example/upload', async route => {
+    assert.equal(route.request().headers().authorization, undefined, 'Admin JWT must never reach the model upload destination');
+    await route.fulfill({ status:200,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'PUT,OPTIONS','access-control-allow-headers':'content-type'},body:'' });
+  });
   if(realModel){
     // Real R2 permits localhost:3000, not this ephemeral fixture origin. Adapt
     // CORS in the TEST browser only; never change a bucket or production header.
@@ -132,13 +150,14 @@ try {
   await page.waitForFunction(() => Number(document.querySelector('input[aria-label="B Position X"]').value) !== -6, null, { timeout: 5000 });
   assert.notEqual(Number(await page.getByLabel('B Position X', { exact: true }).inputValue()), -6);
   await page.getByLabel('FOV góc B (độ)', { exact: true }).fill('65'); await page.getByRole('heading', { name: 'Camera A → B', exact: true }).click();
+  await page.getByRole('checkbox',{name:'Chuyển vào phân cảnh tức thì',exact:true}).check();
   await page.getByRole('button', { name: 'Phát preview', exact: true }).click(); await page.waitForFunction(() => Number(document.querySelector('input[type=range]').value) > .1); await page.getByRole('button', { name: 'Tạm dừng preview', exact: true }).click();
   const slider = page.getByRole('slider', { name: 'Thời điểm preview' }); await slider.focus(); await slider.press('End'); assert.equal(Number(await slider.inputValue()), 8);
   await page.screenshot({ path: path.join(output, 'studio-desktop.png'), fullPage: false });
   await page.getByRole('button', { name: 'Mặt nước', exact: true }).click(); await page.getByRole('checkbox', { name: 'Bật mặt nước' }).check(); await page.getByLabel('Nước Y', { exact: true }).fill('-1'); await page.getByRole('heading', { name: 'Mặt nước', exact: true }).click();
   rejectSave = 500; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByRole('alert').filter({ hasText: 'Save failed for test' }).waitFor(); assert.equal(await page.getByLabel('Nước Y', { exact: true }).inputValue(), '-1');
   rejectSave = 0; await page.getByRole('button', { name: 'Lưu phân cảnh', exact: true }).click(); await page.getByText('Đã lưu phân cảnh vào database.', { exact: true }).waitFor();
-  assert.equal(writes.at(-1).water.position[1], -1); assert.equal(writes.at(-1).camera.end_fov, 65); assert.ok(!('audio' in writes.at(-1))); assert.equal(await page.evaluate(() => window.__studioCanvas === document.querySelector('canvas')), true);
+  assert.equal(writes.at(-1).water.position[1], -1); assert.equal(writes.at(-1).camera.end_fov, 65); assert.equal(state.scene.instant_move,true); assert.ok(!('audio' in writes.at(-1))); assert.equal(await page.evaluate(() => window.__studioCanvas === document.querySelector('canvas')), true);
   await page.screenshot({ path: path.join(output, 'studio-water.png'), fullPage: false });
   await page.getByRole('button',{name:'Câu chuyện',exact:true}).click();
   const narrative = page.getByRole('textbox',{name:'Nội dung câu chuyện',exact:true});
@@ -164,9 +183,34 @@ try {
   await page.reload();await page.getByRole('button',{name:'Camera Path',exact:true}).click();await page.getByRole('button',{name:'Tua tới góc quay 3',exact:true}).waitFor();
   assert.equal(await page.getByLabel('FOV góc quay 3',{exact:true}).inputValue(),'72');
   await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).click();await page.getByRole('button',{name:'storage',exact:true}).click();
-  await page.getByRole('button',{name:'world.glb',exact:true}).click();await page.getByRole('button',{name:'Áp dụng model',exact:true}).click();
+  await page.getByRole('button',{name:'world.glb',exact:true}).click();
+  await page.getByLabel('Vai trò model R2',{exact:true}).click();await page.getByText('GLB camera path',{exact:true}).click();
+  await page.getByText('Animation được chọn không điều khiển camera. Chọn file path riêng.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Áp dụng model',exact:true}).isDisabled(),true);
+  await page.getByLabel('Vai trò model R2',{exact:true}).click();await page.getByText('Model 3D của phân cảnh',{exact:true}).click();
+  await page.getByRole('button',{name:'Áp dụng model',exact:true}).click();
   await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).waitFor();
   await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).click();await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Môi trường',exact:true}).click();
+  await page.getByLabel('Turbidity',{exact:true}).fill('3.5');await page.getByLabel('Độ phủ mây',{exact:true}).fill('0.25');
+  await page.getByRole('button',{name:'Lưu phân cảnh',exact:true}).click();await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();
+  assert.equal(state.environment.turbidity,3.5);assert.equal(state.environment.cloud_coverage,.25);
+  await page.getByRole('button',{name:'Vùng khám phá',exact:true}).first().click();
+  await page.getByLabel('Trạng thái vùng khám phá',{exact:true}).selectOption('on');
+  await page.getByRole('button',{name:'Căn vùng theo model',exact:true}).click();
+  await page.getByLabel('Tiêu đề khám phá',{exact:true}).fill('Khám phá công trình');
+  await page.getByLabel('Xoay vùng quanh Y (độ)',{exact:true}).fill('35');await page.keyboard.press('Control+s');
+  await page.getByText('Đã lưu phân cảnh vào database.',{exact:true}).waitFor();assert.equal(state.exploreArea.rotation_y_deg,35);
+  await page.reload();await page.getByRole('button',{name:'Vùng khám phá',exact:true}).first().click();
+  assert.equal(await page.getByLabel('Tiêu đề khám phá',{exact:true}).inputValue(),'Khám phá công trình');
+  await page.getByRole('button',{name:'Lưới: Tắt',exact:true}).click();await page.getByRole('button',{name:'Đường camera',exact:true}).click();
+  await page.screenshot({path:path.join(output,'studio-exploration-guides.png'),fullPage:false});
+  rejectAttach=true;await page.getByLabel('Tải model phân cảnh',{exact:true}).setInputFiles({name:'world.glb',mimeType:'model/gltf-binary',buffer:glb});
+  await page.getByRole('button',{name:'Thử gán lại file đã tải',exact:true}).waitFor();assert.equal(uploadRequests,1);
+  rejectAttach=false;await page.getByRole('button',{name:'Thử gán lại file đã tải',exact:true}).click();
+  await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).waitFor();assert.equal(uploadRequests,1);
+  await page.getByRole('button',{name:'Dùng model chung của tour',exact:true}).click();
+  await page.getByRole('button',{name:'Chọn model từ R2',exact:true}).waitFor();
   await page.getByRole('button',{name:'Đưa lên Phân cảnh thứ hai',exact:true}).click();await page.getByRole('button',{name:'Đưa xuống Phân cảnh thứ hai',exact:true}).waitFor();
   assert.equal(state.scene.sequence,1);
   await page.getByRole('button',{name:'+ Thêm phân cảnh cùng model',exact:true}).click();await page.getByLabel('Tên phân cảnh mới',{exact:true}).fill('Phân cảnh tiếp theo');
@@ -180,6 +224,6 @@ try {
   // Reloading this isolated harness intentionally discards the unsaved local draft.
   page.once('dialog', d => d.accept()); await page.reload(); await page.getByText('Chưa có model cho phân cảnh', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ status: 'PASS', model:realModel?'real public R2 GLB (read only)':'synthetic test geometry', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', 'narrative reload', 'undo/redo', 'Ctrl+S', 'keyframe capture and reload', 'R2 model picker', 'model inheritance', 'story order', 'new scene navigation', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
+  console.log(JSON.stringify({ status: 'PASS', model:realModel?'real public R2 GLB (read only)':'synthetic test geometry', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', 'narrative reload', 'undo/redo', 'Ctrl+S', 'keyframe capture and reload', 'R2 model picker', 'reject non-camera GLB path', 'model inheritance', 'atmosphere persistence', 'explore bounds from actual model', 'explore intro and rotation reload', 'grid and camera guides', 'verified upload retry without duplicate upload', 'no JWT sent to storage', 'story order', 'new scene navigation', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
 } catch (error) { if (page) { await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}); console.error((await page.locator('body').innerText()).slice(-2500)); } console.error('Browser artifacts:', output); throw error; }
 finally { if(page)await page.unrouteAll({behavior:'ignoreErrors'}); await browser?.close(); await new Promise(resolve => server.close(resolve)); }

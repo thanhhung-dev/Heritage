@@ -5,11 +5,12 @@ import { formatFileSize } from '@/features/knowledge/file-policy';
 import styles from './studio.module.css';
 
 const filename = (url?: string | null) => { try { return decodeURIComponent(url?.split('/').pop() || 'Chưa có model'); } catch { return url?.split('/').pop() || 'Chưa có model'; } };
-export default function StudioAssetsPanel({ models, exterior, interior, pathUrl, busy, dirty, pendingUpload, onBrowse, onUpload, onInherit, onRemovePath, onRetry }: {
+export default function StudioAssetsPanel({ models, exterior, interior, pathUrl, busy, dirty, pendingUpload, onBrowse, onUpload, onInherit, onRemovePath, onRetry, onDismissUpload }: {
   models: StudioSceneBundle['models']; exterior?: string | null; interior?: string | null; pathUrl: string | null;
   busy: boolean; dirty: boolean; pendingUpload?: string;
   onBrowse: (purpose: StudioModelPurpose) => void; onUpload: (file: File, purpose: StudioModelPurpose) => void;
   onInherit: () => void; onRemovePath: () => void; onRetry: () => void;
+  onDismissUpload: () => void;
 }) {
   const world = models?.filter(model => model.format === 'glb' && model.file_url !== pathUrl) ?? [];
   return <>
@@ -30,7 +31,9 @@ export default function StudioAssetsPanel({ models, exterior, interior, pathUrl,
       {purpose === 'camera_path' && pathUrl && <button type="button" className={styles['btn']} disabled={busy} onClick={onRemovePath}>Gỡ camera path</button>}
     </div>)}
     {pendingUpload && <div className={styles['warn-banner']} role="status">Đã tải {pendingUpload} lên R2, chưa gán vào phân cảnh.
-      <button type="button" className={styles['btn']} disabled={busy || dirty} onClick={onRetry}>Thử gán lại file đã tải</button></div>}
+      <button type="button" className={styles['btn']} disabled={busy || dirty} onClick={onRetry}>Thử gán lại file đã tải</button>
+      <button type="button" className={styles['btn']} disabled={busy} onClick={onDismissUpload}>Chọn file khác</button>
+      <small>File đã tải vẫn nằm trên R2; thao tác này chỉ đóng yêu cầu gán.</small></div>}
     {dirty && <p className={styles['editor-note']}>Lưu thay đổi trước khi thay model hoặc tải file mới.</p>}
   </>;
 }

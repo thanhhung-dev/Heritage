@@ -331,3 +331,12 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertIsNone(saved.json()['scene']['camera_path_url'])
         self.assertEqual(saved.json()['models'], [])
+
+    def test_registered_world_cannot_bypass_camera_inspection_via_save(self):
+        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/world.glb','glb',0)")
+        data = self.payload()
+        data['camera']['mode'] = 'path'
+        data['camera_path_url'] = 'heritage/world.glb'
+        response = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIsNone(self.sql('SELECT camera_path_url FROM scene WHERE id=1')[0][0])

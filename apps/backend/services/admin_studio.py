@@ -338,9 +338,9 @@ class StudioService(SceneConfigService):
             area = legacy_explore.explore_area if isinstance(legacy_explore.explore_area, dict) else {}
             rotation = area.get('rotation', [0, 0, 0, 1])
             explore = dict(explore)
-            explore.setdefault('title', legacy_explore.explore_title or '')
-            explore.setdefault('description', legacy_explore.explore_description or '')
-            if len(rotation) == 4 and 'rotation_y_deg' not in explore:
+            if explore.get('title') is None: explore['title'] = legacy_explore.explore_title or ''
+            if explore.get('description') is None: explore['description'] = legacy_explore.explore_description or ''
+            if isinstance(rotation, list) and len(rotation) == 4 and explore.get('rotation_y_deg') is None:
                 x, y, z, w = rotation
                 explore['rotation_y_deg'] = math.degrees(math.atan2(2 * (w*y+x*z), 1-2*(x*x+y*y)))
         from apps.backend.core.assets import asset_policy
@@ -474,6 +474,8 @@ class StudioService(SceneConfigService):
             if not data.camera_path_url or not any(asset.format == 'glb' and data.camera_path_url in {
                 asset.file_url,asset_policy().resolve(asset.file_url)} for asset in assets):
                 raise HTTPException(422,'Select a registered GLB camera path belonging to this scene.')
+            if data.camera_path_url not in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
+                raise HTTPException(422, 'Inspect and assign a camera path through the Studio model selector before saving.')
         if data.camera.mode == 'ab':
             for position,target in ((data.camera.start_pos,data.camera.start_target),(data.camera.end_pos,data.camera.end_target)):
                 if position == target: raise HTTPException(422,'Camera position must differ from target.')

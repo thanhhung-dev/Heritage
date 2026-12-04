@@ -4,10 +4,11 @@ import type { CameraEndpoint } from './studio-editor';
 import StudioNumberField from './StudioNumberField';
 import styles from './studio.module.css';
 
-export default function StudioCameraPanel({ camera, onChange, onCapture, onSelect, activeEndpoint, ready }: {
+export default function StudioCameraPanel({ camera, onChange, onCapture, onSelect, activeEndpoint, ready, instantMove, onInstantMove }: {
   camera: StudioCameraConfig; onChange: (value: StudioCameraConfig) => void;
   onCapture: (endpoint: CameraEndpoint) => void; onSelect: (endpoint: CameraEndpoint) => void;
   activeEndpoint: CameraEndpoint; ready: boolean;
+  instantMove?: boolean; onInstantMove?: (value: boolean) => void;
 }) {
   return <aside className={styles['inspector']} aria-label="Thuộc tính camera">
     <div className={styles['inspector-head']}><h2 className={styles['inspector-title']}>Camera A → B</h2><span className={styles['live-pill']}>Xem trực tiếp</span></div>
@@ -40,6 +41,7 @@ export default function StudioCameraPanel({ camera, onChange, onCapture, onSelec
         <option value="linear">Đều · Linear</option><option value="easeInOut">Chậm đầu/cuối · Ease in-out</option><option value="smoothstep">Mượt · Smoothstep</option>
       </select></label>
       <label className={styles['check-field']}><input type="checkbox" checked={camera.loop} onChange={event => onChange({ ...camera, loop: event.target.checked })} />Lặp preview</label>
+      {onInstantMove && <label className={styles['check-field']}><input type="checkbox" checked={instantMove ?? false} onChange={event => onInstantMove(event.target.checked)} />Chuyển vào phân cảnh tức thì</label>}
     </section>
     <p className={styles['editor-note']}>Kéo để xoay · Chuột phải để dịch chuyển · Cuộn để zoom. Chọn vị trí rồi lấy góc A hoặc B.</p>
   </aside>;

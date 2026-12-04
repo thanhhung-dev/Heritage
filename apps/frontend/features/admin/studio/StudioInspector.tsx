@@ -457,6 +457,7 @@ export default function StudioInspector({
           <select
             className={styles['select']}
             value={exploreArea.enabled ? 'on' : 'off'}
+            aria-label="Trạng thái vùng khám phá"
             onChange={event =>
               onChangeExploreArea({ ...exploreArea, enabled: event.target.value === 'on' })
             }
@@ -470,6 +471,7 @@ export default function StudioInspector({
           <select
             className={styles['select']}
             value={exploreArea.mode}
+            aria-label="Chế độ điều hướng khám phá"
             onChange={event =>
               onChangeExploreArea({
                 ...exploreArea,
