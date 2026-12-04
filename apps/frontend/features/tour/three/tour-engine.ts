@@ -673,6 +673,14 @@ export function createTourEngine(
   return {
     /** Temporary authoring controls; cleanup restores the normal tour's locks. */
     enableCameraEditing: cameraController.enableEditing,
+    /** Opt-in editor helpers. Normal tour playback never mounts these objects. */
+    attachEditorObject(object: THREE.Object3D) {
+      scene.add(object); invalidate();
+      return () => { scene.remove(object); invalidate(); };
+    },
+    getWorldBounds() {
+      return glbRoot ? new THREE.Box3().setFromObject(glbRoot) : null;
+    },
 
     setSceneLookAround(active: boolean, allowed = false) {
       sceneLookAround = active;

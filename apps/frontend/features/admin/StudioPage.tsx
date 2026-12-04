@@ -321,6 +321,17 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
           : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
+            onFitExplore={modelReady ? () => {
+              const bounds = viewport.current?.worldBounds(); if (!bounds) return;
+              const padding = (axis: 'x' | 'y' | 'z') => Math.max(.25, (bounds.max[axis] - bounds.min[axis]) * .05);
+              update({ exploreArea:{ ...bundle.exploreArea, rotation_y_deg:0,
+                min_bounds:{ x:bounds.min.x-padding('x'), y:bounds.min.y-padding('y'), z:bounds.min.z-padding('z') },
+                max_bounds:{ x:bounds.max.x+padding('x'), y:bounds.max.y+padding('y'), z:bounds.max.z+padding('z') } } });
+            } : undefined}
+            onCaptureExplore={modelReady ? () => {
+              const pose = viewport.current?.readPose(); if (!pose) return;
+              update({ exploreArea:{ ...bundle.exploreArea, spawn_pos:{ x:pose.position[0], y:pose.position[1], z:pose.position[2] }, spawn_target:{ x:pose.target[0], y:pose.target[1], z:pose.target[2] } } });
+            } : undefined}
             assetBusy={assetBusy} onUploadEnvironment={file => void uploadEnvironment(file)}
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
       </fieldset>

@@ -10,10 +10,12 @@ import { studioClient } from '../heritages/studio-client';
 import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConfig } from '../content-adapter';
 import { createStudioCameraSampler, getStudioPose, resolveStudioModel, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
+import { createStudioGuides } from './studio-guides';
 
 export interface StudioViewportHandle {
   capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void;
   readPose: () => EditorPose | null; seek: (seconds: number) => void;
+  worldBounds: () => { min: { x:number; y:number; z:number }; max: { x:number; y:number; z:number } } | null;
 }
 interface Props {
   sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
@@ -44,6 +46,8 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const [audioError, setAudioError] = useState(false);
   const [environmentError, setEnvironmentError] = useState('');
   const [explorePreview, setExplorePreview] = useState(false);
+  const [showGrid, setShowGrid] = useState(false), [showGuides, setShowGuides] = useState(false), [showBounds, setShowBounds] = useState(true);
+  const viewportElement = useRef<HTMLElement>(null);
   const [message, setMessage] = useState('');
   const audio = useRef<HTMLAudioElement>(null);
   const frame = useRef(0);
@@ -151,6 +155,12 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   }, [engine, environment, sourceScene]);
   useEffect(() => { engine?.setWater(water); }, [engine, water]);
   useEffect(() => {
+    if (!engine) return;
+    const guides = createStudioGuides(engine.getWorldBounds(), camera, exploreArea, { grid:showGrid, camera:showGuides, bounds:showBounds && !playing });
+    const detach = engine.attachEditorObject(guides.root);
+    return () => { detach(); guides.dispose(); };
+  }, [engine, camera, exploreArea, showGrid, showGuides, showBounds, playing]);
+  useEffect(() => {
     if (!engine || !explorePreview || !exploreArea.enabled) return;
     engine.setExploreSettings(exploreArea);
     engine.setExploreArea({ center: (['x', 'y', 'z'] as const).map(axis => (exploreArea.min_bounds[axis] + exploreArea.max_bounds[axis]) / 2) as [number, number, number],
@@ -217,7 +227,10 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     frame.current = requestAnimationFrame(tick);
   }
 
-  useImperativeHandle(ref, () => ({ stop, seek, readPose() {
+  useImperativeHandle(ref, () => ({ stop, seek, worldBounds() {
+    const box = engine?.getWorldBounds();
+    return box && !box.isEmpty() ? { min:{ x:box.min.x, y:box.min.y, z:box.min.z }, max:{ x:box.max.x, y:box.max.y, z:box.max.z } } : null;
+  }, readPose() {
     if (!engine || busy || modelError || loadError || playingRef.current) return null;
     const pose = engine.getCameraPose();
     return { position: pose.position.toArray(), target: pose.target.toArray(), up: pose.up.toArray(), fov: pose.fov };
@@ -232,7 +245,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     setMessage(`Đã lấy góc ${target === 'start' ? 'A' : 'B'}. Bấm Lưu phân cảnh để ghi dữ liệu.`);
   } }));
 
-  return <section className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
+  return <section ref={viewportElement} className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
     <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
       <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !fittedPose.current || busy || playing || camera.mode === 'path'}
         onClick={() => { engine?.exitExplore(); stop(); if (fittedPose.current) applyPose(fittedPose.current); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
@@ -240,6 +253,15 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
         onClick={() => { const next = !explorePreview; stop(); setExplorePreview(next); }}>{explorePreview ? 'Thoát khám phá' : 'Thử khám phá'}</button>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
         disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={endpoint === target} onClick={() => { stop(); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
         Góc {target === 'start' ? 'A' : 'B'}</button>)}</div></div>
+    <div className={styles['viewport-toolbar']} aria-label="Hướng dẫn trên model">
+      <button type="button" className={styles['vp-btn']} aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}>Lưới: {showGrid ? 'Bật' : 'Tắt'}</button>
+      <button type="button" className={styles['vp-btn']} aria-pressed={showGuides} onClick={() => setShowGuides(value => !value)}>Đường camera</button>
+      <button type="button" className={styles['vp-btn']} aria-pressed={showBounds} onClick={() => setShowBounds(value => !value)}>Vùng khám phá</button>
+      <button type="button" className={styles['vp-btn']} onClick={() => {
+        const action = document.fullscreenElement ? document.exitFullscreen() : viewportElement.current?.requestFullscreen();
+        void action?.catch(() => setMessage('Trình duyệt không cho phép chế độ toàn màn hình.'));
+      }}>Toàn màn hình</button>
+    </div>
     <div className={styles['editor-stage']}>
       {content && !loadError && modelUrl && <HeritageCanvas key={attempt} modelUrl={modelUrl} onReady={ready} onError={failed}
         onProgress={value => setProgress(value.ratio)} viewportClassName={styles['editor-canvas']} />}
