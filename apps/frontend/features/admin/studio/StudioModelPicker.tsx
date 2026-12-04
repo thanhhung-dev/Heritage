@@ -27,7 +27,7 @@ export default function StudioModelPicker({ sceneId, signature, open, close, sel
     }).catch(error => { if (!controller.signal.aborted) setInspectionError(error instanceof Error ? error.message : 'Không kiểm tra được GLB.'); });
     return () => controller.abort();
   }, [open, sceneId, selectedKey, attempt]);
-  const eligible = inspection?.key === selectedKey && (purpose === 'world' ? inspection.mesh_count > 0 : inspection.camera_path_eligible);
+  const eligible = !!inspection && inspection.key === selectedKey && (purpose === 'world' ? inspection.mesh_count > 0 : inspection.camera_path_eligible);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController(); setLoading(true); setError('');

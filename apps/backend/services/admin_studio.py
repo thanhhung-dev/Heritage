@@ -229,10 +229,13 @@ class StudioService(SceneConfigService):
         await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
         await self.locate(scene_id)
         verified = await run_in_threadpool(store.verify_model, data.object_key)
-        if data.purpose == 'camera_path':
-            inspection = await run_in_threadpool(store.inspect, data.object_key)
-            if not inspection['camera_path_eligible']:
-                raise HTTPException(422, 'Choose a GLB whose selected animation moves a camera or its parent.')
+        inspection = await run_in_threadpool(store.inspect, data.object_key)
+        if inspection['etag'] != verified['etag']:
+            raise HTTPException(409, 'The R2 asset changed during selection. Inspect it again.')
+        if data.purpose == 'camera_path' and not inspection['camera_path_eligible']:
+            raise HTTPException(422, 'Choose a GLB whose selected animation moves a camera or its parent.')
+        if data.purpose == 'world' and inspection['mesh_count'] == 0:
+            raise HTTPException(422, 'Choose a GLB containing renderable mesh geometry.')
         if asset_policy().resolve(verified['file_url']) is None:
             raise HTTPException(422, 'The Heritage model host is outside the allowed asset hosts.')
         scene = await self.locate(scene_id, lock=True)
@@ -260,6 +263,9 @@ class StudioService(SceneConfigService):
                 if other is not row and other.format == 'glb' and other.file_url not in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
                     await self.db.delete(other)
         if data.purpose == 'camera_path':
+            for old in assets:
+                if old is not row and old.file_url in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
+                    await self.db.delete(old)
             scene.camera_path_url = row.file_url
             if workspace:
                 settings = dict(workspace.settings)
@@ -477,6 +483,12 @@ class StudioService(SceneConfigService):
         if narrative is not None:
             for field, value in narrative.items():
                 setattr(scene, field, value)
+        if data.camera.mode != 'path' and scene.camera_path_url:
+            from apps.backend.core.assets import asset_policy
+            previous_path = {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}
+            for asset in await self.assets(scene_id):
+                if asset.file_url in previous_path:
+                    await self.db.delete(asset)
         scene.camera_path_url = data.camera_path_url if data.camera.mode == 'path' else None
         scene.instant_move = data.instant_move
         settings = dict(workspace.settings) if workspace else {}

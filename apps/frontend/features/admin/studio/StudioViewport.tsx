@@ -43,6 +43,8 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const [playing, setPlaying] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
+  const [pathDuration, setPathDuration] = useState(0), [refining, setRefining] = useState(false);
+  const [transfer, setTransfer] = useState({ loaded:0, total:0 });
   const [audioError, setAudioError] = useState(false);
   const [environmentError, setEnvironmentError] = useState('');
   const [explorePreview, setExplorePreview] = useState(false);
@@ -55,7 +57,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const elapsed = useRef(0);
   const playingRef = useRef(false);
   const fittedPose = useRef<EditorPose | null>(null);
-  const duration = camera.mode === 'path' && audioDuration > 0 ? audioDuration : camera.duration_sec;
+  const duration = camera.mode === 'path' && pathDuration > 0 ? Math.max(pathDuration, audioDuration) : camera.duration_sec;
   const sampleCamera = useMemo(() => createStudioCameraSampler({ ...camera, loop:false }), [camera]);
   const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl, useInterior) : null;
   const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
@@ -112,13 +114,15 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     if (!engine) return;
     let cancelled = false;
     setPathReady(false);
+    setPathDuration(0);
     if (camera.mode === 'path' && pathUrl) {
       void engine.setCameraPath(pathUrl).then(loaded => {
         if (cancelled) return;
         setPathReady(loaded);
+        if (loaded) setPathDuration(engine.getCameraPathDuration());
         setMessage(loaded ? '' : 'Không đọc được camera/animation trong GLB path. Chọn lại file hoặc chuyển sang A → B.');
         if (loaded) { engine.setPlaybackTime(0, false); engine.applyCameraPathStart(0); }
-      });
+      }).catch(error => { if (!cancelled) setMessage(error instanceof Error ? error.message : 'Không tải được GLB camera path.'); });
     } else { engine.stopCameraPath(); setMessage(''); }
     return () => { cancelled = true; engine.stopCameraPath(); };
   }, [engine, camera.mode, pathUrl, stop]);
@@ -140,7 +144,6 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     if (!engine) return;
     let active = true; setEnvironmentError('');
     const sky: HeritageSkyPreset = { id: sourceScene?.sky?.id ?? 0, name: environment.sky_preset,
-      turbidity: sourceScene?.sky?.turbidity ?? null, rayleigh: sourceScene?.sky?.rayleigh ?? null,
       ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
       turbidity: environment.turbidity ?? sourceScene?.sky?.turbidity ?? null,
       rayleigh: environment.rayleigh ?? sourceScene?.sky?.rayleigh ?? null,
@@ -154,6 +157,10 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     return () => { active = false; };
   }, [engine, environment, sourceScene]);
   useEffect(() => { engine?.setWater(water); }, [engine, water]);
+  useEffect(() => {
+    setRefining(false);
+    return engine?.onRefiningChange(setRefining);
+  }, [engine]);
   useEffect(() => {
     if (!engine) return;
     const guides = createStudioGuides(engine.getWorldBounds(), camera, exploreArea, { grid:showGrid, camera:showGuides, bounds:showBounds && !playing });
@@ -264,9 +271,11 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     </div>
     <div className={styles['editor-stage']}>
       {content && !loadError && modelUrl && <HeritageCanvas key={attempt} modelUrl={modelUrl} onReady={ready} onError={failed}
-        onProgress={value => setProgress(value.ratio)} viewportClassName={styles['editor-canvas']} />}
+        onProgress={value => { setProgress(value.ratio); setTransfer({ loaded:value.loaded, total:value.total }); }} viewportClassName={styles['editor-canvas']} />}
       {(!content || loadError || !modelUrl || modelError || !engine) && <div className={styles['stage-overlay']} role={loadError || modelError ? 'alert' : 'status'}>
         <strong>{loadError || modelError || (!content ? 'Đang tải dữ liệu phân cảnh…' : !modelUrl ? 'Chưa có model cho phân cảnh' : `Đang tải model… ${Math.round(progress * 100)}%`)}</strong>
+        {content && modelUrl && !loadError && !modelError && <><progress aria-label="Tiến độ tải model" max={1} value={transfer.total > 0 ? progress : undefined} />
+          <p>{(transfer.loaded / 1024**2).toFixed(1)} MiB{transfer.total > 0 ? ` / ${(transfer.total / 1024**2).toFixed(1)} MiB` : ' · Đang nhận dữ liệu'}{progress >= 1 ? ' · Đang giải mã model' : ''}</p></>}
         {content && !modelUrl && !loadError && <><p>Thêm model đầu tiên để bắt đầu xây dựng câu chuyện và góc quay.</p>
           <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy} onClick={onSetupModel}>Chọn GLB từ R2</button>
           <p>Hoặc tải file .glb ở cột tài nguyên · Tối đa 512 MiB.</p></>}
@@ -286,7 +295,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
           aria-pressed={Math.abs(seconds - shot.time_sec) < 0.05} onClick={() => seek(shot.time_sec)}>◆ {shot.label || `Góc ${index + 1}`} · {shot.time_sec}s</button>)}</div>}
       <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || environmentError || message || (audioError ? 'Không tải được audio; vẫn có thể preview camera.' : 'Preview bản đang chỉnh · Chưa lưu sẽ chưa cập nhật database')}</p>
     </div>
-    <div className={styles['vp-statusbar']}><span>Kéo: xoay · Chuột phải: di chuyển · Cuộn: zoom</span><span>{engine ? 'Model sẵn sàng' : 'Đang chờ model'}</span></div>
+    <div className={styles['vp-statusbar']}><span>Kéo: xoay · Chuột phải: di chuyển · Cuộn: zoom</span><span role="status">{engine ? refining ? 'Model đã hiện · Texture đang hoàn thiện' : 'Model sẵn sàng' : 'Đang chờ model'}{camera.mode === 'path' && pathDuration > 0 ? ` · GLB path ${pathDuration.toFixed(2)}s` : ''}</span></div>
     {narrationUrl && <audio ref={audio} src={narrationUrl} preload="metadata" onLoadedMetadata={event => {
       const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setAudioDuration(value);
     }} onError={() => { stop(); setAudioError(true); }} />}

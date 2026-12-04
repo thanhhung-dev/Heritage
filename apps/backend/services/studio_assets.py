@@ -76,6 +76,6 @@ class StudioAssetStore:
             raise HTTPException(422, 'GLB inspection requires a JSON chunk up to 4 MiB.')
         try:
             metadata = inspect_document(json.loads(read(20, 19 + length)))
-        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError, RecursionError):
             raise HTTPException(422, 'The GLB contains invalid scene or animation metadata.') from None
-        return dict(key=key, size_bytes=verified['size_bytes'], **metadata)
+        return dict(key=key, size_bytes=verified['size_bytes'], etag=verified['etag'], **metadata)
