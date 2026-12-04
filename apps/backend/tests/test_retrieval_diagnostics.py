@@ -41,7 +41,12 @@ class RerankerReadinessTests(unittest.TestCase):
         self.assertNotIn('secret-cache-location', str(caught.exception))
 
     def test_nonfinite_smoke_score_cannot_mark_model_ready(self):
-        with patch.object(self.provider, '_model', return_value=Mock(predict=Mock(return_value=[float('nan')]))), \
+        from apps.backend.tests.test_phoranker_windows import WordTokenizer
+
+        model = Mock(tokenizer=WordTokenizer(), predict=Mock(return_value=[float('nan')]))
+        segmenter = Mock(word_segment=Mock(side_effect=lambda text: [text]))
+        with patch.object(self.provider, '_model', return_value=model), \
+                patch.object(self.provider, '_segmenter', return_value=segmenter), \
                 self.assertRaises(self.provider.RerankError):
             self.provider.warm_reranker(settings=self.provider.RerankSettings(enabled=True))
 
@@ -56,7 +61,10 @@ class RerankerReadinessTests(unittest.TestCase):
 
     def test_explicit_preparation_downloads_into_runtime_cache_then_verifies(self):
         download = Mock()
+        segment_download = Mock()
         with patch.dict('sys.modules', {'huggingface_hub': SimpleNamespace(snapshot_download=download)}), \
+                patch.dict('sys.modules', {'py_vncorenlp': SimpleNamespace(download_model=segment_download)}), \
+                patch.object(self.provider.Path, 'mkdir') as mkdir, \
                 patch.object(self.provider, 'warm_reranker', return_value=True) as warm, \
                 patch.dict(os.environ, {'PASSAGE_RERANK_ENABLED': 'false',
                                       'PASSAGE_RERANK_CACHE_DIR': '/cached/reranker'}):
@@ -64,6 +72,8 @@ class RerankerReadinessTests(unittest.TestCase):
         self.assertEqual(download.call_args.kwargs['repo_id'], self.provider.RERANK_MODEL)
         self.assertEqual(download.call_args.kwargs['revision'], self.provider.RERANK_REVISION)
         self.assertEqual(download.call_args.kwargs['cache_dir'], '/cached/reranker')
+        mkdir.assert_called_once_with(parents=True, exist_ok=True)
+        segment_download.assert_called_once_with(save_dir='/cached/reranker/vncorenlp')
         self.assertTrue(warm.call_args.kwargs['settings'].enabled)
 
 
@@ -219,4 +229,3 @@ class WebFallbackDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('reason=model_insufficient_evidence', output)
         self.assertIn('internal_evidence_count=1', output)
         self.assertIn('web_evidence_count=0', output)
-

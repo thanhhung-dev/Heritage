@@ -6,9 +6,9 @@ passages sent to the LLM. This adopts the retrieve → rerank → top-k pattern 
 `ngothanhnam0910/Vietnamese-Law-Question-Answering-system`; it does not copy its
 additional retrievers or law-specific model weights.
 
-The model is `BAAI/bge-reranker-v2-m3`, pinned to revision
-`953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`. The existing
-`sentence-transformers` dependency provides `CrossEncoder`.
+The model is `itdainb/PhoRanker`, pinned to revision
+`cb3e1f155e71896fb7f6f1e0efbdab0e83e88f10`. `sentence-transformers`
+provides `CrossEncoder`; `py-vncorenlp` and Java segment Vietnamese before scoring.
 
 ## Provision and enable
 
@@ -20,10 +20,11 @@ service and backend. With the current backend image built, run:
 docker compose --profile model-setup run --rm --no-deps reranker-prepare
 ```
 
-This is the only setup command that downloads weights; it also runs a scoring smoke
-test. It does not start the database, LLM or backend. It requires network access,
-disk space for the snapshot and memory to load the model. An existing image must be
-rebuilt through your normal deployment process to include the new command.
+This setup command downloads the pinned PhoRanker snapshot and VnCoreNLP word-segmentation
+assets into the same persistent cache, then runs a scoring smoke test. It does not
+start the database, LLM or backend. It requires network access, disk space and Java;
+the backend image includes a JRE. Rebuild an old backend image through the normal
+deployment process before running setup.
 
 For a backend running directly in Python, use the same `PASSAGE_RERANK_CACHE_DIR`
 for setup and runtime:
@@ -35,7 +36,7 @@ PASSAGE_RERANK_CACHE_DIR=/path/to/reranker-cache python -m apps.backend.ai.provi
 Cache files must remain readable by the runtime user. Startup and chat requests use
 `local_files_only=True` and never download missing weights. When enabled, startup
 loads the reranker and validates a finite scoring result before accepting requests.
-Missing weights or invalid inference stop startup and dispose the database engine.
+Missing weights, segmentation assets or invalid inference stop startup and dispose the database engine.
 Disabled reranking does not load the model. Each backend process keeps its own model,
 so provision memory for the configured worker count.
 
@@ -43,32 +44,37 @@ Configure the backend environment and restart it through the normal deployment p
 
 ```dotenv
 PASSAGE_RERANK_ENABLED=true
-PASSAGE_RERANK_CANDIDATES=20
+PASSAGE_RERANK_CANDIDATES=10
 PASSAGE_RERANK_FILTER_SIMILARITY=false
 PASSAGE_RERANK_BATCH_SIZE=4
-PASSAGE_RERANK_MAX_LENGTH=1024
+PASSAGE_RERANK_MAX_LENGTH=256
 PASSAGE_RERANK_DEVICE=cpu
 ```
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `PASSAGE_RERANK_ENABLED` | `true` | Enable scoring before context selection. |
-| `PASSAGE_RERANK_CANDIDATES` | `20` | Maximum candidates scored, from 1 to 100. |
+| `PASSAGE_RERANK_CANDIDATES` | `10` | Maximum candidates scored, from 1 to 100. |
 | `PASSAGE_RERANK_FILTER_SIMILARITY` | `false` | Explicitly opt back into the legacy cosine/lexical candidate gate. |
 | `PASSAGE_RERANK_BATCH_SIZE` | `4` | Scoring batch size, from 1 to 32. |
-| `PASSAGE_RERANK_MAX_LENGTH` | `1024` | Maximum tokens per question–passage pair, from 1 to 8192. |
+| `PASSAGE_RERANK_MAX_LENGTH` | `256` | Maximum tokens per question–window pair, from 16 to 256. Existing 1024 overrides must be changed before startup. |
 | `PASSAGE_RERANK_DEVICE` | `cpu` | Inference device supported by the installed runtime. |
 | `PASSAGE_RERANK_CACHE_DIR` | empty | Local Hugging Face cache directory; Docker fixes this to `/opt/models/reranker` in the shared volume. |
 
 CPU is the default to avoid implicitly allocating the LLM's GPU memory. Choose the
-device, batch size and input length after measuring memory use and concurrent latency.
+device and batch size after measuring memory use and concurrent latency. VnCoreNLP
+loads only from the prepared cache at runtime. For passages longer than the token
+budget, a cheap lexical selection over overlapping windows picks at most two windows;
+when no query tokens match, it picks the first and last. The model scores these pairs
+and the passage takes its best window score. Passage text and citation identity remain
+unchanged. This does not provide the model with 512 tokens of contiguous context.
 Scoring runs on one dedicated worker thread per process, outside the async event loop
 and the shared embedding thread pool. Cancellation removes queued work; inference
 already started cannot be interrupted and occupies that worker until it finishes.
 
 ## Similarity gate and evidence safety
 
-The default pipeline retrieves up to 20 hybrid candidates, reranks them and selects
+The default pipeline retrieves up to 10 hybrid candidates, reranks them and selects
 the caller's top-k without the `PASSAGE_MIN_SIMILARITY=0.55` gate. Both the vector
 branch's minimum score and the post-search cosine/lexical gate are bypassed.
 Area, artifact, embedding-model and reviewed-link filters still apply.
@@ -84,8 +90,9 @@ citation gate remain enforced. All selected passages remain available to excerpt
 selection; the final prompt is checked against a tokenizer-measured budget as described
 in [Evidence context](evidence-context.md). Stored source scores remain
 the OpenSearch scores; `retrieval_methods` additionally includes `cross_encoder_rerank`
-for scored evidence. Scoring truncation can miss a fact late in a long passage even
-though the full text remains available for context selection.
+for scored evidence. The two-window bound can still miss a fact without overlapping
+query terms in the middle of a very long passage, even though the full text remains
+available for context selection.
 
 An empty reviewed-link allowlist still produces no local evidence. A model failure or
 invalid score raises `RerankError` through the caller's existing retrieval error path;
@@ -95,7 +102,8 @@ the question. It does not establish factual support or resolve an ambiguous plac
 
 ## Verification and rollout
 
-Targeted tests use mocked scores to check rank-20 recovery, scope/provenance filters,
+Targeted tests use mocked scores to check candidate recovery, scoped two-window scoring,
+word segmentation, scope/provenance filters,
 top-k selection, stable ties, invalid scores, opt-out behavior and model-cache policy.
 They do not measure real model relevance or latency. No reindex, embedding change,
 database migration or public API change is required.

@@ -21,6 +21,7 @@ networkx==3.6.1
 
 # BGE-M3 document/query embeddings
 sentence-transformers==6.1.0
+py-vncorenlp==0.1.4
 
 # Database
 alembic==1.18.4

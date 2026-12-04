@@ -1,5 +1,8 @@
 """PhoRanker scores bounded, segmented windows while retaining passage identities."""
+import os
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from apps.backend.ai.providers import reranker
@@ -31,7 +34,9 @@ class PhoRankerWindowTests(unittest.TestCase):
     def setUp(self):
         self.model = Mock(tokenizer=WordTokenizer())
         self.segmenter = Mock()
-        self.segmenter.word_segment.side_effect = lambda text: [text.replace('Tự Đức', 'Tự_Đức')]
+        self.segmenter.word_segment.side_effect = lambda text: [
+            text.replace('Tự Đức', 'Tự_Đức').replace('đáp án', 'đáp_án')
+        ]
         self.settings = reranker.RerankSettings(max_length=16)
         self.model.predict.side_effect = lambda pairs, **_: [
             0.95 if 'đáp_án' in passage else 0.1 for _, passage in pairs
@@ -74,6 +79,48 @@ class PhoRankerWindowTests(unittest.TestCase):
             self.assertEqual(reranker.score_passages('câu hỏi', []), [])
         model.assert_not_called()
         segmenter.assert_not_called()
+
+    def test_reencoded_window_does_not_exceed_pair_limit(self):
+        class BoundaryTokenizer(WordTokenizer):
+            def __init__(self):
+                super().__init__()
+                self.decoded = set()
+
+            def decode(self, ids, skip_special_tokens=True):
+                text = super().decode(ids, skip_special_tokens=skip_special_tokens)
+                self.decoded.add(text)
+                return text
+
+            def encode(self, text, add_special_tokens=False):
+                ids = super().encode(text, add_special_tokens=add_special_tokens)
+                return [0, 0] + ids if text in self.decoded and len(text.split()) > 2 else ids
+
+        self.model.tokenizer = BoundaryTokenizer()
+        self.settings = reranker.RerankSettings(max_length=16)
+        reranker.score_passages('edge', [' '.join(['filler'] * 10 + ['edge'] + ['filler'] * 10)],
+                                settings=self.settings)
+        for question, passage in self.model.predict.call_args.args[0]:
+            self.assertLessEqual(len(self.model.tokenizer.encode(question)) +
+                                 len(self.model.tokenizer.encode(passage)) + 4, 16)
+
+
+class PhoRankerInitializationTests(unittest.TestCase):
+    def test_segmenter_initialization_preserves_process_working_directory(self):
+        previous = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            def initialize(**_):
+                os.chdir(directory)
+                return Mock()
+
+            try:
+                reranker._segmenter.cache_clear()
+                with patch.dict('sys.modules', {'py_vncorenlp': SimpleNamespace(VnCoreNLP=initialize)}), \
+                        patch.object(reranker, '_segmenter_dir', return_value=reranker.Path(directory)):
+                    reranker._segmenter(reranker.RerankSettings())
+                self.assertEqual(os.getcwd(), previous)
+            finally:
+                os.chdir(previous)
+                reranker._segmenter.cache_clear()
 
 
 if __name__ == '__main__':

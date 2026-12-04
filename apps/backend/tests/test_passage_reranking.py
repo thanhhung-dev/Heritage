@@ -170,7 +170,7 @@ class RerankCandidateSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.id for item in result.evidence], ['answer'])
         score.assert_called_once()
         request = store._request.call_args.kwargs['json']
-        self.assertEqual(request['size'], 20)
+        self.assertEqual(request['size'], 10)
         self.assertNotIn('min_score', request['query']['hybrid']['queries'][1]['function_score'])
         self.assertIn('cross_encoder_rerank', result.evidence[0].to_source()['retrieval_methods'])
 
@@ -203,13 +203,16 @@ class RerankerProviderTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.assertTrue(settings.enabled)
                 self.assertFalse(settings.filter_similarity)
-                self.assertEqual(settings.candidates, 20)
+                self.assertEqual(settings.candidates, 10)
+                self.assertEqual(settings.max_length, 256)
 
     def test_settings_are_bounded_and_invalid_config_is_rejected(self):
         for key, bad in (('PASSAGE_RERANK_ENABLED', 'typo'),
                          ('PASSAGE_RERANK_CANDIDATES', '0'),
                          ('PASSAGE_RERANK_CANDIDATES', '101'),
                          ('PASSAGE_RERANK_BATCH_SIZE', '0'),
+                         ('PASSAGE_RERANK_MAX_LENGTH', '8'),
+                         ('PASSAGE_RERANK_MAX_LENGTH', '257'),
                          ('PASSAGE_RERANK_MAX_LENGTH', '99999'),
                          ('PASSAGE_RERANK_FILTER_SIMILARITY', 'typo')):
             with self.subTest(key=key), patch.dict(os.environ, {key: bad}), self.assertRaises(ValueError):
@@ -224,6 +227,7 @@ class RerankerProviderTests(unittest.TestCase):
             second = self.provider._model(settings)
         self.assertIs(first, second)
         self.assertEqual(constructor.call_count, 1)
+        self.assertEqual(constructor.call_args.args[0], 'itdainb/PhoRanker')
         self.assertTrue(constructor.call_args.kwargs['local_files_only'])
         self.assertFalse(constructor.call_args.kwargs['trust_remote_code'])
         self.assertEqual(len(constructor.call_args.kwargs['revision']), 40)
@@ -231,9 +235,13 @@ class RerankerProviderTests(unittest.TestCase):
 
     def test_provider_scores_pairs_in_a_batch_without_replacing_passage_text(self):
         settings = self.provider.RerankSettings()
-        model = Mock()
+        from apps.backend.tests.test_phoranker_windows import WordTokenizer
+
+        model = Mock(tokenizer=WordTokenizer())
         model.predict.return_value = [0.2, 0.8]
-        with patch.object(self.provider, '_model', return_value=model):
+        segmenter = Mock(word_segment=Mock(side_effect=lambda text: [text]))
+        with patch.object(self.provider, '_model', return_value=model), \
+                patch.object(self.provider, '_segmenter', return_value=segmenter):
             result = self.provider.score_passages('Câu hỏi', ['Đoạn một.', 'Đoạn hai.'], settings=settings)
         self.assertEqual(result, [0.2, 0.8])
         self.assertEqual(model.predict.call_args.args[0],
