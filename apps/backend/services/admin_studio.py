@@ -326,6 +326,17 @@ class StudioService(SceneConfigService):
                     explore['min_bounds']=dict(zip(('x','y','z'),[c-e for c,e in zip(center,extents)]))
                     explore['max_bounds']=dict(zip(('x','y','z'),[c+e for c,e in zip(center,extents)]))
         extras = settings.get('hotspot_extras', {})
+        legacy_explore = next((row for row in interactives if row.mode in {'free_explore', 'admin_disabled_explore'}), None)
+        if legacy_explore:
+            import math
+            area = legacy_explore.explore_area if isinstance(legacy_explore.explore_area, dict) else {}
+            rotation = area.get('rotation', [0, 0, 0, 1])
+            explore = dict(explore)
+            explore.setdefault('title', legacy_explore.explore_title or '')
+            explore.setdefault('description', legacy_explore.explore_description or '')
+            if len(rotation) == 4 and 'rotation_y_deg' not in explore:
+                x, y, z, w = rotation
+                explore['rotation_y_deg'] = math.degrees(math.atan2(2 * (w*y+x*z), 1-2*(x*x+y*y)))
         from apps.backend.core.assets import asset_policy
         policy = asset_policy()
         hotspots = []
@@ -426,11 +437,17 @@ class StudioService(SceneConfigService):
                 row = Interactive(scene_id=scene.id,mode='free_explore')
                 self.db.add(row)
             row.mode = 'free_explore'
+            if data.title is not None: row.explore_title = data.title
+            if data.description is not None: row.explore_description = data.description
             row.cam_pos,row.cam_target = data.spawn_pos.model_dump(),data.spawn_target.model_dump()
             minimum, maximum = data.min_bounds, data.max_bounds
             previous_area=row.explore_area if isinstance(row.explore_area,dict) else {}
             row.explore_area = {'center':[(getattr(minimum,axis)+getattr(maximum,axis))/2 for axis in ('x','y','z')],
                 'extents':[(getattr(maximum,axis)-getattr(minimum,axis))/2 for axis in ('x','y','z')], 'rotation':previous_area.get('rotation',[0,0,0,1])}
+            if data.rotation_y_deg is not None:
+                import math
+                half = math.radians(data.rotation_y_deg) / 2
+                row.explore_area = {**row.explore_area, 'rotation':[0, math.sin(half), 0, math.cos(half)]}
         elif row is not None:
             # Disable editor-created walking without deleting legacy interactions or highlights.
             row.mode = 'admin_disabled_explore'

@@ -88,5 +88,8 @@ export interface StudioExploreAreaConfig {
   max_distance: number;
   max_polar_deg: number;
   collision_enabled: boolean;
+  rotation_y_deg?: number | null;
+  title?: string | null;
+  description?: string | null;
 }
 

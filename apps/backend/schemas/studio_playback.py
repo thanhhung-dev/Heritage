@@ -79,6 +79,9 @@ class Explore(AdminWrite):
     max_distance: float = Field(gt=0,le=1000000)
     max_polar_deg: float = Field(ge=0,le=180)
     collision_enabled: bool
+    rotation_y_deg: float | None = Field(default=None, ge=-360, le=360)
+    title: str | None = Field(default=None, max_length=250)
+    description: str | None = Field(default=None, max_length=20000)
 
     @model_validator(mode='after')
     def bounds(self):

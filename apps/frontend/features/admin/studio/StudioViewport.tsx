@@ -153,7 +153,8 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     if (!engine || !explorePreview || !exploreArea.enabled) return;
     engine.setExploreSettings(exploreArea);
     engine.setExploreArea({ center: (['x', 'y', 'z'] as const).map(axis => (exploreArea.min_bounds[axis] + exploreArea.max_bounds[axis]) / 2) as [number, number, number],
-      extents: (['x', 'y', 'z'] as const).map(axis => (exploreArea.max_bounds[axis] - exploreArea.min_bounds[axis]) / 2) as [number, number, number], rotation: [0, 0, 0, 1] });
+      extents: (['x', 'y', 'z'] as const).map(axis => (exploreArea.max_bounds[axis] - exploreArea.min_bounds[axis]) / 2) as [number, number, number],
+      rotation: [0, Math.sin((exploreArea.rotation_y_deg ?? 0) * Math.PI / 360), 0, Math.cos((exploreArea.rotation_y_deg ?? 0) * Math.PI / 360)] });
     applyPose({ position: [exploreArea.spawn_pos.x, exploreArea.spawn_pos.y, exploreArea.spawn_pos.z],
       target: [exploreArea.spawn_target.x, exploreArea.spawn_target.y, exploreArea.spawn_target.z], up: [0, 1, 0], fov: camera.fov });
     engine.enterExplore(exploreArea.mode === 'walk' ? 'walk' : 'orbit');
