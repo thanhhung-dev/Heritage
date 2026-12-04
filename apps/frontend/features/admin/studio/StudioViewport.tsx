@@ -9,6 +9,7 @@ import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConf
 import { createStudioCameraSampler, getStudioPose, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
 import { createStudioGuides } from './studio-guides';
+import { frameStudioBounds } from './studio-framing';
 
 export interface StudioViewportHandle {
   capture: (endpoint: CameraEndpoint) => void; show: (endpoint: CameraEndpoint) => void; stop: () => void;
@@ -69,12 +70,21 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   }, []);
   useEffect(() => { stop(); setModelError(''); setProgress(0); setTransfer({ loaded:0,total:0 }); setViewMode('orbit'); }, [modelUrl, stop]);
 
+  const fitModel = useCallback((value: TourEngine) => {
+    const box = value.getWorldBounds(), canvas = viewportElement.current?.querySelector('canvas'), rect = canvas?.getBoundingClientRect();
+    const pose = box && rect?.height ? frameStudioBounds(box, rect.width / rect.height) : null;
+    if (pose) {
+      value.restoreCameraPose({ position:new THREE.Vector3(...pose.position), target:new THREE.Vector3(...pose.target), up:new THREE.Vector3(...pose.up), fov:pose.fov });
+      fittedPose.current = pose;
+    }
+  }, []);
   const ready = useCallback((value: TourEngine | null) => {
     const pose = value?.getCameraPose();
     fittedPose.current = pose ? { position:pose.position.toArray(), target:pose.target.toArray(), up:pose.up.toArray(), fov:pose.fov } : null;
     setViewMode('orbit');
+    if (value) fitModel(value);
     setEngine(value);
-  }, []);
+  }, [fitModel]);
   const failed = useCallback((error: string) => { setModelError(error === 'WEBGL_UNSUPPORTED' ? 'Trình duyệt không hỗ trợ WebGL.' : error); }, []);
   const applyPose = useCallback((pose: EditorPose) => engine?.restoreCameraPose({
     position: new THREE.Vector3(...pose.position), target: new THREE.Vector3(...pose.target),
@@ -246,7 +256,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   return <section ref={viewportElement} data-scene-id={sceneId} className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
     <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
       <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !fittedPose.current || busy || playing}
-        onClick={() => { engine?.exitExplore(); stop(); setViewMode('orbit'); if (fittedPose.current) applyPose(fittedPose.current); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
+        onClick={() => { engine?.exitExplore(); stop(); setViewMode('orbit'); if (engine) fitModel(engine); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
         <button type="button" className={styles['vp-btn']} disabled={!engine || !exploreArea.enabled || busy || playing} aria-pressed={explorePreview}
         onClick={() => { const next = !explorePreview; stop(); setExplorePreview(next); }}>{explorePreview ? 'Thoát khám phá' : 'Thử khám phá'}</button>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
         disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={viewMode === 'camera' && endpoint === target} onClick={() => { stop(); setViewMode('camera'); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>

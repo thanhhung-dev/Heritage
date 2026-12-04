@@ -21,7 +21,7 @@ export default function StudioNarrativePanel({ value, onChange, hasInterior, has
     <section className={styles['section-box']}>
       <label className={styles['field']}>Tên phân cảnh<input className={styles['input']} aria-label="Tên phân cảnh" maxLength={250} value={value.title}
         onChange={event => onChange({ ...value, title: event.target.value })} /></label>
-      <label className={styles['field']}>Nội dung câu chuyện<textarea className={styles['input']} aria-label="Nội dung câu chuyện" rows={10} maxLength={20000} value={value.description}
+      <label className={styles['field']}>Nội dung câu chuyện<textarea className={`${styles['textarea']} ${styles['story-textarea']}`} aria-label="Nội dung câu chuyện" rows={10} maxLength={20000} value={value.description}
         onChange={event => onChange({ ...value, description: event.target.value })} /></label>
       <p className={styles['editor-note']}>{value.description.length.toLocaleString()} / 20.000 ký tự · Nội dung do bạn biên tập, lưu cùng cấu hình camera.</p>
     </section>

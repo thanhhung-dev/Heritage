@@ -19,7 +19,7 @@ const output = argument('--output') ? path.resolve(argument('--output')) : await
 await mkdir(output, { recursive:true });
 const realModel = argument('--model-url');
 if (realModel && (new URL(realModel).protocol !== 'https:' || !new URL(realModel).hostname.endsWith('.r2.dev'))) throw Error('Use a public R2 GLB URL for read-only model verification.');
-let unavailable = true, rejectSave = 0, version = 0, rejectAttach = false, uploadRequests = 0;
+let unavailable = true, rejectSave = 0, version = 0, rejectAttach = false, uploadRequests = 0, failSceneList = true, previewRequests = 0;
 const writes = [];
 const heritage = { id: 1, slug: 'studio-test', title: 'Di sản · Kiểm thử Studio', publish_state: 'draft', updated_at: '2026-12-03T00:00:00Z', exterior_model_url: realModel || '/model.glb', interior_model_url: null, lat: null, lng: null, language1: { code: 'vi', name: 'Tiếng Việt' }, language2: null, scene_count: 2 };
 let state = { signature: 'a'.repeat(64), heritage, scene: { id: 1, heritage_id: 1, sequence: 0, title: 'Phân cảnh kiểm thử', description: '', instant_move: false, camera_path_url: null },
@@ -94,8 +94,8 @@ const server = createServer(async (req, res) => {
     state.models=[{id:10,file_url:heritage.exterior_model_url,format:'glb',lod_level:0,file_size_bytes:glb.length}];return json(state);
   }
   if (pathname === '/api/admin/scenes/1/studio/inherit-model') { state.models=[];advance();return json(state); }
-  if (pathname === '/api/admin/heritages/1/content') return json(content().payload);
-  if (pathname === '/api/admin/scenes/1/preview') return json(content());
+  if (pathname === '/api/admin/heritages/1/content') return failSceneList ? json({detail:'Navigation unavailable'},503) : json(content().payload);
+  if (pathname === '/api/admin/scenes/1/preview') { previewRequests++; return json({detail:'Preview unavailable'},503); }
   if (pathname === '/model.glb') { res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': glb.length }); res.end(glb); return; }
   if (pathname.startsWith('/three/')) {
     const file=path.resolve(frontend,'public','.'+pathname),root=path.resolve(frontend,'public','three')+path.sep;
@@ -141,6 +141,15 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(realModel?120000:30000);
   await page.goto(origin); await page.getByRole('heading', { name: 'Chưa mở được phân cảnh' }).waitFor(); unavailable = false;
   await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await page.getByRole('heading',{name:'Câu chuyện phân cảnh',exact:true}).waitFor();
+  const storyCapture=page.getByRole('button',{name:'Lấy góc A',exact:true});
+  await storyCapture.waitFor();await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(button=>button.textContent==='Lấy góc A')?.disabled);
+  await page.getByText('Chưa tải được các phân cảnh khác. Bạn vẫn có thể chỉnh phân cảnh hiện tại.',{exact:true}).waitFor();
+  assert.equal(await page.locator('canvas').count(),1);assert.equal(previewRequests,0);
+  await storyCapture.click();
+  await page.screenshot({path:path.join(output,'studio-inline-story.png'),fullPage:false});
+  failSceneList=false;
+  await page.getByRole('button',{name:'Camera A → B',exact:true}).click();
   const capture = page.getByRole('button', { name: '◎ Lấy góc B từ camera hiện tại', exact: true }); await capture.waitFor();
   await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(b => b.textContent.includes('Lấy góc B từ camera'))?.disabled);
   await page.getByRole('button',{name:'Vừa khung model',exact:true}).click();
@@ -223,7 +232,7 @@ try {
   rejectSave = 0; heritage.exterior_model_url = null;
   // Reloading this isolated harness intentionally discards the unsaved local draft.
   page.once('dialog', d => d.accept()); await page.reload(); await page.getByText('Chưa có model cho phân cảnh', { exact: true }).waitFor();
-  assert.deepEqual(errors, []);
+  assert.deepEqual(errors, []);assert.equal(previewRequests,0,'Inline authoring must not depend on the preview endpoint');
   console.log(JSON.stringify({ status: 'PASS', model:realModel?'real public R2 GLB (read only)':'synthetic test geometry', checks: ['load error and retry', 'real WebGL canvas', 'capture B', 'per-endpoint FOV', 'play/pause/seek', 'live water', 'save failure/retry', 'water API roundtrip', 'audio preserved', 'stable canvas', 'narrative reload', 'undo/redo', 'Ctrl+S', 'keyframe capture and reload', 'R2 model picker', 'reject non-camera GLB path', 'model inheritance', 'atmosphere persistence', 'explore bounds from actual model', 'explore intro and rotation reload', 'grid and camera guides', 'verified upload retry without duplicate upload', 'no JWT sent to storage', 'story order', 'new scene navigation', '409 preserves draft', 'navigation guard', 'mobile fit', 'missing model'], screenshots: output }, null, 2));
 } catch (error) { if (page) { await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}); console.error((await page.locator('body').innerText()).slice(-2500)); } console.error('Browser artifacts:', output); throw error; }
 finally { if(page)await page.unrouteAll({behavior:'ignoreErrors'}); await browser?.close(); await new Promise(resolve => server.close(resolve)); }

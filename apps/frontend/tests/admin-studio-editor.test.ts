@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StudioCameraConfig } from '../features/admin/content-adapter';
-import { captureStudioPose, getStudioPose, sampleStudioCamera, studioCameraIssues, resolveStudioModel } from '../features/admin/studio/studio-editor';
+import { captureStudioPose, getStudioPose, sampleStudioCamera, studioCameraIssues, resolveStudioModel, resolveStudioWorld } from '../features/admin/studio/studio-editor';
 import { TEST_TOUR } from '../features/tour/tour-data';
 
 function camera(): StudioCameraConfig {
@@ -71,4 +71,17 @@ test('editor excludes an unsaved camera-path selection from world models', () =>
     { id: 2, file_url: 'models/scene-world.glb', format: 'glb', lod_level: 1, compression: null, file_size_bytes: null },
   ];
   assert.equal(resolveStudioModel(content, scene.id, 'models/camera-path.glb'), 'models/scene-world.glb');
+});
+
+test('Studio response alone resolves the actual model without a preview or scene-list request', () => {
+  const source = { exterior:'https://models.example.com/tour.glb', interior:'https://models.example.com/interior.glb',
+    pathUrl:'https://models.example.com/path.glb', models:[
+      { file_url:'https://models.example.com/path.glb', format:'glb', lod_level:0 },
+      { file_url:'https://models.example.com/coarse.glb', format:'glb', lod_level:3 },
+      { file_url:'https://models.example.com/world.glb', format:'glb', lod_level:0 },
+    ] };
+  assert.equal(resolveStudioWorld(source), 'https://models.example.com/world.glb');
+  assert.equal(resolveStudioWorld({ ...source, models:[], useInterior:true }), source.interior);
+  assert.equal(resolveStudioWorld({ ...source, models:[], useInterior:true, interior:null }), source.exterior);
+  assert.equal(resolveStudioWorld({ models:[source.models[0]], pathUrl:source.pathUrl }), null);
 });

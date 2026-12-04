@@ -5,6 +5,24 @@ import { createDefaultStudioBundle } from '../features/admin/content-adapter';
 import { setStudioBounds, studioBoundsGeometry } from '../features/admin/studio/studio-bounds';
 import { createStudioGuides } from '../features/admin/studio/studio-guides';
 import { studioDraftIssues } from '../features/admin/studio/studio-validation';
+import { frameStudioBounds } from '../features/admin/studio/studio-framing';
+
+test('inline framing fills wide bridge models and keeps all corners visible on desktop and mobile', () => {
+  const box = new THREE.Box3(new THREE.Vector3(-250,-5,-10), new THREE.Vector3(250,25,10));
+  for (const aspect of [2.2,.7]) {
+    const pose = frameStudioBounds(box, aspect)!;
+    const camera = new THREE.PerspectiveCamera(pose.fov, aspect, .01, 10000);
+    camera.position.set(...pose.position); camera.lookAt(new THREE.Vector3(...pose.target)); camera.updateMatrixWorld();
+    let maxHorizontal = 0;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const projected = new THREE.Vector3(x,y,z).project(camera);
+      assert.ok(Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1);
+      maxHorizontal = Math.max(maxHorizontal, Math.abs(projected.x));
+    }
+    assert.ok(maxHorizontal > .6, 'A long bridge should occupy the viewport instead of a small distant strip');
+  }
+  assert.equal(frameStudioBounds(new THREE.Box3(), 1), null);
+});
 
 test('center and full dimensions round-trip without changing spawn or rotation', () => {
   const original = createDefaultStudioBundle(1).exploreArea;
