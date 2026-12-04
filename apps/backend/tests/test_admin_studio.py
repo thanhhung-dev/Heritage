@@ -188,6 +188,7 @@ class StudioTests(unittest.TestCase):
         class Store:
             def verify_model(self, key):
                 return dict(file_url='https://assets.example.com/'+key, size_bytes=120, etag='version')
+            def inspect(self, key): return dict(camera_path_eligible=False, mesh_count=1, etag='version')
         self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         payload = dict(expected_signature=state['signature'], object_key='storage/real.glb', purpose='world')
@@ -237,6 +238,7 @@ class StudioTests(unittest.TestCase):
         self.sql("INSERT INTO model_asset (id,scene_id,file_url,format,lod_level) VALUES (11,1,'https://assets.example.com/new.glb','glb',2)")
         class Store:
             def verify_model(self, key): return dict(file_url='https://assets.example.com/new.glb', size_bytes=120, etag='version')
+            def inspect(self, key): return dict(camera_path_eligible=False, mesh_count=1, etag='version')
         self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
@@ -248,7 +250,7 @@ class StudioTests(unittest.TestCase):
         self.sql("INSERT INTO admin_scene_workspace (scene_id,version,settings) VALUES (1,1,'{}')")
         class Store:
             def verify_model(self, key): return dict(file_url='https://assets.example.com/path.glb', size_bytes=120, etag='version')
-            def inspect(self, key): return dict(camera_path_eligible=True)
+            def inspect(self, key): return dict(camera_path_eligible=True, mesh_count=0, etag='version')
         self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
@@ -287,10 +289,45 @@ class StudioTests(unittest.TestCase):
     def test_non_camera_glb_cannot_replace_path_or_mutate_scene(self):
         class Store:
             def verify_model(self, key): return dict(file_url='https://assets.example.com/mesh.glb', size_bytes=120, etag='version')
-            def inspect(self, key): return dict(camera_path_eligible=False)
+            def inspect(self, key): return dict(camera_path_eligible=False, mesh_count=1, etag='version')
         self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
             json=dict(expected_signature=state['signature'], object_key='mesh.glb', purpose='camera_path'))
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.sql('SELECT id FROM model_asset'), [])
+
+    def test_owned_completed_upload_attaches_once_and_stale_retry_conflicts(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+        identifier = '00000000-0000-0000-0000-000000000011'
+        async def seed():
+            async with self.factory() as db:
+                db.add(AdminAssetUpload(id=identifier, actor_account_id=1, purpose='model', bucket='heritage',
+                    staging_key='stage/world.glb', object_key='storage/world.glb', filename='world.glb',
+                    content_type='model/gltf-binary', size_bytes=120, public_url='https://assets.example.com/storage/world.glb',
+                    expires_at=datetime.now(timezone.utc)+timedelta(minutes=5), completed_at=datetime.now(timezone.utc)))
+                await db.commit()
+        asyncio.run(seed())
+        class Store:
+            storage = SimpleNamespace(bucket='heritage')
+            def verify_model(self, key): return dict(file_url='https://assets.example.com/'+key, size_bytes=120, etag='version')
+            def inspect(self, key): return dict(camera_path_eligible=False, mesh_count=1, etag='version')
+        self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
+        payload = dict(expected_signature=self.payload()['expected_signature'], upload_id=identifier, purpose='world')
+        saved = self.client.post(self.url+'/studio/model-upload', headers=self.admin, json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['models'][0]['file_url'], 'https://assets.example.com/storage/world.glb')
+        self.assertEqual(self.client.post(self.url+'/studio/model-upload', headers=self.admin, json=payload).status_code, 409)
+        payload.update(expected_signature=saved.json()['signature'], upload_id='00000000-0000-0000-0000-000000000099')
+        self.assertEqual(self.client.post(self.url+'/studio/model-upload', headers=self.admin, json=payload).status_code, 404)
+
+    def test_removing_path_does_not_turn_camera_geometry_into_world_model(self):
+        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/path.glb','glb',10)")
+        self.sql("UPDATE scene SET camera_path_url='heritage/path.glb' WHERE id=1")
+        data = self.payload()
+        data['camera']['mode'] = 'ab'
+        saved = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIsNone(saved.json()['scene']['camera_path_url'])
+        self.assertEqual(saved.json()['models'], [])

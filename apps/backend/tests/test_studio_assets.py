@@ -7,6 +7,25 @@ from apps.backend.services.studio_assets import StudioAssetStore, studio_key
 
 
 class StudioAssetTests(unittest.TestCase):
+    def test_inspection_reads_only_bounded_metadata_with_one_etag(self):
+        import json
+        document = json.dumps(dict(asset={'version':'2.0'}, meshes=[{}])).encode()
+        data = b'glTF'+struct.pack('<II',2,20+len(document))+struct.pack('<II',len(document),0x4E4F534A)+document
+        calls = []
+        class Storage:
+            bucket = 'heritage'
+            def call(self, method, **options):
+                calls.append(method)
+                if method == 'head_object': return dict(ContentLength=len(data), ETag='"one"')
+                self_range = options['Range'].removeprefix('bytes=').split('-')
+                assert options['IfMatch'] == '"one"'
+                return {'Body':io.BytesIO(data[int(self_range[0]):int(self_range[1])+1])}
+        with patch.dict('os.environ', {'R2_HERITAGE_PUBLIC_BASE_URL':'https://models.example.com'}):
+            inspection = StudioAssetStore(Storage()).inspect('storage/world.glb')
+        self.assertEqual(inspection['mesh_count'], 1)
+        self.assertFalse(inspection['camera_path_eligible'])
+        self.assertEqual(calls, ['head_object','get_object','get_object','get_object'])
+
     def test_listing_and_verification_are_read_only_and_keep_exact_keys(self):
         calls = []
         class Storage:
