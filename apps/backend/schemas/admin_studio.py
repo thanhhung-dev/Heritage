@@ -58,7 +58,7 @@ class StudioWrite(AdminWrite):
 
 from apps.backend.schemas.admin_audio import SceneAudioOut
 from apps.backend.schemas.admin_heritage import AdminHeritageOut
-from apps.backend.schemas.heritage import ModelAssetOut
+from apps.backend.schemas.heritage import ModelAssetOut, SkyPresetOut
 
 
 class StudioSceneOut(BaseModel):
@@ -83,6 +83,7 @@ class StudioState(BaseModel):
     hotspots: list[Hotspot]
     audio: SceneAudioOut
     models: list[ModelAssetOut]
+    sky: SkyPresetOut | None = None
     water: SceneWater | None = None
 
 

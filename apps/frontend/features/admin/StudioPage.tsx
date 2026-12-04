@@ -14,7 +14,7 @@ import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspect
 import StudioCameraPanel from './studio/StudioCameraPanel';
 import StudioWaterPanel from './studio/StudioWaterPanel';
 import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewport';
-import { captureStudioPose, type CameraEndpoint } from './studio/studio-editor';
+import { captureStudioPose, resolveStudioWorld, type CameraEndpoint } from './studio/studio-editor';
 import { studioDraftIssues } from './studio/studio-validation';
 import styles from './studio/studio.module.css';
 import StudioNarrativePanel from './studio/StudioNarrativePanel';
@@ -53,14 +53,14 @@ export default function StudioPage() {
 function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const router = useRouter();
   const search = useSearchParams();
-  const [activeModule, setActiveModule] = useState<StudioModule>(() => modules.find(item => item.id === search.get('tab'))?.id ?? 'camera_ab');
-  const explicitInitialTab = useRef(modules.some(item => item.id === search.get('tab')));
+  const [activeModule, setActiveModule] = useState<StudioModule>(() => modules.find(item => item.id === search.get('tab'))?.id ?? 'story');
   const [scene, setScene] = useState<TourSceneItem | null>(null);
   const [heritage, setHeritage] = useState<HeritageAdminItem | null>(null);
   const [bundle, setBundle] = useState<StudioSceneBundle | null>(null);
   const [siblings, setSiblings] = useState<TourSceneItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [sceneListError, setSceneListError] = useState('');
   const [loadVersion, setLoadVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -117,14 +117,16 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     setLoading(true); setLoadError('');
     void (async () => {
       const loaded = await loadStudioSceneBundle(sceneId);
-      const scenes = await listTourScenes(loaded.heritage.id);
       if (!active) return;
       setScene(loaded.scene); setHeritage(loaded.heritage); setBundle(loaded.bundle);
-      setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
-      if (!savedBundle.current && !explicitInitialTab.current) setActiveModule(loaded.bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path');
+      setSiblings([loaded.scene]); setSceneListError('');
       savedBundle.current = structuredClone(loaded.bundle);
       savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
       setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);
+      // Navigation metadata must never block the model/editor already loaded above.
+      void listTourScenes(loaded.heritage.id).then(scenes => {
+        if (active) setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
+      }).catch(() => { if (active) setSceneListError('Chưa tải được các phân cảnh khác. Bạn vẫn có thể chỉnh phân cảnh hiện tại.'); });
     })().catch(error => {
       if (active) { setLoadError(error instanceof Error ? error.message : 'Không tải được Studio.'); setLoading(false); }
     });
@@ -267,6 +269,8 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story';
   const cameraIssues = studioDraftIssues(bundle, scene.camera_path_url);
   const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
+  const modelUrl = resolveStudioWorld({ models:bundle.models, exterior:heritage.exterior_model_url, interior:heritage.interior_model_url,
+    useInterior:bundle.narrative?.use_interior_model, pathUrl:scene.camera_path_url });
 
   return <div className={styles['studio']}>
     <header className={styles['topbar']}>
@@ -291,6 +295,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         <select aria-label="Chuyển phân cảnh" className={styles['scene-switcher']} value={sceneId} disabled={busy}
           onChange={event => { if (!dirty || window.confirm('Đổi phân cảnh và bỏ các thay đổi chưa lưu?')) router.push(`/admin/studio/${event.target.value}`); }}>
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
+        {sceneListError && <p className={styles['editor-note']} role="status">{sceneListError}</p>}
         <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
           onAdd={() => setShotOpen(true)}
           onOrder={reorderStory}
@@ -306,14 +311,16 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         }} />
         <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
       </aside>
-      <StudioViewport ref={viewport} sceneId={sceneId} revision={bundle.studio_signature} camera={bundle.camera} pathUrl={scene.camera_path_url}
+      <StudioViewport ref={viewport} sceneId={sceneId} modelUrl={modelUrl} sky={bundle.sky ?? null} camera={bundle.camera} pathUrl={scene.camera_path_url}
         selectedKeyframeId={activeKeyframe}
-        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
+        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onSetupModel={() => { if (!dirty && !busy) { setModelPurpose('world'); setModelOpen(true); } else { setSaveError(true); setMessage('Lưu thay đổi trước khi gán model.'); } }}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
         {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
+          cameraMode={bundle.camera.mode} ready={modelReady} onCapture={target => viewport.current?.capture(target)} onCaptureKeyframe={() => captureKeyframe()}
+          onOpenCamera={() => setActiveModule(bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path')}
           hasInterior={Boolean(heritage.interior_model_url)} hasSceneModel={Boolean(bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url))} />
           : activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
           instantMove={scene.instant_move} onInstantMove={instant_move => { setScene({ ...scene, instant_move }); update({}); }}

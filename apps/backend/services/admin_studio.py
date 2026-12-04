@@ -362,6 +362,7 @@ class StudioService(SceneConfigService):
             'signature': await self.signature(scene,workspace,interactives,highlights),
             'camera':camera,'environment':environment,'exploreArea':explore,'hotspots':hotspots,
             'water':settings.get('water'),
+            'sky':config.sky,
             'audio':(await AudioService(self.db,self.actor_id).state(scene_id)).model_dump(mode='json'),
             'models':[model.model_dump(mode='json') for model in config.models]}
 

@@ -4,11 +4,9 @@ import * as THREE from 'three';
 import HeritageCanvas from '@/features/tour/three/HeritageCanvas';
 import type { TourEngine } from '@/features/tour/three/tour-engine';
 import type { EditorPose } from '@/features/tour/dev/scene-draft';
-import type { TourContent } from '@/lib/heritage';
 import type { HeritageSkyPreset, HeritageWater } from '@/types/heritage';
-import { studioClient } from '../heritages/studio-client';
 import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConfig } from '../content-adapter';
-import { createStudioCameraSampler, getStudioPose, resolveStudioModel, studioCameraIssues, type CameraEndpoint } from './studio-editor';
+import { createStudioCameraSampler, getStudioPose, studioCameraIssues, type CameraEndpoint } from './studio-editor';
 import styles from './studio.module.css';
 import { createStudioGuides } from './studio-guides';
 
@@ -18,10 +16,9 @@ export interface StudioViewportHandle {
   worldBounds: () => { min: { x:number; y:number; z:number }; max: { x:number; y:number; z:number } } | null;
 }
 interface Props {
-  sceneId: number; revision?: string; camera: StudioCameraConfig; pathUrl: string | null;
+  sceneId: number; modelUrl: string | null; sky: HeritageSkyPreset | null; camera: StudioCameraConfig; pathUrl: string | null;
   environment: StudioEnvironmentConfig; water: HeritageWater | null;
   exploreArea: StudioExploreAreaConfig;
-  useInterior?: boolean;
   selectedKeyframeId?: string;
   endpoint: CameraEndpoint; narrationUrl: string | null; busy: boolean;
   onEndpoint: (endpoint: CameraEndpoint) => void;
@@ -31,10 +28,8 @@ interface Props {
 }
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, revision, camera, pathUrl,
-  environment, water, exploreArea, useInterior, selectedKeyframeId, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange, onSetupModel }, ref) {
-  const [content, setContent] = useState<TourContent | null>(null);
-  const [loadError, setLoadError] = useState('');
+const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, modelUrl, sky:sourceSky, camera, pathUrl,
+  environment, water, exploreArea, selectedKeyframeId, endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange, onSetupModel }, ref) {
   const [modelError, setModelError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -57,12 +52,12 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const elapsed = useRef(0);
   const playingRef = useRef(false);
   const fittedPose = useRef<EditorPose | null>(null);
+  const [viewMode, setViewMode] = useState<'orbit' | 'camera'>('orbit');
+  const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode;
   const duration = camera.mode === 'path' && pathDuration > 0 ? Math.max(pathDuration, audioDuration) : camera.duration_sec;
   const sampleCamera = useMemo(() => createStudioCameraSampler({ ...camera, loop:false }), [camera]);
-  const modelUrl = content ? resolveStudioModel(content, sceneId, pathUrl, useInterior) : null;
-  const sourceScene = content && [content.payload.overview, ...content.payload.scenes].find(scene => scene?.id === sceneId);
   const issues = studioCameraIssues(camera, pathUrl);
-  const canPreview = !!engine && !busy && !modelError && !loadError && issues.length === 0 && (camera.mode !== 'path' || pathReady);
+  const canPreview = !!engine && !busy && !modelError && issues.length === 0 && (camera.mode !== 'path' || pathReady);
 
   const stop = useCallback(() => {
     playbackToken.current += 1;
@@ -72,20 +67,12 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     setPlaying(false);
     setExplorePreview(false);
   }, []);
-  useEffect(() => { stop(); setModelError(''); setProgress(0); }, [modelUrl, stop]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoadError('');
-    void studioClient.preview(sceneId, controller.signal).then(data => {
-      if (!controller.signal.aborted) setContent(data);
-    }).catch(error => { if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Không tải được dữ liệu 3D.'); });
-    return () => controller.abort();
-  }, [sceneId, revision, attempt]);
+  useEffect(() => { stop(); setModelError(''); setProgress(0); setTransfer({ loaded:0,total:0 }); setViewMode('orbit'); }, [modelUrl, stop]);
 
   const ready = useCallback((value: TourEngine | null) => {
     const pose = value?.getCameraPose();
     fittedPose.current = pose ? { position:pose.position.toArray(), target:pose.target.toArray(), up:pose.up.toArray(), fov:pose.fov } : null;
+    setViewMode('orbit');
     setEngine(value);
   }, []);
   const failed = useCallback((error: string) => { setModelError(error === 'WEBGL_UNSUPPORTED' ? 'Trình duyệt không hỗ trợ WebGL.' : error); }, []);
@@ -95,9 +82,9 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   }), [engine]);
 
   useEffect(() => {
-    onReadyChange(!!engine && !busy && !modelError && !loadError && !playing);
+    onReadyChange(!!engine && !busy && !modelError && !playing);
     return () => onReadyChange(false);
-  }, [engine, busy, modelError, loadError, playing, onReadyChange]);
+  }, [engine, busy, modelError, playing, onReadyChange]);
 
   useEffect(() => {
     if (!engine) return;
@@ -121,7 +108,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
         setPathReady(loaded);
         if (loaded) setPathDuration(engine.getCameraPathDuration());
         setMessage(loaded ? '' : 'Không đọc được camera/animation trong GLB path. Chọn lại file hoặc chuyển sang A → B.');
-        if (loaded) { engine.setPlaybackTime(0, false); engine.applyCameraPathStart(0); }
+        if (loaded && viewModeRef.current === 'camera') { engine.setPlaybackTime(0, false); engine.applyCameraPathStart(0); }
       }).catch(error => { if (!cancelled) setMessage(error instanceof Error ? error.message : 'Không tải được GLB camera path.'); });
     } else { engine.stopCameraPath(); setMessage(''); }
     return () => { cancelled = true; engine.stopCameraPath(); };
@@ -131,6 +118,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     stop();
     elapsed.current = 0;
     setSeconds(0);
+    if (viewModeRef.current !== 'camera') return;
     if (camera.mode === 'ab' && issues.length === 0) applyPose(getStudioPose(camera, endpoint));
     if (camera.mode === 'keyframes') {
       const time = camera.keyframes.find(shot => shot.id === selectedKeyframeId)?.time_sec ?? 0;
@@ -143,19 +131,19 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   useEffect(() => {
     if (!engine) return;
     let active = true; setEnvironmentError('');
-    const sky: HeritageSkyPreset = { id: sourceScene?.sky?.id ?? 0, name: environment.sky_preset,
-      ...sourceScene?.sky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
-      turbidity: environment.turbidity ?? sourceScene?.sky?.turbidity ?? null,
-      rayleigh: environment.rayleigh ?? sourceScene?.sky?.rayleigh ?? null,
-      cloudCoverage: environment.cloud_coverage ?? sourceScene?.sky?.cloudCoverage ?? null,
-      cloudDensity: environment.cloud_density ?? sourceScene?.sky?.cloudDensity ?? null,
-      light_settings: { ...sourceScene?.sky?.light_settings, hemi: { intensity: environment.ambient_intensity },
+    const sky: HeritageSkyPreset = { id: sourceSky?.id ?? 0, name: environment.sky_preset,
+      ...sourceSky, elevation: environment.sun_elevation, azimuth: environment.sun_azimuth, exposure: environment.exposure,
+      turbidity: environment.turbidity ?? sourceSky?.turbidity ?? null,
+      rayleigh: environment.rayleigh ?? sourceSky?.rayleigh ?? null,
+      cloudCoverage: environment.cloud_coverage ?? sourceSky?.cloudCoverage ?? null,
+      cloudDensity: environment.cloud_density ?? sourceSky?.cloudDensity ?? null,
+      light_settings: { ...sourceSky?.light_settings, hemi: { intensity: environment.ambient_intensity },
         fog: { color: environment.fog_color, density: environment.fog_enabled ? 2 / environment.fog_far : 0 } } };
     void engine.setSky(sky, environment).catch(error => {
       if (active) setEnvironmentError(error instanceof Error ? error.message : 'Không tải được môi trường HDRI.');
     });
     return () => { active = false; };
-  }, [engine, environment, sourceScene]);
+  }, [engine, environment, sourceSky]);
   useEffect(() => { engine?.setWater(water); }, [engine, water]);
   useEffect(() => {
     setRefining(false);
@@ -196,6 +184,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
 
   function seek(next: number) {
     stop();
+    setViewMode('camera');
     const clamped = Math.max(0, Math.min(duration, next));
     elapsed.current = clamped; setSeconds(clamped);
     if (audio.current && audioDuration > 0) audio.current.currentTime = Math.min(clamped, audioDuration);
@@ -205,6 +194,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   async function play() {
     if (playingRef.current) { stop(); return; }
     if (!canPreview) return;
+    setViewMode('camera');
     const token = ++playbackToken.current;
     const start = elapsed.current >= duration ? 0 : elapsed.current;
     const player = audio.current;
@@ -238,12 +228,13 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     const box = engine?.getWorldBounds();
     return box && !box.isEmpty() ? { min:{ x:box.min.x, y:box.min.y, z:box.min.z }, max:{ x:box.max.x, y:box.max.y, z:box.max.z } } : null;
   }, readPose() {
-    if (!engine || busy || modelError || loadError || playingRef.current) return null;
+    if (!engine || busy || modelError || playingRef.current) return null;
     const pose = engine.getCameraPose();
     return { position: pose.position.toArray(), target: pose.target.toArray(), up: pose.up.toArray(), fov: pose.fov };
   }, show(target) {
     stop();
     if (!engine || camera.mode !== 'ab' || issues.length) return;
+    setViewMode('camera');
     onEndpoint(target); applyPose(getStudioPose(camera, target));
   }, capture(target) {
     if (!engine || busy || camera.mode !== 'ab' || playingRef.current) return;
@@ -252,13 +243,13 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     setMessage(`Đã lấy góc ${target === 'start' ? 'A' : 'B'}. Bấm Lưu phân cảnh để ghi dữ liệu.`);
   } }));
 
-  return <section ref={viewportElement} className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
+  return <section ref={viewportElement} data-scene-id={sceneId} className={styles['viewport-col']} aria-label="Trình chỉnh sửa 3D trực tiếp">
     <div className={styles['viewport-toolbar']}><div className={styles['vp-group']}><span className={styles['live-dot']} />EDITOR 3D · TRỰC TIẾP</div>
-      <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !fittedPose.current || busy || playing || camera.mode === 'path'}
-        onClick={() => { engine?.exitExplore(); stop(); if (fittedPose.current) applyPose(fittedPose.current); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
+      <div className={styles['vp-group']}><button type="button" className={styles['vp-btn']} disabled={!engine || !fittedPose.current || busy || playing}
+        onClick={() => { engine?.exitExplore(); stop(); setViewMode('orbit'); if (fittedPose.current) applyPose(fittedPose.current); setMessage('Đã đưa model về khung nhìn. Lấy góc camera để lưu vị trí này.'); }}>Vừa khung model</button>
         <button type="button" className={styles['vp-btn']} disabled={!engine || !exploreArea.enabled || busy || playing} aria-pressed={explorePreview}
         onClick={() => { const next = !explorePreview; stop(); setExplorePreview(next); }}>{explorePreview ? 'Thoát khám phá' : 'Thử khám phá'}</button>{(['start', 'end'] as const).map(target => <button type="button" key={target} className={`${styles['vp-btn']} ${endpoint === target ? styles['vp-btn-active'] : ''}`}
-        disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={endpoint === target} onClick={() => { stop(); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
+        disabled={!engine || camera.mode !== 'ab' || busy} aria-pressed={viewMode === 'camera' && endpoint === target} onClick={() => { stop(); setViewMode('camera'); onEndpoint(target); applyPose(getStudioPose(camera, target)); }}>
         Góc {target === 'start' ? 'A' : 'B'}</button>)}</div></div>
     <div className={styles['viewport-toolbar']} aria-label="Hướng dẫn trên model">
       <button type="button" className={styles['vp-btn']} aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}>Lưới: {showGrid ? 'Bật' : 'Tắt'}</button>
@@ -270,16 +261,16 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
       }}>Toàn màn hình</button>
     </div>
     <div className={styles['editor-stage']}>
-      {content && !loadError && modelUrl && <HeritageCanvas key={attempt} modelUrl={modelUrl} onReady={ready} onError={failed}
+      {modelUrl && <HeritageCanvas key={attempt} modelUrl={modelUrl} onReady={ready} onError={failed}
         onProgress={value => { setProgress(value.ratio); setTransfer({ loaded:value.loaded, total:value.total }); }} viewportClassName={styles['editor-canvas']} />}
-      {(!content || loadError || !modelUrl || modelError || !engine) && <div className={styles['stage-overlay']} role={loadError || modelError ? 'alert' : 'status'}>
-        <strong>{loadError || modelError || (!content ? 'Đang tải dữ liệu phân cảnh…' : !modelUrl ? 'Chưa có model cho phân cảnh' : `Đang tải model… ${Math.round(progress * 100)}%`)}</strong>
-        {content && modelUrl && !loadError && !modelError && <><progress aria-label="Tiến độ tải model" max={1} value={transfer.total > 0 ? progress : undefined} />
+      {(!modelUrl || modelError || !engine) && <div className={styles['stage-overlay']} role={modelError ? 'alert' : 'status'}>
+        <strong>{modelError || (!modelUrl ? 'Chưa có model cho phân cảnh' : `Đang tải model… ${Math.round(progress * 100)}%`)}</strong>
+        {modelUrl && !modelError && <><progress aria-label="Tiến độ tải model" max={1} value={transfer.total > 0 ? progress : undefined} />
           <p>{(transfer.loaded / 1024**2).toFixed(1)} MiB{transfer.total > 0 ? ` / ${(transfer.total / 1024**2).toFixed(1)} MiB` : ' · Đang nhận dữ liệu'}{progress >= 1 ? ' · Đang giải mã model' : ''}</p></>}
-        {content && !modelUrl && !loadError && <><p>Thêm model đầu tiên để bắt đầu xây dựng câu chuyện và góc quay.</p>
+        {!modelUrl && <><p>Thêm model đầu tiên để bắt đầu xây dựng câu chuyện và góc quay.</p>
           <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy} onClick={onSetupModel}>Chọn GLB từ R2</button>
           <p>Hoặc tải file .glb ở cột tài nguyên · Tối đa 512 MiB.</p></>}
-        {(loadError || modelError) && <button type="button" className={styles['btn']} onClick={() => { setModelError(''); setProgress(0); setAttempt(value => value + 1); }}>Thử lại</button>}
+        {modelError && <button type="button" className={styles['btn']} onClick={() => { setModelError(''); setProgress(0); setAttempt(value => value + 1); }}>Thử lại</button>}
       </div>}
       {engine && <div className={styles['editor-hud']}><span>{camera.mode === 'path' ? 'GLB camera path' : camera.mode === 'keyframes' ? `${camera.keyframes.length} góc quay` : `Đang chỉnh góc ${endpoint === 'start' ? 'A' : 'B'}`}</span><span>{water ? 'Mặt nước bật' : 'Mặt nước tắt'}</span></div>}
       {(playing || busy) && <div className={styles['canvas-lock']} aria-hidden="true" />}

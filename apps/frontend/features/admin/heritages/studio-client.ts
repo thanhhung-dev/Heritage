@@ -2,11 +2,12 @@ import { adminApi, jsonBody } from '../api';
 import type { StudioSceneBundle, TourSceneItem } from '../content-adapter';
 import type { AdminHeritageOut } from './contracts';
 import type { SceneAudio } from './audio-client';
-import type { HeritageWater } from '@/types/heritage';
+import type { HeritageWater, HeritageSkyPreset } from '@/types/heritage';
 import type { TourContent } from '@/lib/heritage';
 import type { StudioAssetPage, StudioNarrative, StudioStoryboard, StudioAssetInspection, StudioPreflight, StudioModelPurpose } from '@/types/studio';
 
 export interface StudioState extends Pick<StudioSceneBundle, 'camera' | 'environment' | 'exploreArea' | 'hotspots'> {
+  sky?: HeritageSkyPreset | null;
   water?: HeritageWater | null;
   signature: string;
   scene: Pick<TourSceneItem, 'id' | 'heritage_id' | 'sequence' | 'title' | 'description' | 'instant_move' | 'camera_path_url'> & Partial<StudioNarrative>;

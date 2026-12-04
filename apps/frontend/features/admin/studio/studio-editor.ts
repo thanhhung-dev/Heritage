@@ -2,7 +2,18 @@ import type { StudioCameraConfig, Vector3Tuple } from '../content-adapter';
 import type { TourContent } from '@/lib/heritage';
 import type { EditorPose } from '@/features/tour/dev/scene-draft';
 import { createAuthoredCameraPath } from '@/features/tour/three/authored-camera-path';
-import { resolveWorldUrl } from '@/features/tour/three/world-model';
+import { resolveWorldUrl, isWorldModel } from '@/features/tour/three/world-model';
+
+/** Resolve the editor world from its already authenticated Studio response. */
+export function resolveStudioWorld(source: {
+  models?: { file_url: string; format?: string; lod_level?: number }[];
+  exterior?: string | null; interior?: string | null; useInterior?: boolean; pathUrl?: string | null;
+}): string | null {
+  const usable = (url?: string | null) => url?.trim() && url.trim() !== source.pathUrl?.trim() ? url.trim() : null;
+  const override = source.models?.filter(model => isWorldModel(model) && usable(model.file_url))
+    .slice().sort((a,b) => (a.lod_level ?? 0) - (b.lod_level ?? 0))[0];
+  return usable(override?.file_url) || (source.useInterior ? usable(source.interior) : null) || usable(source.exterior);
+}
 
 export type CameraEndpoint = 'start' | 'end';
 const xyz = (v: Vector3Tuple): [number, number, number] => [v.x, v.y, v.z];

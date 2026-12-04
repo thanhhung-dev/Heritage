@@ -2,11 +2,22 @@
 import type { StudioNarrative } from '@/types/studio';
 import styles from './studio.module.css';
 
-export default function StudioNarrativePanel({ value, onChange, hasInterior, hasSceneModel }: {
+export default function StudioNarrativePanel({ value, onChange, hasInterior, hasSceneModel, cameraMode, ready, onCapture, onCaptureKeyframe, onOpenCamera }: {
   value: StudioNarrative; onChange: (value: StudioNarrative) => void; hasInterior: boolean; hasSceneModel: boolean;
+  cameraMode: 'ab' | 'path' | 'keyframes'; ready: boolean;
+  onCapture: (endpoint: 'start' | 'end') => void; onCaptureKeyframe: () => void; onOpenCamera: () => void;
 }) {
   return <aside className={styles['inspector']} aria-label="Nội dung câu chuyện">
     <div className={styles['inspector-head']}><h2 className={styles['inspector-title']}>Câu chuyện phân cảnh</h2></div>
+    <section className={styles['section-box']} aria-label="Góc quay cho câu chuyện">
+      <h3 className={styles['section-label']}>Góc quay trên model đang hiển thị</h3>
+      <p className={styles['editor-note']}>Xoay, di chuyển và zoom trực tiếp trên mô hình, sau đó lấy góc để dẫn câu chuyện.</p>
+      <div className={styles['asset-card-actions']}>
+        {cameraMode === 'ab' ? <>{(['start','end'] as const).map(target => <button key={target} type="button" className={styles['btn']} disabled={!ready} onClick={() => onCapture(target)}>Lấy góc {target === 'start' ? 'A' : 'B'}</button>)}</>
+          : cameraMode === 'keyframes' ? <button type="button" className={styles['btn']} disabled={!ready} onClick={onCaptureKeyframe}>+ Thêm góc quay</button> : null}
+        <button type="button" className={styles['btn']} onClick={onOpenCamera}>Chỉnh camera chi tiết</button>
+      </div>
+    </section>
     <section className={styles['section-box']}>
       <label className={styles['field']}>Tên phân cảnh<input className={styles['input']} aria-label="Tên phân cảnh" maxLength={250} value={value.title}
         onChange={event => onChange({ ...value, title: event.target.value })} /></label>

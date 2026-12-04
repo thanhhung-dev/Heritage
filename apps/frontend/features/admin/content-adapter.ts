@@ -435,6 +435,7 @@ export const INITIAL_MOCK_SCENES: Record<number, TourSceneItem[]> = {
 };
 
 export interface StudioSceneBundle {
+  sky?: import('@/types/heritage').HeritageSkyPreset | null;
   audio_read_error?: string;
   narrative?: import('@/types/studio').StudioNarrative;
   water?: HeritageWater | null;
@@ -1149,7 +1150,7 @@ export async function loadStudioSceneBundle(
     status: hasModel ? 'ready' : 'draft', signature: state.signature,
   }, bundle: { camera: state.camera, environment: state.environment, exploreArea: state.exploreArea,
     hotspots: state.hotspots, audioTracks, audio_read_error: audioReadError, studio_signature: state.signature, audio_signature: state.audio.signature,
-    voices: state.audio.voices, models: state.models, water: state.water ?? null,
+    voices: state.audio.voices, models: state.models, water: state.water ?? null, sky: state.sky ?? null,
     narrative: { title: state.scene.title, description: state.scene.description ?? '', use_interior_model: state.scene.use_interior_model ?? false, use_ambient_audio_alt: state.scene.use_ambient_audio_alt ?? false } } };
 }
 
