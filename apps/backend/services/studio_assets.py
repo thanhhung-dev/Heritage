@@ -54,3 +54,28 @@ class StudioAssetStore:
         except ValueError:
             raise HTTPException(422, 'The R2 object is not a complete GLB 2 model.') from None
         return dict(file_url=heritage_public_base() + '/' + quote(key, safe='/'), size_bytes=size, etag=etag)
+
+    def inspect(self, key):
+        import json
+        import struct
+        from apps.backend.services.studio_glb import inspect_document
+        verified = self.verify_model(key)
+        def read(start, end):
+            stream = self.storage.call('get_object', Key=key, IfMatch=verified['etag'], Range=f'bytes={start}-{end}')['Body']
+            try:
+                sample = stream.read(end - start + 2)
+            finally:
+                stream.close()
+            if len(sample) != end - start + 1:
+                raise HTTPException(409, 'The asset changed during metadata inspection.')
+            return sample
+        if verified['size_bytes'] < 20:
+            raise HTTPException(422, 'The GLB has no JSON metadata chunk.')
+        length, kind = struct.unpack('<II', read(12, 19))
+        if kind != 0x4E4F534A or not 0 < length <= min(4 * 1024**2, verified['size_bytes'] - 20):
+            raise HTTPException(422, 'GLB inspection requires a JSON chunk up to 4 MiB.')
+        try:
+            metadata = inspect_document(json.loads(read(20, 19 + length)))
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+            raise HTTPException(422, 'The GLB contains invalid scene or animation metadata.') from None
+        return dict(key=key, size_bytes=verified['size_bytes'], **metadata)
