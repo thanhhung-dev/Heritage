@@ -120,6 +120,23 @@ class StudioAssetPage(BaseModel):
     next_cursor: str | None
 
 
+class StudioAnimationInfo(BaseModel):
+    name: str
+    duration_sec: float | None
+    animated_camera: bool
+
+
+class StudioAssetInspection(BaseModel):
+    key: str
+    size_bytes: int
+    mesh_count: int
+    camera_count: int
+    animations: list[StudioAnimationInfo]
+    camera_path_eligible: bool
+    duration_sec: float | None
+    clip_name: str | None
+
+
 class StudioStoryScene(StudioSceneOut):
     duration_sec: float
     camera_mode: Literal['ab', 'path', 'keyframes']

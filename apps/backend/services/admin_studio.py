@@ -176,6 +176,10 @@ class StudioService(SceneConfigService):
         await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
         await self.locate(scene_id)
         verified = await run_in_threadpool(store.verify_model, data.object_key)
+        if data.purpose == 'camera_path':
+            inspection = await run_in_threadpool(store.inspect, data.object_key)
+            if not inspection['camera_path_eligible']:
+                raise HTTPException(422, 'Choose a GLB whose selected animation moves a camera or its parent.')
         if asset_policy().resolve(verified['file_url']) is None:
             raise HTTPException(422, 'The Heritage model host is outside the allowed asset hosts.')
         scene = await self.locate(scene_id, lock=True)
@@ -184,6 +188,9 @@ class StudioService(SceneConfigService):
         if data.expected_signature != await self.signature(scene, workspace, interactives, highlights):
             raise HTTPException(409, 'Studio changed. Reload before selecting a model.')
         assets = await self.assets(scene_id)
+        if data.purpose == 'camera_path' and any(item.file_url == verified['file_url'] and item.file_url not in {
+            scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)} for item in assets):
+            raise HTTPException(422, 'The current world model cannot also become its camera path. Choose a separate GLB.')
         if data.purpose == 'world' and verified['file_url'] in {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}:
             raise HTTPException(422, 'This asset is the current camera path. Choose a separate world model.')
         row = next((item for item in assets if item.file_url == verified['file_url']), None)

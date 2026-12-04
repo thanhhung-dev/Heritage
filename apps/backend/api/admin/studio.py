@@ -8,6 +8,7 @@ from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
 from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioModelReset, StudioStoryboard, StudioShotCreate
 from apps.backend.services.studio_assets import StudioAssetStore
+from apps.backend.schemas.admin_studio import StudioAssetInspection
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
 Identifier = Annotated[int,Path(gt=0,lt=2**63)]
@@ -52,6 +53,14 @@ async def assets(scene_id: Identifier, prefix: str = Query(default='', max_lengt
 @router.post('/{scene_id}/studio/model-reference', response_model=StudioState)
 async def model_reference(scene_id: Identifier, data: StudioModelReference, svc=Depends(service), store=Depends(studio_storage)):
     return await svc.attach_r2_model(scene_id, data, store)
+
+
+@router.get('/{scene_id}/studio/assets/inspect', response_model=StudioAssetInspection)
+async def inspect_asset(scene_id: Identifier, key: str = Query(min_length=1, max_length=1024),
+    svc=Depends(service), store=Depends(studio_storage)):
+    from fastapi.concurrency import run_in_threadpool
+    await svc.locate(scene_id)
+    return await run_in_threadpool(store.inspect, key)
 
 
 @router.post('/{scene_id}/studio/inherit-model', response_model=StudioState)
