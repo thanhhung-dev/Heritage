@@ -8,6 +8,7 @@ import type {
 } from '../content-adapter';
 import styles from './studio.module.css';
 import StudioNumberField from './StudioNumberField';
+import { setStudioBounds, studioBoundsGeometry } from './studio-bounds';
 
 export type StudioInspectorTab = 'camera_ab' | 'camera_path' | 'environment' | 'explore';
 
@@ -16,6 +17,8 @@ interface StudioInspectorProps {
   onCaptureStart?: () => void;
   onUploadEnvironment?: (file: File) => void;
   assetBusy?: boolean;
+  onFitExplore?: () => void;
+  onCaptureExplore?: () => void;
   camera: StudioCameraConfig;
   environment: StudioEnvironmentConfig;
   exploreArea: StudioExploreAreaConfig;
@@ -68,6 +71,8 @@ export default function StudioInspector({
   onCaptureStart,
   onUploadEnvironment,
   assetBusy,
+  onFitExplore,
+  onCaptureExplore,
   camera,
   environment,
   exploreArea,
@@ -437,6 +442,7 @@ export default function StudioInspector({
     );
   }
 
+  const geometry = studioBoundsGeometry(exploreArea);
   return (
     <aside className={styles['inspector']}>
       <div className={styles['inspector-head']}>
@@ -480,6 +486,17 @@ export default function StudioInspector({
 
       <div className={styles['section-box']}>
         <div className={styles['section-label']}>Vùng giới hạn (Bounding Box · m)</div>
+        <div className={styles['asset-card-actions']}>
+          <button type="button" className={styles['btn']} disabled={!onFitExplore} onClick={onFitExplore}>Căn vùng theo model</button>
+          <button type="button" className={styles['btn']} disabled={!onCaptureExplore} onClick={onCaptureExplore}>Lấy điểm bắt đầu hiện tại</button>
+        </div>
+        {(['center', 'size'] as const).map(field => <div key={field}><p className={styles['section-label']}>{field === 'center' ? 'Tâm vùng (m)' : 'Kích thước W / H / D (m)'}</p>
+          <div className={styles['vec3-grid']}>{(['x','y','z'] as const).map(axis => <StudioNumberField key={axis} label={`${field === 'center' ? 'Tâm' : 'Kích thước'} ${axis.toUpperCase()}`}
+            min={field === 'size' ? .01 : -1_000_000} value={geometry[field][axis]} onChange={value => {
+              const next = { ...geometry[field], [axis]:value };
+              try { onChangeExploreArea(setStudioBounds(exploreArea, field === 'center' ? next : geometry.center, field === 'size' ? next : geometry.size)); } catch { /* Numeric limits preserve the existing valid area. */ }
+            }} />)}</div></div>)}
+        <StudioNumberField label="Xoay vùng quanh Y (độ)" min={-360} max={360} value={exploreArea.rotation_y_deg ?? 0} onChange={rotation_y_deg => onChangeExploreArea({ ...exploreArea, rotation_y_deg })} />
         <Vec3Editor label="Explore spawn position" value={exploreArea.spawn_pos} onChange={spawn_pos=>onChangeExploreArea({...exploreArea,spawn_pos})} />
         <Vec3Editor label="Explore spawn target" value={exploreArea.spawn_target} onChange={spawn_target=>onChangeExploreArea({...exploreArea,spawn_target})} />
         <label><input type="checkbox" checked={exploreArea.collision_enabled} onChange={event=>onChangeExploreArea({...exploreArea,collision_enabled:event.target.checked})} /> Walk collision</label>
@@ -533,6 +550,11 @@ export default function StudioInspector({
           </div>
         </div>
       </div>
+      <section className={styles['section-box']}>
+        <h3 className={styles['section-label']}>Giới thiệu khi khám phá</h3>
+        <label className={styles['field']}>Tiêu đề<input aria-label="Tiêu đề khám phá" className={styles['input']} maxLength={250} value={exploreArea.title ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, title:event.target.value })} /></label>
+        <label className={styles['field']}>Mô tả<textarea aria-label="Mô tả khám phá" className={styles['textarea']} rows={4} maxLength={20000} value={exploreArea.description ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, description:event.target.value })} /></label>
+      </section>
     </aside>
   );
 }
