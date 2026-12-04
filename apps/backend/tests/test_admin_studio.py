@@ -150,6 +150,7 @@ class StudioTests(unittest.TestCase):
         data['camera']['keyframes']=[dict(id='a',label='A',time_sec=0,position={'x':0,'y':1,'z':5},target={'x':0,'y':0,'z':0},fov=40,easing='linear'),
             dict(id='b',label='B',time_sec=12,position={'x':3,'y':2,'z':4},target={'x':0,'y':0,'z':0},fov=60,easing='linear')]
         self.sql("UPDATE heritage SET exterior_model_url='heritage/model.glb'")
+        data['expected_signature'] = self.client.get(self.url+'/studio', headers=self.admin).json()['signature']
         saved=self.client.put(self.url+'/studio',headers=self.admin,json=data)
         self.assertEqual(saved.status_code,200,saved.text)
         self.assertIsNone(self.sql('SELECT cam_start_pos FROM scene WHERE id=1')[0][0])
@@ -206,6 +207,8 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url+'/studio/inherit-model', headers=self.admin, json=data).status_code, 422)
         self.assertEqual(len(self.sql('SELECT id FROM model_asset')), 2)
         self.sql("UPDATE heritage SET exterior_model_url='heritage/shared.glb'")
+        self.assertEqual(self.client.post(self.url+'/studio/inherit-model', headers=self.admin, json=data).status_code, 409)
+        data['expected_signature'] = self.client.get(self.url+'/studio', headers=self.admin).json()['signature']
         saved = self.client.post(self.url+'/studio/inherit-model', headers=self.admin, json=data)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual([item['file_url'] for item in saved.json()['models']], ['heritage/path.glb'])
@@ -245,6 +248,7 @@ class StudioTests(unittest.TestCase):
         self.sql("INSERT INTO admin_scene_workspace (scene_id,version,settings) VALUES (1,1,'{}')")
         class Store:
             def verify_model(self, key): return dict(file_url='https://assets.example.com/path.glb', size_bytes=120, etag='version')
+            def inspect(self, key): return dict(camera_path_eligible=True)
         self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
@@ -253,3 +257,40 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(response.json()['camera']['mode'], 'path')
         self.assertEqual(response.json()['camera']['duration_sec'], 12)
         self.assertEqual(response.json()['camera']['fov'], 45)
+
+    def test_preflight_reports_real_model_and_camera_then_becomes_ready(self):
+        response = self.client.get(self.url+'/studio/preflight', headers=self.admin)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['model_source'], 'missing')
+        self.assertIn('camera_invalid', [item['code'] for item in response.json()['issues']])
+        self.sql("UPDATE heritage SET exterior_model_url='heritage/shared.glb'")
+        saved = self.client.put(self.url+'/studio', headers=self.admin, json=self.payload())
+        self.assertEqual(saved.status_code, 200, saved.text)
+        checked = self.client.get(self.url+'/studio/preflight', headers=self.admin).json()
+        self.assertTrue(checked['ready'], checked)
+        self.assertEqual(checked['model_source'], 'exterior')
+
+    def test_atmosphere_and_explore_intro_rotation_survive_reload_and_preview(self):
+        data = self.payload()
+        data['environment'].update(turbidity=3.5, rayleigh=1.2, cloud_coverage=.25, cloud_density=.4)
+        data['exploreArea'].update(enabled=True, rotation_y_deg=90, title='Khám phá', description='Câu chuyện thực tế')
+        response = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(response.status_code, 200, response.text)
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        self.assertEqual(state['environment']['turbidity'], 3.5)
+        self.assertEqual(state['exploreArea']['title'], 'Khám phá')
+        self.assertEqual(self.sql('SELECT explore_title FROM interactive')[0][0], 'Khám phá')
+        preview = self.client.get(self.url+'/preview', headers=self.admin).json()['payload']['scenes'][0]
+        self.assertEqual(preview['sky']['cloudCoverage'], .25)
+        self.assertAlmostEqual(preview['interactive'][0]['explore_area']['rotation'][1], 2**-.5)
+
+    def test_non_camera_glb_cannot_replace_path_or_mutate_scene(self):
+        class Store:
+            def verify_model(self, key): return dict(file_url='https://assets.example.com/mesh.glb', size_bytes=120, etag='version')
+            def inspect(self, key): return dict(camera_path_eligible=False)
+        self.app.dependency_overrides[studio.studio_storage] = lambda: Store()
+        state = self.client.get(self.url+'/studio', headers=self.admin).json()
+        response = self.client.post(self.url+'/studio/model-reference', headers=self.admin,
+            json=dict(expected_signature=state['signature'], object_key='mesh.glb', purpose='camera_path'))
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.sql('SELECT id FROM model_asset'), [])
