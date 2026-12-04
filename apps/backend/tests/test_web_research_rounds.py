@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.api.public.chat.schemas import ChatRequest
+from apps.backend.core.prompt_budget import PromptBudgetError
 from apps.backend.services import web_research as web
 from apps.backend.services.companion_chat import answer_as_companion
 
@@ -118,6 +119,11 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CompanionSourceSelectionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {'TAVILY_API_KEY': 'test', 'WEB_RESEARCH_ENABLED': 'true',
+                                               'WEB_RESEARCH_DOMAINS': ''}))
+        self.enterContext(patch.dict(web._CACHE, {}, clear=True))
+
     async def test_web_only_answer_does_not_mix_in_internal_context(self):
         internal = SimpleNamespace(id='internal', text='Giá vé Lăng Tự Đức trong tài liệu cũ.',
                                    to_source=lambda: {'passage_id': 'internal'})
@@ -133,3 +139,80 @@ class CompanionSourceSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('[Passage internal]', generate.call_args.kwargs['context'])
         self.assertIn('[Passage ticket]', generate.call_args.kwargs['context'])
         self.assertEqual(response['sources'][0]['passage_id'], 'ticket')
+
+    async def test_current_ticket_price_uses_web_without_grading_unrelated_internal_passages(self):
+        internal = [SimpleNamespace(id=f'internal-{i}', text='Lăng Tự Đức có cảnh quan đẹp. ' * 70,
+            active_area_id='lang-tu-duc', to_source=lambda: {'passage_id': 'internal'}) for i in range(4)]
+        ticket = web.WebEvidence('WEB-ticket', 'Vé lẻ Lăng Tự Đức: người lớn 150.000 đồng.',
+            'Bảng giá chính thức', 'https://example.org/ticket', 'lang-tu-duc')
+        repository = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(evidence=internal)))
+        contexts = []
+
+        def generate(**kwargs):
+            if kwargs.get('web_grade_schema'):
+                contexts.append(kwargs['context'])
+                if len(kwargs['context']) > 1000:
+                    raise PromptBudgetError('Oversized grading prompt')
+                return json.dumps({'grades': [{'source_id': 'WEB-ticket', 'coverage': 'sufficient'}]})
+            return json.dumps({'answer_type': 'answered', 'answer': 'Vé người lớn 150.000 đồng.',
+                               'source_ids': ['WEB-ticket']})
+
+        with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((ticket,), 'available'))):
+            result = await answer_as_companion(ChatRequest(message='Giá vé ở đây bao nhiêu?',
+                active_area_id='lang-tu-duc'), generate,
+                lambda: SimpleNamespace(truncated=False), repository=repository)
+
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual(result['sources'][0]['passage_id'], 'WEB-ticket')
+        self.assertEqual(len(contexts), 1)
+        self.assertEqual([item['source_id'] for item in json.loads(contexts[0])], ['WEB-ticket'])
+        repository.search_evidence.assert_not_awaited()
+
+    async def test_opening_hour_phrasing_uses_web_without_internal_retrieval(self):
+        hours = web.WebEvidence('WEB-hours', 'Lăng Tự Đức mở cửa lúc 07:00 trong mùa đông.',
+            'Giờ tham quan', 'https://example.org/hours', 'lang-tu-duc')
+        repository = SimpleNamespace(search_evidence=AsyncMock())
+        def generate(**kwargs):
+            if kwargs.get('web_grade_schema'):
+                return json.dumps({'grades': [{'source_id': 'WEB-hours', 'coverage': 'sufficient'}]})
+            return json.dumps({'answer_type': 'answered', 'answer': 'Mở cửa lúc 07:00.',
+                               'source_ids': ['WEB-hours']})
+
+        with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((hours,), 'available'))) as lookup:
+            result = await answer_as_companion(ChatRequest(message='Ở đây mở mấy giờ?',
+                active_area_id='lang-tu-duc'), generate,
+                lambda: SimpleNamespace(truncated=False), repository=repository)
+
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual(result['sources'][0]['passage_id'], 'WEB-hours')
+        lookup.assert_awaited_once()
+        repository.search_evidence.assert_not_awaited()
+
+
+class WebGradingBudgetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mixed_question_grades_question_relevant_snippets_from_all_sources(self):
+        internal = [SimpleNamespace(id=f'internal-{i}',
+            text='Cảnh quan Lăng Tự Đức có hồ và cây xanh. ' * 60 +
+                 ('Lăng Tự Đức được xây năm 1864.' if i == 3 else ''),
+        ) for i in range(4)]
+        external = [source(f'WEB-{i}', 'Tin du lịch Lăng Tự Đức. ' * 45 +
+                    ('Giá vé Lăng Tự Đức là 150.000 đồng.' if i == 2 else '')) for i in range(3)]
+        contexts = []
+
+        def generate(**kwargs):
+            contexts.append(kwargs['context'])
+            if len(kwargs['context']) > 3000:
+                raise PromptBudgetError('Oversized grading prompt')
+            items = json.loads(kwargs['context'])
+            return json.dumps({'grades': [{'source_id': item['source_id'],
+                'coverage': 'partial' if ('1864' in item['text'] or '150.000' in item['text']) else 'none'}
+                for item in items]})
+
+        result = await web._assess_sources(QUESTION, tuple([*internal, *external]),
+            area_title='Lăng Tự Đức', generate=generate,
+            generation_details=lambda: SimpleNamespace(truncated=False))
+
+        self.assertTrue(result.available)
+        self.assertEqual([item.id for item in result.retained], ['internal-3', 'WEB-2'])
+        self.assertTrue(contexts)
+        self.assertLessEqual(len(contexts[-1]), 3000)
