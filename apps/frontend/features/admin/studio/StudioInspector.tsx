@@ -7,6 +7,7 @@ import type {
   Vector3Tuple,
 } from '../content-adapter';
 import styles from './studio.module.css';
+import StudioNumberField from './StudioNumberField';
 
 export type StudioInspectorTab = 'camera_ab' | 'camera_path' | 'environment' | 'explore';
 
@@ -330,6 +331,10 @@ export default function StudioInspector({
                     sky_preset: preset.id,
                     sun_elevation: preset.id === 'golden_hour' ? 18 : preset.id === 'night_lantern' ? 4 : 38,
                     exposure: preset.id === 'golden_hour' ? 1.2 : preset.id === 'night_lantern' ? 0.72 : 1.05,
+                    turbidity: preset.id === 'overcast_mist' ? 15 : 3.5,
+                    rayleigh: preset.id === 'night_lantern' ? 0.2 : 2,
+                    cloud_coverage: preset.id === 'overcast_mist' ? 0.8 : 0.25,
+                    cloud_density: preset.id === 'overcast_mist' ? 0.65 : 0.2,
                   })
                 }
               >
@@ -350,7 +355,7 @@ export default function StudioInspector({
               max={90}
               value={environment.sun_elevation}
               onChange={event =>
-                onChangeEnvironment({ ...environment, sun_elevation: Number(event.target.value) })
+                  onChangeEnvironment({ ...environment, sun_elevation: Number(event.target.value) })
               }
             />
           </div>
@@ -375,7 +380,7 @@ export default function StudioInspector({
                 className={styles['input']}
                 value={environment.exposure}
                 onChange={event =>
-                  onChangeEnvironment({ ...environment, exposure: Number(event.target.value) || 1 })
+                  onChangeEnvironment({ ...environment, exposure: Number(event.target.value) })
                 }
               />
             </div>
@@ -389,7 +394,7 @@ export default function StudioInspector({
                 onChange={event =>
                   onChangeEnvironment({
                     ...environment,
-                    ambient_intensity: Number(event.target.value) || 0.5,
+                    ambient_intensity: Number(event.target.value),
                   })
                 }
               />
@@ -409,6 +414,25 @@ export default function StudioInspector({
             </div>
           </div>
         </div>
+        <section className={styles['section-box']} aria-label="Khí quyển và mây">
+          <h3 className={styles['section-label']}>Khí quyển &amp; Mây</h3>
+          {([
+            { key:'turbidity', label:'Turbidity', max:20, step:.1, fallback:10 },
+            { key:'rayleigh', label:'Rayleigh', max:4, step:.1, fallback:2 },
+            { key:'cloud_coverage', label:'Độ phủ mây', max:1, step:.01, fallback:0 },
+            { key:'cloud_density', label:'Mật độ mây', max:1, step:.01, fallback:0 },
+          ] as const).map(field => <label className={styles['field']} key={field.key}>{field.label} · {environment[field.key] ?? 'Kế thừa từ bầu trời đã lưu'}
+            <input aria-label={field.label} type="range" min={0} max={field.max} step={field.step} value={environment[field.key] ?? field.fallback}
+              onChange={event => onChangeEnvironment({ ...environment, [field.key]:Number(event.target.value) })} />
+          </label>)}
+          <button type="button" className={styles['btn']} onClick={() => onChangeEnvironment({ ...environment, turbidity:null, rayleigh:null, cloud_coverage:null, cloud_density:null })}>Kế thừa khí quyển đã lưu</button>
+        </section>
+        {environment.fog_enabled && <section className={styles['section-box']}>
+          <h3 className={styles['section-label']}>Sương mù theo khoảng cách</h3>
+          <label className={styles['field']}>Màu sương mù<input aria-label="Màu sương mù" type="color" value={environment.fog_color} onChange={event => onChangeEnvironment({ ...environment, fog_color:event.target.value })} /></label>
+          <StudioNumberField label="Sương mù bắt đầu (m)" min={0} value={environment.fog_near} onChange={fog_near => onChangeEnvironment({ ...environment, fog_near })} />
+          <StudioNumberField label="Sương mù kết thúc (m)" min={.01} value={environment.fog_far} onChange={fog_far => onChangeEnvironment({ ...environment, fog_far })} />
+        </section>}
       </aside>
     );
   }
