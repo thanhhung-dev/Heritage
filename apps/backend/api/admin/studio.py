@@ -8,7 +8,7 @@ from apps.backend.schemas.scene_authoring import DraftImport
 from apps.backend.schemas.admin_tour import TourWorkspace
 from apps.backend.schemas.admin_studio import StudioAssetPage, StudioModelReference, StudioModelReset, StudioStoryboard, StudioShotCreate
 from apps.backend.services.studio_assets import StudioAssetStore
-from apps.backend.schemas.admin_studio import StudioAssetInspection, StudioUploadAttach
+from apps.backend.schemas.admin_studio import StudioAssetInspection, StudioUploadAttach, StudioPreflight
 
 router = APIRouter(prefix='/api/admin/scenes',tags=['Admin 3D Studio'])
 Identifier = Annotated[int,Path(gt=0,lt=2**63)]
@@ -35,6 +35,11 @@ def studio_storage():
 @router.get('/{scene_id}/studio/storyboard', response_model=StudioStoryboard)
 async def storyboard(scene_id: Identifier, svc=Depends(service)):
     return await svc.storyboard(scene_id)
+
+
+@router.get('/{scene_id}/studio/preflight', response_model=StudioPreflight)
+async def preflight(scene_id: Identifier, svc=Depends(service)):
+    return await svc.preflight(scene_id)
 
 
 @router.post('/{scene_id}/studio/shots', response_model=StudioState, status_code=201)

@@ -179,7 +179,46 @@ class StudioService(SceneConfigService):
             'highlights': [{col.name:getattr(row,col.name) for col in InteractiveHighlight.__table__.columns if col.name != 'created_at'} for row in highlights]}
         value['models'] = [{'id':item.id, 'url':item.file_url, 'lod':item.lod_level,
             'format':item.format, 'size':item.file_size_bytes} for item in await self.assets(scene.id)]
+        heritage = await self.db.get(Heritage, scene.heritage_id)
+        value['shared_models'] = [heritage.exterior_model_url, heritage.interior_model_url]
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    async def preflight(self, scene_id):
+        from apps.backend.core.assets import asset_policy
+        from apps.backend.schemas.studio_playback import StudioCamera, Environment, Explore
+        from pydantic import ValidationError
+        state = await self.state(scene_id)
+        scene = await self.locate(scene_id)
+        heritage = await self.db.get(Heritage, scene.heritage_id)
+        policy = asset_policy()
+        path_urls = {scene.camera_path_url, policy.resolve(scene.camera_path_url)}
+        model = next((policy.resolve(row.file_url) for row in await self.assets(scene_id)
+            if row.format == 'glb' and row.file_url not in path_urls and policy.resolve(row.file_url)), None)
+        source = 'scene' if model else 'missing'
+        if not model and scene.use_interior_model:
+            model = policy.resolve(heritage.interior_model_url)
+            if model: source = 'interior'
+        if not model:
+            model = policy.resolve(heritage.exterior_model_url)
+            if model: source = 'exterior'
+        issues = []
+        def issue(field, code, message):
+            issues.append(dict(field=field, code=code, message=message))
+        if not model:
+            issue('model', 'model_missing', 'Chọn model từ R2 hoặc tải GLB đầu tiên để mở trình xem.')
+        if not scene.title or not scene.title.strip():
+            issue('story', 'title_missing', 'Nhập tên phân cảnh trong Câu chuyện.')
+        for field, schema, value, label in [('camera', StudioCamera, state['camera'], 'camera'),
+            ('environment', Environment, state['environment'], 'môi trường'), ('explore', Explore, state['exploreArea'], 'vùng khám phá')]:
+            try:
+                parsed = schema.model_validate(value)
+                if field == 'camera' and parsed.mode == 'ab' and (
+                    parsed.start_pos == parsed.start_target or parsed.end_pos == parsed.end_target):
+                    raise ValueError('Capture camera poses.')
+            except (ValidationError, ValueError):
+                issue(field, field + '_invalid', f'Kiểm tra cấu hình {label} trước khi preview.')
+        return dict(scene_id=scene_id, signature=state['signature'], ready=not issues,
+            model_source=source, model_url=model, issues=issues)
 
     async def attach_r2_model(self, scene_id, data, store):
         from fastapi import HTTPException

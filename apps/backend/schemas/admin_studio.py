@@ -106,6 +106,21 @@ class StudioUploadAttach(StudioModelReset):
     purpose: Literal['world', 'camera_path'] = 'world'
 
 
+class StudioCheckIssue(BaseModel):
+    field: Literal['model', 'camera', 'story', 'environment', 'explore']
+    code: str
+    message: str
+
+
+class StudioPreflight(BaseModel):
+    scene_id: int
+    signature: str
+    ready: bool
+    model_source: Literal['scene', 'interior', 'exterior', 'missing']
+    model_url: str | None
+    issues: list[StudioCheckIssue]
+
+
 class StudioAssetFolder(BaseModel):
     name: str
     prefix: str
