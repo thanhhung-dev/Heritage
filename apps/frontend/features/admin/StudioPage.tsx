@@ -8,7 +8,7 @@ import { listTourScenes, loadStudioSceneBundle, saveStudioSceneBundle,
 import AudioPanel from './AudioPanel';
 import HotspotPanel from './HotspotPanel';
 import { uploadHeritageAsset } from './heritages/asset-client';
-import { adminApi, AdminApiError, jsonBody } from './api';
+import { AdminApiError } from './api';
 import DraftPreviewPanel from './studio/DraftPreviewPanel';
 import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspector';
 import StudioCameraPanel from './studio/StudioCameraPanel';
@@ -26,7 +26,8 @@ import StudioStoryboardPanel from './studio/StudioStoryboardPanel';
 import StudioShotDialog from './studio/StudioShotDialog';
 import { moveStudioStoryScene } from './studio/studio-story';
 import { heritageAdminClient } from './heritages/client';
-import type { StudioStoryboard, StudioStoryScene } from '@/types/studio';
+import type { StudioStoryboard, StudioStoryScene, StudioModelPurpose } from '@/types/studio';
+import StudioAssetsPanel from './studio/StudioAssetsPanel';
 import { StudioHistory } from './studio/studio-history';
 
 interface StudioDraftState { bundle: StudioSceneBundle; scene: TourSceneItem }
@@ -70,9 +71,10 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
   const [activeKeyframe, setActiveKeyframe] = useState<string>();
   const [modelOpen, setModelOpen] = useState(false);
+  const [modelPurpose, setModelPurpose] = useState<StudioModelPurpose>('world');
+  const [pendingUpload, setPendingUpload] = useState<{ id: string; name: string; purpose: StudioModelPurpose }>();
   const [shotOpen, setShotOpen] = useState(false);
   const [modelReady, setModelReady] = useState(false);
-  const [previewVersion, setPreviewVersion] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
   const savedDraft = useRef<StudioDraftState | null>(null);
   const history = useRef(new StudioHistory<StudioDraftState>());
@@ -194,21 +196,31 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         : error instanceof Error ? error.message : 'Không lưu được. Các thay đổi vẫn được giữ trong editor.');
     } finally { if (mounted.current) setSaving(false); }
   }
-  async function uploadModel(file: File) {
-    if (!file.name.toLowerCase().endsWith('.glb')) { setSaveError(true); setMessage('Studio này hiển thị model GLB. Chọn file .glb hoàn chỉnh.'); return; }
-    if (dirty || busy) { setSaveError(true); setMessage('Lưu thay đổi phân cảnh trước khi tải model.'); return; }
+  async function attachUploaded(receipt: { id: string; name: string; purpose: StudioModelPurpose }, signal?: AbortSignal) {
+    if (!bundle?.studio_signature) throw Error('Tải lại phân cảnh để có phiên bản mới nhất.');
+    await studioClient.attachUpload(sceneId, bundle.studio_signature, receipt.id, receipt.purpose, signal);
+    if (mounted.current && !signal?.aborted) { setPendingUpload(undefined); setLoadVersion(value => value + 1); }
+  }
+  async function retryUpload() {
+    if (!pendingUpload || busy || dirty) return;
+    setAssetBusy(true); setSaveError(false);
+    try { await attachUploaded(pendingUpload); }
+    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không gán được model.'); } }
+    finally { if (mounted.current) setAssetBusy(false); }
+  }
+  async function uploadModel(file: File, purpose: StudioModelPurpose = 'world') {
+    if (!file.name.toLowerCase().endsWith('.glb') || !file.size || file.size > 512 * 1024**2) {
+      setSaveError(true); setMessage('Chọn GLB hoàn chỉnh, lớn hơn 0 B và không quá 512 MiB.'); return;
+    }
+    if (dirty || busy || pendingUpload) { setSaveError(true); setMessage('Lưu thay đổi hoặc hoàn tất gán file trước khi tải model mới.'); return; }
     uploader.current?.abort();
     const controller = new AbortController(); uploader.current = controller;
     setAssetBusy(true); setSaveError(false);
     try {
-      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Đang tải model: ${percent}%`); });
-      await adminApi(`/scenes/${sceneId}/model-assets`, { method: 'POST', ...jsonBody({ upload_id: uploaded.upload_id }), signal: controller.signal });
-      const loaded = await loadStudioSceneBundle(sceneId);
-      if (!controller.signal.aborted && mounted.current) {
-        setBundle(loaded.bundle); savedBundle.current = structuredClone(loaded.bundle);
-        setPreviewVersion(version => version + 1);
-        setMessage('Đã đăng ký model. File camera path cần có camera và animation GLB.');
-      }
+      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Đang tải ${file.name}: ${percent}%`); });
+      const receipt = { id: uploaded.upload_id, name: file.name, purpose };
+      if (mounted.current) { setPendingUpload(receipt); setMessage('Đã tải lên R2. Đang kiểm tra và gán vào phân cảnh…'); }
+      await attachUploaded(receipt, controller.signal);
     } catch (error) {
       if (!controller.signal.aborted && mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Tải model thất bại.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
@@ -254,7 +266,6 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story';
   const cameraIssues = studioDraftIssues(bundle, scene.camera_path_url);
   const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
-  const filename = (url: string | null | undefined) => url?.split('/').pop() || 'Chưa gán model';
 
   return <div className={styles['studio']}>
     <header className={styles['topbar']}>
@@ -283,27 +294,13 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           onAdd={() => setShotOpen(true)}
           onOrder={reorderStory}
           onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Đổi phân cảnh và bỏ thay đổi chưa lưu?'))) router.push(`/admin/studio/${id}`); }} />
-        <div className={styles['tree-heading']}><span>TÀI NGUYÊN 3D</span></div>
-        {[{ label: 'Exterior · Ngoại thất', url: heritage.exterior_model_url }, { label: 'Interior · Nội thất', url: heritage.interior_model_url }].map(asset => <div key={asset.label} className={styles['asset-card']}>
-          <strong className={styles['asset-card-title']}>{asset.label}</strong><span className={styles['asset-card-file']} title={asset.url ?? undefined}>{filename(asset.url)}</span>
-          <span className={styles['asset-card-meta']}>{asset.url ? 'Đã gán tài nguyên' : 'Gán trong thông tin di sản'}</span></div>)}
-        <div className={styles['asset-card']}><strong className={styles['asset-card-title']}>Camera Path · GLB</strong>
-          <select aria-label="Registered GLB camera path" className={styles['select']} disabled={busy} value={scene.camera_path_url ?? ''} onChange={event => {
-            setScene({ ...scene, camera_path_url: event.target.value || null });
-            update({ camera: { ...bundle.camera, mode: event.target.value ? 'path' : 'ab' } });
-          }}><option value="">Dùng góc camera A → B</option>{bundle.models?.filter(model => model.format === 'glb').map(model => <option key={model.id} value={model.file_url}>{filename(model.file_url)}</option>)}</select>
-          <p className={styles['editor-note']}>GLB camera path phải chứa camera và animation.</p></div>
-        <div className={styles['asset-card']}><strong className={styles['asset-card-title']}>Model phân cảnh</strong>
-          {bundle.models?.length ? bundle.models.map(model => <span className={styles['asset-card-file']} key={model.id} title={model.file_url}>{filename(model.file_url)}</span>) : <span className={styles['asset-card-meta']}>Chưa có model riêng</span>}
-          <button type="button" className={styles['btn']} disabled={busy || dirty} onClick={() => setModelOpen(true)}>Chọn model từ R2</button>
-          {bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url) && <button type="button" className={styles['btn']} disabled={busy || dirty}
-            onClick={() => void inheritModel()}>Dùng model chung của tour</button>}
-          <label className={styles['upload-label']}>+ Tải model GLB<input aria-label="Tải model phân cảnh" type="file" accept=".glb" disabled={busy || dirty}
-            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadModel(file); }} /></label>
-          {dirty && <small>Lưu thay đổi trước khi tải model.</small>}</div>
+        <StudioAssetsPanel models={bundle.models} exterior={heritage.exterior_model_url} interior={heritage.interior_model_url} pathUrl={scene.camera_path_url}
+          busy={busy} dirty={dirty} pendingUpload={pendingUpload?.name} onBrowse={purpose => { setModelPurpose(purpose); setModelOpen(true); }}
+          onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onRetry={() => void retryUpload()}
+          onRemovePath={() => { setScene({ ...scene, camera_path_url:null }); update({ camera:{ ...bundle.camera, mode:'ab' } }); }} />
         <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
       </aside>
-      <StudioViewport ref={viewport} sceneId={sceneId} revision={`${bundle.studio_signature ?? ''}:${previewVersion}`} camera={bundle.camera} pathUrl={scene.camera_path_url}
+      <StudioViewport ref={viewport} sceneId={sceneId} revision={bundle.studio_signature} camera={bundle.camera} pathUrl={scene.camera_path_url}
         selectedKeyframeId={activeKeyframe}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} useInterior={bundle.narrative?.use_interior_model} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
@@ -325,7 +322,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Tải lại phụ đề</button></section>
         : <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
-    <StudioModelPicker sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
+    <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />
     {bundle.narrative && <StudioShotDialog sceneId={sceneId} signature={bundle.studio_signature ?? ''} source={bundle.narrative} open={shotOpen} close={() => setShotOpen(false)}
       onBusyChange={setAssetBusy} created={id => router.push(`/admin/studio/${id}`)} />}
