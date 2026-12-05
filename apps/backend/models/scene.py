@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Text, UniqueConstraint, false, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -10,6 +10,10 @@ from apps.backend.db.base import Base
 
 class Scene(Base):
     __tablename__ = "scene"
+    __table_args__ = (
+        UniqueConstraint("heritage_id", "sequence", name="uq_scene_heritage_sequence"),
+        CheckConstraint("sequence >= -1", name="chk_scene_sequence"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
@@ -63,11 +67,33 @@ class Scene(Base):
         nullable=True,
     )
 
+    # GLB CHỈ chứa camera + animation clip (không mesh) — xem
+    # `apps/frontend/features/tour/three/camera-path.ts`. Có cột này thì quỹ đạo
+    # camera của cảnh do clip quyết định, seek theo thời gian audio.
+    camera_path_url: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     instant_move: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
         default=False,
     )
+
+    use_ambient_audio_alt: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    use_interior_model: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

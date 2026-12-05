@@ -2,17 +2,19 @@
 import asyncio
 import io
 import os
-import tempfile
+import secrets
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from anyio import CancelScope
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, close_all_sessions, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.pool import StaticPool
 
 
 class MemoryS3:
@@ -30,7 +32,10 @@ class MemoryS3:
                 'ETag': obj['etag'], 'LastModified': datetime.now(timezone.utc)}
 
     def get_object(self, Bucket, Key, **kwargs):
-        return {'Body': io.BytesIO(self.objects[Key]['body'][:4096])}
+        obj = self.objects[Key]
+        if kwargs.get('IfMatch') and kwargs['IfMatch'] != obj['etag']:
+            raise ClientError({'Error': {'Code': 'PreconditionFailed'}}, 'GetObject')
+        return {'Body': io.BytesIO(obj['body'][:4096] if kwargs.get('Range') else obj['body'])}
 
     def copy_object(self, Bucket, Key, CopySource, CopySourceIfMatch):
         source = self.objects[CopySource['Key']]
@@ -85,23 +90,40 @@ class AdminKnowledgeTests(unittest.TestCase):
         from apps.backend.api import admin_knowledge as api
         from apps.backend.models.knowledge import KnowledgeDocument, KnowledgeUpload
         from apps.backend.core.r2 import R2Storage
+        from apps.backend.core.security import create_access_token, get_auth_db
+        from apps.backend.models.revoked_token import RevokedToken
         self.api = api
         self.env = self.enterContext(patch.dict(os.environ, {
             'APP_ENVIRONMENT': 'local', 'R2_KNOWLEDGE_PREFIX': 'knowledge/',
             'R2_UPLOAD_MAX_BYTES': '100', 'CORS_ORIGINS': '',
+            'JWT_SECRET_KEY': secrets.token_urlsafe(48), 'JWT_ISSUER': '', 'JWT_AUDIENCE': '',
         }))
-        self.temp = self.enterContext(tempfile.TemporaryDirectory())
-        self.engine = create_async_engine(f'sqlite+aiosqlite:///{Path(self.temp) / "test.db"}')
+        # One isolated in-memory database per test, shared with TestClient's loop.
+        self.engine = create_async_engine('sqlite+aiosqlite://', poolclass=StaticPool)
+        self.addCleanup(lambda: asyncio.run(self.engine.dispose()))
         async def create():
             async with self.engine.begin() as conn:
                 await conn.run_sync(lambda c: KnowledgeDocument.metadata.create_all(
                     c, tables=[KnowledgeDocument.__table__, KnowledgeUpload.__table__]))
+                await conn.run_sync(lambda c: RevokedToken.__table__.create(c))
+                await conn.execute(text('CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT)'))
+                await conn.execute(text('CREATE TABLE account (id INTEGER PRIMARY KEY, email TEXT, '
+                    'username TEXT, password_hash TEXT, is_active BOOLEAN, locked_until TIMESTAMP, role_id INTEGER, '
+                    'token_version INTEGER NOT NULL DEFAULT 0)'))
+                await conn.execute(text("INSERT INTO roles VALUES (2, 'ADMIN')"))
+                await conn.execute(text("INSERT INTO account VALUES (1, 'admin@example.com', 'admin', '', 1, NULL, 2, 0)"))
         asyncio.run(create())
         factory = async_sessionmaker(self.engine, expire_on_commit=False)
         self.factory = factory
         async def database():
-            async with factory() as session:
+            session = factory()
+            try:
                 yield session
+            finally:
+                # HTTP error handling can cancel dependency teardown. Wait for
+                # SQLite to close before the TestClient stops its event loop.
+                with CancelScope(shield=True):
+                    await session.close()
         self.s3 = MemoryS3()
         self.storage = R2Storage(client=self.s3, bucket='test-bucket')
         self.passages = MemoryPassages()
@@ -110,9 +132,13 @@ class AdminKnowledgeTests(unittest.TestCase):
         app.include_router(api.router, prefix='/api')
         app.dependency_overrides[api.get_storage] = lambda: self.storage
         app.dependency_overrides[api.get_db] = database
+        app.dependency_overrides[get_auth_db] = database
         self.client = self.enterContext(TestClient(app, base_url='http://127.0.0.1:8000',
                                                   client=('127.0.0.1', 50000)))
-        self.addCleanup(lambda: asyncio.run(self.engine.dispose()))
+        # Release any request session before TestClient shuts down its event loop.
+        # Windows cannot remove a SQLite file while aiosqlite still owns its handle.
+        self.addCleanup(lambda: self.client.portal.call(close_all_sessions))
+        self.client.headers['Authorization'] = 'Bearer ' + create_access_token({'sub': '1', 'role': 'admin'})
 
     def upload(self, *, document_id=None, text=b'Thien Mu nam 1601.', parent='knowledge/hue/'):
         payload = {'parent_prefix': parent, 'filename': 'lich-su.txt',
@@ -188,14 +214,14 @@ class AdminKnowledgeTests(unittest.TestCase):
         self.assertEqual(self.client.patch(f'/api/admin/documents/{doc["id"]}', json={
             'source_url': 'https://example.org/?token=secret'}).status_code, 422)
 
-    def test_local_only_and_browser_origin_guard(self):
+    def test_deployed_admin_access_preserves_browser_origin_guard(self):
         with patch.dict(os.environ, {'APP_ENVIRONMENT': 'production'}):
-            self.assertEqual(self.client.get('/api/admin/storage/entries').status_code, 403)
+            self.assertEqual(self.client.get('/api/admin/storage/entries').status_code, 200)
         self.assertEqual(self.client.post('/api/admin/storage/folders',
             headers={'Origin': 'https://evil.example'}, json={
                 'parent_prefix': 'knowledge/', 'name': 'bad'}).status_code, 403)
         self.assertEqual(self.client.get('/api/admin/storage/entries',
-            headers={'Host': 'evil.example'}).status_code, 403)
+            headers={'Host': 'dev-api.worldheritagea.tech'}).status_code, 200)
         self.assertEqual(self.client.get('/api/admin/storage/entries',
             headers={'Origin': 'http://127.0.0.1:8000'}).status_code, 200)
 
@@ -302,6 +328,60 @@ class AdminKnowledgeTests(unittest.TestCase):
         r = self.client.patch('/api/admin/storage/folders', json={'prefix': 'knowledge/empty/', 'name': 'new'})
         self.assertEqual(r.status_code, 409)
         self.assertIn('knowledge/empty/deep/file.txt', self.s3.objects)
+
+    def test_registered_content_editor_creates_revision_and_preserves_original(self):
+        uid = self.upload()
+        doc = self.client.post(f'/api/admin/uploads/{uid}/complete').json()
+        path = f'/api/admin/documents/{doc["id"]}/content'
+        original = self.client.get(path)
+        self.assertEqual(original.status_code, 200, original.text)
+        self.assertEqual(original.json()['content'], 'Thien Mu nam 1601.')
+        content = '  Di sản Việt Nam\n\n'
+        update = {'content': content, 'expected_revision': doc['revision'], 'expected_etag': doc['etag']}
+        saved = self.client.put(path, json=update)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        result = saved.json()
+        self.assertEqual(result['revision'], doc['revision'] + 1)
+        self.assertNotEqual(result['object_key'], doc['object_key'])
+        self.assertEqual(result['status'], 'uploaded')
+        self.assertEqual(self.s3.objects[doc['object_key']]['body'], b'Thien Mu nam 1601.')
+        self.assertEqual(self.client.get(path).json()['content'], content)
+        self.assertEqual(self.client.put(path, json=update).status_code, 409)
+        self.assertEqual(self.s3.objects[result['object_key']]['body'], content.encode())
+
+    def test_registered_content_checks_r2_drift_processing_and_utf8_byte_limit(self):
+        uid = self.upload()
+        doc = self.client.post(f'/api/admin/uploads/{uid}/complete').json()
+        path = f'/api/admin/documents/{doc["id"]}/content'
+        update = {'content': 'Updated', 'expected_revision': doc['revision'], 'expected_etag': doc['etag']}
+        self.s3.objects[doc['object_key']]['etag'] = '"external-change"'
+        self.assertEqual(self.client.get(path).status_code, 409)
+        self.assertEqual(self.client.put(path, json=update).status_code, 409)
+        self.s3.objects[doc['object_key']]['etag'] = doc['etag']
+        self.assertEqual(self.client.put(path, json={**update, 'content': 'ế' * 50000}).status_code, 422)
+        self.assertEqual(self.client.put(path, json={**update, 'content': 'bad\x00text'}).status_code, 422)
+        from apps.backend.models.knowledge import KnowledgeDocument
+        async def processing():
+            async with self.factory() as session:
+                row = await session.get(KnowledgeDocument, doc['id'])
+                row.status = 'processing'
+                await session.commit()
+        asyncio.run(processing())
+        self.assertEqual(self.client.put(path, json=update).status_code, 409)
+
+    def test_authenticated_upload_proxy_checks_size_type_expiry_and_completed_session(self):
+        ticket = self.client.post('/api/admin/uploads', json={'parent_prefix': 'knowledge/hue/',
+            'filename': 'replacement.json', 'content_type': 'application/json', 'size_bytes': 7}).json()
+        self.assertTrue(ticket['object_key'].endswith('-replacement.json'))
+        path = f'/api/admin/uploads/{ticket["upload_id"]}/content'
+        self.assertEqual(self.client.put(path, content=b'{"a":1}', headers={'Content-Type': 'text/plain'}).status_code, 422)
+        self.assertEqual(self.client.put(path, content=b'{"a":123}', headers={'Content-Type': 'application/json'}).status_code, 413)
+        self.assertEqual(self.client.put(path, content=b'{"a":1}', headers={'Content-Type': 'application/json'}).status_code, 204)
+        complete = self.client.post(f'/api/admin/uploads/{ticket["upload_id"]}/complete')
+        self.assertEqual(complete.status_code, 200, complete.text)
+        self.assertEqual(complete.json()['object_key'], ticket['object_key'])
+        self.assertEqual(self.client.put(path, content=b'{"b":2}', headers={'Content-Type': 'application/json'}).status_code, 409)
+        self.assertEqual(self.client.get(f'/api/admin/documents/{complete.json()["id"]}/content').json()['content'], '{"a":1}')
 
     def test_pdf_content_and_missing_objects_are_checked_before_complete(self):
         r = self.client.post('/api/admin/uploads', json={'parent_prefix': 'knowledge/',

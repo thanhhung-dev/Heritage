@@ -28,10 +28,16 @@ class LoginRequest(BaseModel):
     password: str = Field(..., description="Password")
 
 
+class AdminLoginRequest(LoginRequest):
+    """Admin sign-in uses the existing email/password contract."""
+
+    password: str = Field(..., min_length=1, description="Account password")
+
+
 class UserResponse(BaseModel):
     """User information in responses."""
     
-    account_id: str = Field(..., description="Account UUID")
+    account_id: str = Field(..., description="Account ID as a string")
     email: str = Field(..., description="Email address")
     username: str = Field(..., description="Username")
     role: str = Field(default="user", description="User role")
@@ -100,3 +106,10 @@ class ResetPasswordRequest(BaseModel):
             raise ValueError("Password must include uppercase, lowercase, number, and special characters")
         
         return v
+
+
+class SetupPasswordRequest(BaseModel):
+    """Request schema for completing invited member account password setup."""
+
+    token: str = Field(..., min_length=16, max_length=512, description="Single-use setup token")
+    new_password: str = Field(..., min_length=12, max_length=1024, description="New password (minimum 12 characters)")

@@ -1,0 +1,351 @@
+name: heritagegraph
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-heritagegraph}
+      POSTGRES_USER: ${POSTGRES_USER:-heritagegraph}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - heritage-network
+  cloudbeaver:
+    image: dbeaver/cloudbeaver:latest
+    container_name: heritage-cloudbeaver
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8978:8978"
+    volumes:
+      - cloudbeaver_data:/opt/cloudbeaver/workspace
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - heritage-network
+  opensearch:
+    image: opensearchproject/opensearch:3.3.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+    ports:
+      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    mem_limit: 2g
+    cpus: 2
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+    networks:
+      - heritage-network
+
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    ports:
+      - "${LLAMA_PORT:-8080}:8080"
+    volumes:
+      - ./models/Qwen3-4B-Q4_K_M.gguf:/models/qwen3-4b-q4_k_m.gguf:ro
+    command:
+    - --model
+    - /models/qwen3-4b-q4_k_m.gguf
+    - --host
+    - 0.0.0.0
+    - --port
+    - "8080"
+    - --ctx-size
+    - "4096"
+    - --n-gpu-layers
+    - "99"
+    - --cache-type-k
+    - q8_0
+    - --cache-type-v
+    - q8_0
+    - --flash-attn
+    - "on"
+    - -np
+    - "1"
+    - --slot-prompt-similarity
+    - "0.5"
+    networks:
+      - heritage-network
+    # Listen chỉ mở sau khi model load xong. GET /health bị xếp hàng sau generate
+    # (1 slot, >5s) nên probe HTTP làm container unhealthy dù server đã sẵn sàng.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 40s
+
+
+  redis:
+    image: docker.io/redis:7
+    container_name: heritage-redis
+    restart: unless-stopped
+    mem_limit: 160m
+    cpus: 0.5
+    networks:
+      - heritage-network
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-heritage-dev-password}
+    # Không đưa mật khẩu vào argv. volatile-lru chỉ loại snapshot có TTL, không loại hàng đợi.
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - 'umask 077; printf "requirepass %s\nmaxmemory 128mb\nmaxmemory-policy volatile-lru\nappendonly yes\n" "$$REDIS_PASSWORD" > /tmp/redis.conf; exec redis-server /tmp/redis.conf'
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: heritage-backend:local
+    container_name: heritage-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      LLAMA_SERVER_URL: ${LLAMA_SERVER_URL_DOCKER:-http://llm:8080}
+      OPENSEARCH_URL: ${OPENSEARCH_URL_DOCKER:-http://opensearch:9200}
+      HEALTHCHECK_SKIP_MODEL: ${HEALTHCHECK_SKIP_MODEL:-0}
+      PASSAGE_RERANK_ENABLED: ${PASSAGE_RERANK_ENABLED:-true}
+      PASSAGE_RERANK_CANDIDATES: ${PASSAGE_RERANK_CANDIDATES:-10}
+      PASSAGE_RERANK_FILTER_SIMILARITY: ${PASSAGE_RERANK_FILTER_SIMILARITY:-false}
+      PASSAGE_RERANK_BATCH_SIZE: ${PASSAGE_RERANK_BATCH_SIZE:-4}
+      PASSAGE_RERANK_MAX_LENGTH: ${PASSAGE_RERANK_MAX_LENGTH:-256}
+      PASSAGE_RERANK_DEVICE: ${PASSAGE_RERANK_DEVICE:-cpu}
+      PASSAGE_RERANK_CACHE_DIR: /opt/models/reranker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-heritagegraph}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-heritagegraph}
+      DB_HOST: db
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-heritage-dev-password}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - reranker_cache:/opt/models/reranker
+    depends_on:
+      llm:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    networks:
+      - heritage-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 240s
+
+  reranker-prepare:
+    profiles: ["model-setup"]
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: heritage-backend:local
+    command: ["python", "-m", "apps.backend.ai.providers.reranker", "prepare"]
+    environment:
+      PASSAGE_RERANK_CACHE_DIR: /opt/models/reranker
+      PASSAGE_RERANK_DEVICE: cpu
+      PASSAGE_RERANK_BATCH_SIZE: ${PASSAGE_RERANK_BATCH_SIZE:-4}
+      PASSAGE_RERANK_MAX_LENGTH: ${PASSAGE_RERANK_MAX_LENGTH:-256}
+    volumes:
+      - reranker_cache:/opt/models/reranker
+    networks:
+      - heritage-network
+
+  context-worker:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: heritage-backend:local
+    container_name: heritage-context-worker
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.5
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-heritagegraph}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-heritagegraph}
+      DB_HOST: db
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-heritage-dev-password}
+    command: ["python", "-m", "apps.backend.workers.context"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - heritage-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,redis; c=redis.Redis(host=os.environ['REDIS_HOST'], port=int(os.environ['REDIS_PORT']), password=os.environ.get('REDIS_PASSWORD') or None, socket_connect_timeout=1, socket_timeout=1); raise SystemExit(0 if c.get('heritage:ai:context:worker') else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: heritage-prometheus
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - heritage-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  loki:
+    image: grafana/loki:3.6.23
+    container_name: heritage-loki
+    restart: unless-stopped
+    user: "0:0"
+    mem_limit: 512m
+    cpus: 0.5
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+    networks:
+      - heritage-network
+    hostname: loki
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: heritage-alloy
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.25
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    networks:
+      - heritage-network
+
+  grafana:
+    image: grafana/grafana:11.6.16
+    container_name: heritage-grafana
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+    networks:
+      - heritage-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+
+networks:
+  heritage-network:
+    driver: bridge
+
+volumes:
+  reranker_cache:
+  cloudbeaver_data:
+  postgres_data:
+  opensearch_data:
+  prometheus_data:
+  loki_data:
+  alloy_data:
+  grafana_data:
+  redis_data:

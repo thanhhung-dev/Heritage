@@ -18,16 +18,22 @@ from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from apps.backend.api.heritage import get_service
-from apps.backend.app import app
+from apps.backend.api.heritage import get_service, router
 from apps.backend.core.assets import AssetUrlPolicy, configure_asset_policy
 from apps.backend.core.config import (
     ConfigurationError,
     cors_origins,
     validate_startup_config,
 )
+
+
+# Exercise the public router without importing unrelated auth/AI dependencies
+# or invoking the production application's startup/database lifecycle.
+app = FastAPI()
+app.include_router(router, prefix="/api")
 
 
 VALID_ENV = {
@@ -64,6 +70,8 @@ def make_heritage(**overrides: Any) -> SimpleNamespace:
         "display_map": True,
         "splash_image_url": None,
         "card_image_url": None,
+        "exterior_model_url": None,
+        "interior_model_url": None,
         "language1": SimpleNamespace(code="vi", name="Vietnamese"),
         "language2": None,
     }
@@ -91,10 +99,12 @@ def make_scene(**overrides: Any) -> SimpleNamespace:
         "title": "Tam Quan",
         "description": "Cổng tam quan",
         "camera_node_name": None,
+        "camera_path_url": None,
         "cam_start_pos": [0.0, 1.5, 6.0],
         "cam_start_target": [0.0, 1.0, 0.0],
         "cam_zoom_pos": None,
         "cam_zoom_target": None,
+        "camera_path_url": None,
         "instant_move": False,
         "sky_preset": None,
         "model_assets": [],
@@ -267,6 +277,72 @@ class HeritageApiTestBase(unittest.TestCase):
 # ── Homepage: GET /api/heritages ─────────────────────────────────────────────
 
 class HomepageTests(HeritageApiTestBase):
+    def test_metaverse_config_is_independent_and_resolves_media(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        for slug, x in [("room-one", 2), ("room-two", 20)]:
+            config = {
+                "spawn": {"position": [x, 1.8, 3], "target": [x, 1.8, 2]},
+                "highlights": [{
+                    "id": 1, "popup_title": slug, "sort_order": 0,
+                    "lens_pos": [x, 1, 0], "media_url": "media/exhibit.jpg",
+                    "audio_url": "media/exhibit.mp3", "media_type": "image",
+                }],
+            }
+            with self.subTest(slug=slug):
+                self._install_service([make_row(make_heritage(
+                    slug=slug, experience_type="metaverse", metaverse_config=config,
+                ), scenes=[])])
+                response = self.client.get(f"/api/heritages/{slug}/tour")
+                self.assertEqual(response.status_code, 200)
+                actual = response.json()["payload"]["heritage"]["metaverse_config"]
+                self.assertEqual(actual["spawn"]["position"], [x, 1.8, 3])
+                self.assertEqual(actual["highlights"][0]["lens_pos"], [x, 1, 0])
+                self.assertEqual(actual["highlights"][0]["popup_title"], slug)
+                self.assertEqual(actual["highlights"][0]["media_url"], "https://assets.heritage.vn/media/exhibit.jpg")
+                self.assertEqual(actual["highlights"][0]["audio_url"], "https://assets.heritage.vn/media/exhibit.mp3")
+
+    def test_existing_heritage_defaults_to_story(self) -> None:
+        self._install_service([make_row(make_heritage(), scenes=[])])
+        response = self.client.get("/api/heritages")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["experience_type"], "story")
+
+    def test_metaverse_without_scenes_keeps_its_type(self) -> None:
+        heritage = make_heritage(experience_type="metaverse")
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["payload"]["heritage"]["experience_type"], "metaverse")
+        self.assertEqual(body["payload"]["scenes"], [])
+        self.assertIsNone(body["modelUrl"])
+        self.assertIsNone(body["payload"]["heritage"]["metaverse_model_url"])
+        self.assertIsNone(body["payload"]["heritage"]["metaverse_config"])
+
+    def test_metaverse_uses_its_own_model_url(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        heritage = make_heritage(
+            experience_type="metaverse",
+            metaverse_model_url="models/hue-cuisine.glb",
+            exterior_model_url="models/story.glb",
+        )
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        expected = "https://assets.heritage.vn/models/hue-cuisine.glb"
+        self.assertEqual(body["modelUrl"], expected)
+        self.assertEqual(body["payload"]["heritage"]["metaverse_model_url"], expected)
+
+    def test_metaverse_does_not_fall_back_to_story_model(self) -> None:
+        heritage = make_heritage(
+            experience_type="metaverse", exterior_model_url="models/story.glb",
+        )
+        self._install_service([make_row(heritage, scenes=[])])
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["modelUrl"])
+
     def test_homepage_lists_published_heritages(self) -> None:
         heritage = make_heritage(card_image_url="https://cdn.example.com/card.jpg")
         voice = make_voice(headshot_url="https://cdn.example.com/voice.jpg")
@@ -381,6 +457,14 @@ class ScenePayloadTests(HeritageApiTestBase):
         heritage = heritage if heritage is not None else make_heritage()
         scene = scene if scene is not None else make_scene()
         self._install_service([make_row(heritage, [scene])])
+
+    def test_camera_path_preserves_the_existing_viewer_contract(self) -> None:
+        configure_asset_policy("https://cdn.example.com")
+        self._install_scene_row(make_scene(camera_path_url="models/camera.glb"))
+        response = self.client.get("/api/heritages/chua-thien-mu")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["scenes"][0]["camera"]["path_url"],
+                         "https://cdn.example.com/models/camera.glb")
 
     def test_scene_carries_full_payload(self) -> None:
         scene = make_scene(
@@ -595,6 +679,274 @@ class AssetUrlPolicyApiTests(HeritageApiTestBase):
             heritage["splash_image_url"],
             "https://assets.heritage.vn/heritage/splash.jpg",
         )
+
+
+# ── Tour playback: GET /api/heritages/{slug}/tour ───────────────────────────
+
+class TourContentTests(HeritageApiTestBase):
+    """`playback` mirrors the Tapestry `tour.json` fixture the player consumes."""
+
+    def _rows(self):
+        overview = make_scene(
+            id=99,
+            sequence=-1,
+            title="Chùa Thiên Mụ",
+            model_assets=[
+                make_model_asset(
+                    id=101, file_url="https://cdn.example.com/tour/thien-mu.glb"
+                )
+            ],
+            voice_clips=[
+                make_voice_clip(
+                    id=201, audio_url="https://cdn.example.com/audio/overview.mp3"
+                )
+            ],
+        )
+        scenes = [
+            make_scene(
+                id=10,
+                sequence=0,
+                title="Tam Quan",
+                voice_clips=[
+                    make_voice_clip(
+                        id=203,
+                        audio_url="https://cdn.example.com/audio/s1-late.mp3",
+                        sort_order=1,
+                    ),
+                    make_voice_clip(
+                        id=202,
+                        audio_url="https://cdn.example.com/audio/s1.mp3",
+                        sort_order=0,
+                    ),
+                ],
+                scene_highlights=[
+                    make_scene_highlight(
+                        id=600,
+                        model_url="https://cdn.example.com/highlights/bell.glb",
+                    )
+                ],
+            ),
+            make_scene(id=11, sequence=1, title="Tháp Phước Duyên", voice_clips=[]),
+        ]
+        return [make_row(make_heritage(), scenes, overview=overview)]
+
+    def test_tour_returns_model_url_and_playback_per_scene(self) -> None:
+        self._install_service(self._rows())
+
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+
+        self.assertEqual(
+            body["modelUrl"], "https://cdn.example.com/tour/thien-mu.glb"
+        )
+        self.assertEqual(body["payload"]["heritage"]["slug"], "chua-thien-mu")
+
+        # s0 = overview, s1..sN = scenes theo index.
+        self.assertEqual(sorted(body["playback"]), ["s0", "s1", "s2"])
+        self.assertEqual(
+            body["playback"]["s0"]["narrationUrl"],
+            "https://cdn.example.com/audio/overview.mp3",
+        )
+        # Voice clip sort_order 0 là narration chính, không phải clip thêm sau.
+        self.assertEqual(
+            body["playback"]["s1"]["narrationUrl"],
+            "https://cdn.example.com/audio/s1.mp3",
+        )
+        self.assertIsNone(body["playback"]["s1"]["captionsUrl"])
+
+        highlight = body["playback"]["s1"]["timedHighlights"][0]
+        self.assertEqual(highlight["id"], 600)
+        self.assertEqual(highlight["startSeconds"], 0.0)
+        self.assertIsNone(highlight["endSeconds"])
+
+        # Scene không có audio vẫn có entry, narrationUrl null.
+        self.assertIn("s2", body["playback"])
+        self.assertIsNone(body["playback"]["s2"]["narrationUrl"])
+        self.assertEqual(body["playback"]["s2"]["timedHighlights"], [])
+
+    def test_exterior_model_url_is_the_default_world(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        heritage = make_heritage(
+            exterior_model_url="models/outside.glb",
+            interior_model_url="models/inside.glb",
+        )
+        overview = make_scene(id=99, sequence=-1, use_interior_model=False)
+        inside = make_scene(id=11, sequence=1, title="Trong", use_interior_model=True)
+        self._install_service([make_row(heritage, [inside], overview=overview)])
+
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["modelUrl"], "https://assets.heritage.vn/models/outside.glb")
+        self.assertEqual(
+            body["payload"]["heritage"]["interior_model_url"],
+            "https://assets.heritage.vn/models/inside.glb",
+        )
+        self.assertFalse(body["payload"]["overview"]["use_interior_model"])
+        self.assertTrue(body["payload"]["scenes"][0]["use_interior_model"])
+
+
+    def test_tour_playback_preserves_scene_slugs_when_sequences_have_gaps(self) -> None:
+        scenes = [
+            make_scene(
+                id=scene_id,
+                sequence=sequence,
+                camera_path_url=None,
+                voice_clips=[make_voice_clip(audio_url=audio_url)],
+            )
+            for scene_id, sequence, audio_url in [
+                (3, 1, "https://cdn.example.com/audio/dream.mp3"),
+                (506, 2, "https://cdn.example.com/audio/autobiography.mp3"),
+                (508, 4, "https://cdn.example.com/audio/tomb.mp3"),
+            ]
+        ]
+        overview = make_scene(id=1, sequence=-1, camera_path_url=None)
+        self._install_service([make_row(make_heritage(), scenes, overview=overview)])
+
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(list(body["playback"]), ["s0", "s2", "s3", "s5"])
+        self.assertEqual(body["payload"]["scenes"][1]["id"], 506)
+        self.assertEqual(body["payload"]["scenes"][1]["slug"], "s3")
+        self.assertEqual(
+            body["playback"]["s2"]["narrationUrl"],
+            "https://cdn.example.com/audio/dream.mp3",
+        )
+        self.assertEqual(
+            body["playback"]["s3"]["narrationUrl"],
+            "https://cdn.example.com/audio/autobiography.mp3",
+        )
+        self.assertEqual(
+            body["playback"]["s5"]["narrationUrl"],
+            "https://cdn.example.com/audio/tomb.mp3",
+        )
+
+    def test_tour_returns_404_for_unknown_slug(self) -> None:
+        self._install_service([])
+
+        response = self.client.get("/api/heritages/khong-ton-tai/tour")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "HERITAGE_NOT_FOUND")
+
+
+class TourAudioContractTests(HeritageApiTestBase):
+    def test_audio_urls_resolve_on_all_public_heritage_responses(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        heritage = make_heritage(
+            ambient_audio_url="audio/exterior.mp3",
+            ambient_audio_alt_url="/audio/interior.mp3",
+            transition_sfx_url="audio/transition.mp3",
+        )
+        self._install_service([make_row(heritage, [])])
+
+        for path in ("", "/chua-thien-mu", "/chua-thien-mu/tour"):
+            with self.subTest(path=path):
+                response = self.client.get(f"/api/heritages{path}")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                item = (body[0] if not path else
+                        body["payload"]["heritage"] if path.endswith("/tour") else
+                        body["heritage"])
+                for field, filename in (
+                    ("ambient_audio_url", "exterior.mp3"),
+                    ("ambient_audio_alt_url", "interior.mp3"),
+                    ("transition_sfx_url", "transition.mp3"),
+                ):
+                    self.assertEqual(item[field], f"https://assets.heritage.vn/audio/{filename}")
+
+    def test_scene_flags_preserve_overview_gaps_and_narration(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        overview = make_scene(id=99, sequence=-1, use_ambient_audio_alt=True)
+        scenes = [
+            make_scene(id=10, sequence=1, use_ambient_audio_alt=False),
+            make_scene(
+                id=11, sequence=4, use_ambient_audio_alt=True,
+                voice_clips=[make_voice_clip(audio_url="audio/narration.mp3")],
+                interactives=[make_interactive(highlights=[
+                    make_interactive_highlight(audio_url="audio/highlight.mp3"),
+                ])],
+            ),
+        ]
+        self._install_service([make_row(make_heritage(), scenes, overview=overview)])
+
+        for suffix in ("", "/tour"):
+            with self.subTest(suffix=suffix):
+                response = self.client.get(f"/api/heritages/chua-thien-mu{suffix}")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                payload = body["payload"] if suffix else body
+                self.assertEqual(payload["overview"]["slug"], "s0")
+                self.assertTrue(payload["overview"]["use_ambient_audio_alt"])
+                self.assertEqual([sc["slug"] for sc in payload["scenes"]], ["s2", "s5"])
+                self.assertEqual([sc["use_ambient_audio_alt"] for sc in payload["scenes"]], [False, True])
+                self.assertEqual(
+                    payload["scenes"][1]["interactive"][0]["highlights"][0]["audio_url"],
+                    "https://assets.heritage.vn/audio/highlight.mp3",
+                )
+                if suffix:
+                    self.assertEqual(list(body["playback"]), ["s0", "s2", "s5"])
+                    self.assertEqual(body["playback"]["s5"]["narrationUrl"], "https://assets.heritage.vn/audio/narration.mp3")
+                    self.assertEqual(set(body["playback"]["s5"]), {
+                        "narrationUrl", "captionsUrl", "timedHighlights",
+                        "exploreArea", "exploreTitle", "exploreDescription",
+                    })
+
+    def test_missing_and_null_audio_remain_backward_compatible(self) -> None:
+        for explicit_null in (False, True):
+            with self.subTest(explicit_null=explicit_null):
+                heritage = make_heritage(**({
+                    "ambient_audio_url": None,
+                    "ambient_audio_alt_url": None,
+                    "transition_sfx_url": None,
+                } if explicit_null else {}))
+                highlight = make_interactive_highlight(**({"audio_url": None} if explicit_null else {}))
+                scene = make_scene(interactives=[make_interactive(highlights=[highlight])])
+                self._install_service([make_row(heritage, [scene], overview=make_scene(sequence=-1))])
+                response = self.client.get("/api/heritages/chua-thien-mu/tour")
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()["payload"]
+                for field in ("ambient_audio_url", "ambient_audio_alt_url", "transition_sfx_url"):
+                    self.assertIsNone(payload["heritage"][field])
+                self.assertFalse(payload["overview"]["use_ambient_audio_alt"])
+                self.assertFalse(payload["scenes"][0]["use_ambient_audio_alt"])
+                self.assertIsNone(payload["scenes"][0]["interactive"][0]["highlights"][0]["audio_url"])
+
+    def test_absent_selected_ambience_does_not_borrow_other_url(self) -> None:
+        for use_alt in (False, True):
+            with self.subTest(use_alt=use_alt):
+                heritage = make_heritage(
+                    ambient_audio_url="https://assets.heritage.vn/main.mp3" if use_alt else None,
+                    ambient_audio_alt_url=None if use_alt else "https://assets.heritage.vn/alt.mp3",
+                )
+                self._install_service([make_row(heritage, [make_scene(use_ambient_audio_alt=use_alt)])])
+                response = self.client.get("/api/heritages/chua-thien-mu/tour")
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()["payload"]
+                selected = "ambient_audio_alt_url" if use_alt else "ambient_audio_url"
+                other = "ambient_audio_url" if use_alt else "ambient_audio_alt_url"
+                self.assertIsNone(payload["heritage"][selected])
+                self.assertIsNotNone(payload["heritage"][other])
+                self.assertEqual(payload["scenes"][0]["use_ambient_audio_alt"], use_alt)
+
+    def test_audio_urls_obey_empty_and_host_policy(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn", allowed_hosts=("assets.heritage.vn",))
+        for url in ("", "https://untrusted.example.com/audio.mp3"):
+            with self.subTest(url=url):
+                heritage = make_heritage(ambient_audio_url=url, ambient_audio_alt_url=url, transition_sfx_url=url)
+                scene = make_scene(interactives=[make_interactive(highlights=[make_interactive_highlight(audio_url=url)])])
+                self._install_service([make_row(heritage, [scene])])
+                response = self.client.get("/api/heritages/chua-thien-mu/tour")
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()["payload"]
+                for field in ("ambient_audio_url", "ambient_audio_alt_url", "transition_sfx_url"):
+                    self.assertIsNone(payload["heritage"][field])
+                self.assertIsNone(payload["scenes"][0]["interactive"][0]["highlights"][0]["audio_url"])
 
 
 # ── R2 / CORS startup config ─────────────────────────────────────────────────

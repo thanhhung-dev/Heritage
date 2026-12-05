@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.backend.core.r2 import FILE_TYPES, R2Storage, knowledge_prefix, safe_name
 from apps.backend.core.search import PassageStore, SearchError
 from apps.backend.models.knowledge import KnowledgeDocument, KnowledgeUpload
+from apps.backend.schemas.knowledge import UploadCreate
 
 
 def document_out(doc):
@@ -107,8 +108,75 @@ class KnowledgeService:
                                       content_type=content_type)
         self.session.add(upload)
         await self.session.commit()
-        return {'upload_id': uid, 'method': 'PUT', 'upload_url': url,
+        return {'upload_id': uid, 'object_key': upload.final_key, 'method': 'PUT', 'upload_url': url,
                 'headers': {'Content-Type': content_type}, 'expires_at': upload.expires_at}
+
+    async def pending_upload(self, upload_id):
+        upload = (await self.session.execute(select(KnowledgeUpload).where(
+            KnowledgeUpload.id == str(upload_id)).with_for_update())).scalar_one_or_none()
+        if upload is None:
+            raise HTTPException(404, 'Upload session not found.')
+        if upload.bucket != self.storage.bucket or upload.completed_at:
+            raise HTTPException(409, 'Upload session is already complete or belongs to another bucket.')
+        expiry = upload.expires_at
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= datetime.now(timezone.utc):
+            raise HTTPException(410, 'Upload session expired. Start again.')
+        knowledge_prefix(upload.parent_prefix)
+        return upload
+
+    async def store_upload_content(self, upload_id, body, content_type):
+        upload = await self.pending_upload(upload_id)
+        if len(body) != upload.size_bytes or content_type != upload.content_type:
+            raise HTTPException(422, 'File size or content type does not match the upload session.')
+        if len(body) > int(os.environ.get('R2_UPLOAD_MAX_BYTES', str(25 * 1024 * 1024))):
+            raise HTTPException(413, 'Upload is too large.')
+        await asyncio.to_thread(self.storage.call, 'put_object', Key=upload.staging_key,
+                                Body=body, ContentType=upload.content_type)
+
+    async def source_content(self, document_id):
+        doc = await self.document(document_id)
+        if PurePosixPath(doc.filename).suffix.lower() not in {'.txt', '.md', '.html', '.json'}:
+            raise HTTPException(415, 'Only UTF-8 text sources can be edited.')
+        head = await asyncio.to_thread(self.storage.call, 'head_object', Key=doc.object_key)
+        if head['ETag'] != doc.etag:
+            raise HTTPException(409, 'R2 source changed. Reload and reconcile the registered revision first.')
+        if head['ContentLength'] > 128 * 1024:
+            raise HTTPException(413, 'Inline editing is limited to 128 KiB.')
+
+        def read_text():
+            stream = self.storage.call('get_object', Key=doc.object_key, IfMatch=head['ETag'])['Body']
+            try:
+                raw = stream.read(128 * 1024 + 1)
+            finally:
+                stream.close()
+            if len(raw) != head['ContentLength'] or len(raw) > 128 * 1024:
+                raise HTTPException(409, 'R2 source changed or was truncated. Reload before editing.')
+            try:
+                return raw.decode('utf-8')
+            except UnicodeDecodeError:
+                raise HTTPException(415, 'Source is not valid UTF-8.') from None
+
+        return {'document_id': doc.id, 'key': doc.object_key, 'filename': doc.filename,
+                'content': await asyncio.to_thread(read_text), 'content_type': doc.content_type,
+                'size_bytes': head['ContentLength'], 'etag': doc.etag, 'revision': doc.revision}
+
+    async def save_source_content(self, document_id, data):
+        doc = await self.document(document_id, lock=True)
+        if doc.revision != data.expected_revision or doc.etag != data.expected_etag:
+            raise HTTPException(409, 'Document revision changed. Keep your draft and reload the source.')
+        if doc.status == 'processing':
+            raise HTTPException(409, 'Wait for the active ingestion job before changing this source.')
+        await self.source_content(document_id)
+        body = data.content.encode('utf-8')
+        if not 0 < len(body) <= 128 * 1024 or b'\x00' in body:
+            raise HTTPException(422, 'Source must contain 1 byte to 128 KiB of UTF-8 text without NUL characters.')
+        parent = doc.object_key[:doc.object_key.rfind('/') + 1]
+        ticket = await self.create_upload(UploadCreate(parent_prefix=parent, filename=doc.filename,
+            content_type=doc.content_type, size_bytes=len(body), document_id=doc.id))
+        await self.store_upload_content(ticket['upload_id'], body, doc.content_type)
+        return await self.complete(ticket['upload_id'])
 
     async def complete(self, upload_id):
         upload = (await self.session.execute(select(KnowledgeUpload).where(

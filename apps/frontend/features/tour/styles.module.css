@@ -1,13 +1,8 @@
-/* ============================================================
-   Elephanta Caves Heritage Viewer
-   Design system: CyArk Tapestry
-   ============================================================ */
+
 
 @import url("https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap");
 
-/* ─────────────────────────────────────────────────────────────
-   Accessibility Primitives
-   ───────────────────────────────────────────────────────────── */
+
 
 .sr-only {
   position: absolute !important;
@@ -97,6 +92,18 @@
 .threeCanvas canvas {
   display: block;
   touch-action: none;
+}
+
+/* Nền thay cho canvas khi địa điểm chưa có model 3D trên R2 — scene vẫn đọc
+   được từ DB nên vẫn cần một hình nền thay vì bầu trời trống. */
+.modelFallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
 }
 
 :where(.viewer) button {
@@ -356,6 +363,29 @@
   height: 13px;
   filter: brightness(0) invert(0.94);
   opacity: 1;
+}
+
+.ssNavBarIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: skewY(6deg);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ssNavBarIcon img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  filter: brightness(0) invert(0.94);
+  opacity: 1;
+  transition: filter 0.3s ease;
+}
+
+.ssActiveNavBar .ssNavBarIcon img {
+  filter: brightness(0) invert(0.94) drop-shadow(0 0 6px rgba(240, 232, 221, 0.9))
+    drop-shadow(0 0 12px rgba(240, 232, 221, 0.4));
 }
 
 /* ── Active NavBar ──────────────────────────────────────────── */
@@ -856,7 +886,7 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 800px) {
   .stopHeader {
     width: 80vw;
   }
@@ -997,30 +1027,41 @@
 }
 
 .closedCaptions {
+  display: flex;
+  justify-content: center;
   margin: auto;
-  height: 70px;
-  max-width: 408px;
+  height: auto;
+  max-width: min(680px, 86vw);
   z-index: 15;
   color: #fff;
   text-align: center;
 }
 
 .closedCaptionsText {
-  display: flex;
-  margin: auto;
-  height: inherit;
-  max-width: 357px;
-  width: 100%;
-  padding: 0 25px;
-  text-align: center;
+  display: inline-flex;
+  justify-content: center;
   align-items: center;
+  margin: auto;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  padding: 10px 20px;
+  line-height: 1.45;
+  text-align: center;
+  white-space: pre-line;
   box-sizing: border-box;
   background-color: var(--black-opacity-70);
   border-radius: 10px;
 }
 
 .closedCaptionsText:empty {
+  display: none;
   background-color: transparent;
+}
+
+.closedCaptionsText.ccLoading {
+  font-style: italic;
+  opacity: 0.7;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -1042,35 +1083,29 @@
 .mediaStripContent {
   margin: 0 auto;
   z-index: 15;
-  width: calc(100% - 32px);
-  max-width: 720px;
+  width: 40vw;
+  min-width: 320px;
   box-sizing: border-box;
   pointer-events: auto;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   Autoplay Indicator
-   ───────────────────────────────────────────────────────────── */
+@media (max-width: 1200px) {
+  .mediaStripContent {
+    width: 55vw;
+  }
+}
 
-.autoplay-indicator {
-  position: fixed;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 600;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 20px;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(4px);
-  color: #fff;
-  font-size: var(--font-size-12);
-  font-family: inherit;
-  pointer-events: none;
-  user-select: none;
-  transition: opacity 0.3s ease;
+@media (max-width: 900px) {
+  .mediaStripContent {
+    width: 70vw;
+  }
+}
+
+@media (max-width: 768px) {
+  .mediaStripContent {
+    width: 90vw;
+    min-width: unset;
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -1191,6 +1226,56 @@
   animation: mouseDrag 2.5s ease-in-out infinite;
 }
 
+
+.mobileOnly {
+  display: none;
+}
+
+/* Ngưỡng này phải khớp với `@media (max-width: 1000px)` của `.mobileJoystick`:
+   nếu tooltip đổi sang gợi ý joystick muộn hơn thì có khoảng màn hình hiện
+   joystick mà vẫn bảo "Move with WASD keys" (và ngược lại). */
+@media (max-width: 1000px) {
+  .desktopOnly {
+    display: none;
+  }
+
+  .mobileOnly {
+    display: block;
+  }
+
+
+  .exploreTooltipItem span.mobileOnly {
+    display: inline-block;
+  }
+}
+
+/* Cần gạt ảo trong tooltip (mobile): 2 asset gốc chồng lên nhau — đĩa nền
+   `icon_joystick_base.svg` và núm `icon_joystick_top.svg`. Núm đặt giữa rồi
+   lắc lên phải để thấy rõ nó đang được đẩy, đúng cảm giác "dùng joystick".
+   `composes` phải khai báo sau `.mobileOnly` (css-loader tra class theo thứ
+   tự trong file) và phải đứng đầu khối. */
+.joystickTooltipBase {
+  composes: mobileOnly;
+  position: absolute;
+  inset: 0;
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.35)) drop-shadow(0 0 12px rgba(200, 180, 140, 0.45));
+}
+
+.joystickTooltipTop {
+  composes: mobileOnly;
+  position: absolute;
+  top: calc(50% - 26px);
+  left: calc(50% - 26px);
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+  animation: joystickNudge 2.4s ease-in-out infinite;
+}
+
 @keyframes wasdGlow {
   0%,
   100% {
@@ -1213,6 +1298,17 @@
   }
 }
 
+@keyframes joystickNudge {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+
+  50% {
+    transform: translate(6px, -6px);
+  }
+}
+
 /* Lớp phủ giữa màn hình của chế độ đi bộ. `pointer-events: none` để người dùng
    vẫn kéo được canvas xuyên qua lớp này. */
 .centerUI {
@@ -1225,6 +1321,137 @@
   height: 100%;
   width: 100%;
   pointer-events: none;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Gợi ý "Drag to Look Around" (scene view, sau khi hết narration)
+   Số đo lấy nguyên từ bản gốc (`/stylesheets/index.min.*.css`): pill cao
+   18px chữ, icon bàn tay 72px lắc ngang, cả cụm thu nhỏ 0.81 và nằm cách
+   đáy 195px. `pointer-events: none` để không chặn cú kéo canvas bên dưới.
+   ───────────────────────────────────────────────────────────── */
+.interactionHint {
+  position: fixed;
+  top: 0;
+  z-index: 80;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  width: 100%;
+  pointer-events: none;
+}
+
+.lookaroundHint {
+  position: absolute;
+  bottom: 195px;
+  scale: 0.81;
+}
+
+.lookaroundHintText {
+  width: max-content;
+  margin: auto;
+  padding: 6px 28px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 30px;
+  background-color: var(--white-opacity-6, rgba(255, 255, 255, 0.06));
+  backdrop-filter: blur(5px) saturate(1.2);
+  -webkit-backdrop-filter: blur(5px) saturate(1.2);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.15);
+  color: #fef1d7;
+  font-size: 18px;
+  font-weight: 400;
+  text-align: center;
+}
+
+.lookaroundHintIcon {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.lookaroundHintIcon img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  opacity: 0.85;
+  animation: shakeHand 2.4s ease-in-out infinite;
+}
+
+@keyframes shakeHand {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  20% {
+    transform: translateX(-10px);
+  }
+
+  40% {
+    transform: translateX(10px);
+  }
+
+  60% {
+    transform: translateX(-8px);
+  }
+
+  80% {
+    transform: translateX(8px);
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Mobile Joystick (chế độ đi bộ)
+   Chỉ hiện ở mobile: bàn phím WASD không có trên điện thoại, còn kéo canvas
+   chỉ đổi hướng nhìn. Kích thước ở đây phải khớp hằng số trong
+   `components/MobileJoystick.tsx` (BASE_SIZE 130, THUMB_SIZE 52).
+   ───────────────────────────────────────────────────────────── */
+
+.mobileJoystick {
+  position: fixed;
+  left: 40px;
+  bottom: 100px;
+  width: 130px;
+  height: 130px;
+  border-radius: 50%;
+  background: rgba(254, 240, 215, 0.125);
+  border: 1px solid rgba(254, 240, 215, 0.302);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
+  z-index: 300;
+  display: none;
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  transition: opacity 0.2s ease;
+}
+
+.mobileJoystickThumb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  background: rgba(254, 240, 215, 0.831372549);
+  border: 1px solid rgba(254, 240, 215, 0.55);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  will-change: transform;
+}
+
+@media (max-width: 768px) {
+  .mobileJoystick {
+    display: block;
+  }
+}
+
+@media (max-width: 511px) {
+  .mobileJoystick {
+    left: 20px;
+    bottom: 100px;
+  }
 }
 
 @media (max-width: 1000px) {
@@ -1248,9 +1475,7 @@
   }
 }
 
-/* ─────────────────────────────────────────────────────────────
-   Orb Tracker (bottom-left discovery circles)
-   ───────────────────────────────────────────────────────────── */
+
 
 .orbTracker {
   position: absolute;
@@ -1321,9 +1546,7 @@
   font-weight: 600;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   Bottom Navigation Controls
-   ───────────────────────────────────────────────────────────── */
+
 
 .buttomNavParent {
   display: flex;
@@ -1995,6 +2218,7 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   align-items: center;
   justify-content: center;
   transition:
+    opacity 0.2s ease,
     box-shadow 0.2s ease,
     transform 0.2s ease;
 }
@@ -2003,6 +2227,179 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
    controls, matching the playpen's reset/back controls from the source UI. */
 .interactivePlaybackControls {
   gap: 6px;
+}
+
+/* Cụm nút narration của scene. Desktop giữ `display: contents` để các nút vẫn
+   là flex item trực tiếp của `.playbackControls` (gap 6px không đổi).
+   Mobile + Dive Deeper: ẩn hẳn để thanh dưới chỉ còn cặp nút playpen. */
+.scenePlaybackGroup {
+  display: contents;
+}
+
+/* 3 nút Back 15 / Play-Pause / Forward 15. Desktop: phẳng như cũ.
+   Mobile: ẩn hẳn, nhường chỗ cho CTA "Dive Deeper" nằm ngay trong thanh. */
+.seekGroup {
+  display: contents;
+}
+
+/* CTA "Dive Deeper" đặt trong thanh playback — chỉ dùng cho mobile, thay đúng
+   vị trí 3 nút 15s/Play-Pause vừa bị ẩn. Desktop luôn ẩn (CTA ở góc đã đảm nhận).
+   `scale: 0` + `diveDeeperPop` = thu gọn rồi bung ra khi nút vừa xuất hiện. */
+.diveDeeperInline {
+  display: none;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  min-width: 36px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  font-size: 17px;
+  border-radius: 23px;
+  font-weight: 500;
+  color: #fef0d7;
+  white-space: nowrap;
+  position: relative;
+  overflow: hidden;
+  margin: 0 4px;
+  cursor: pointer;
+  background: linear-gradient(135deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(240, 232, 221, 0.08) 40%,
+      rgba(240, 232, 221, 0.04) 60%,
+      rgba(200, 195, 188, 0.06) 100%);
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  border: 1px solid rgba(240, 232, 221, 0.22);
+  box-shadow:
+    0 0 24px 2px rgba(240, 232, 221, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+  transition:
+    scale 0.3s ease-in-out,
+    width 0.3s ease-in-out,
+    box-shadow 0.3s ease,
+    border-color 0.3s ease,
+    background 0.3s ease,
+    filter 0.3s ease;
+  background-color: var(--black-opacity-0);
+  scale: 0;
+  animation: diveDeeperPop 0.3s ease-in-out 0.02s both;
+}
+
+@keyframes diveDeeperPop {
+  to {
+    scale: 1;
+  }
+}
+
+.diveDeeperInline:hover {
+  border-color: rgba(240, 232, 221, 0.5);
+  filter: brightness(1.15);
+  box-shadow:
+    0 0 40px 6px rgba(240, 232, 221, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* Dùng đúng icon và đúng cách render của CTA ở góc desktop
+   (`.exploreCorner-icon`): cùng file `explore_lens.svg`, cùng drop-shadow.
+   Chỉ áp cho ảnh là con trực tiếp — dấu chân nằm trong `.diveDeeperFootsteps`. */
+.diveDeeperInline>img {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  filter: drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+/* Chế độ đi bộ: dải dấu chân chạy, bản thu nhỏ của `.footstepStrip` trong nút
+   góc desktop. */
+.diveDeeperFootsteps {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 36px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.footstepMini {
+  position: absolute;
+  width: 7px;
+  height: 16px;
+  opacity: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+  animation: footstepAppear 2.7s linear infinite;
+}
+
+.footstepMini-l {
+  left: 0;
+}
+
+.footstepMini-r {
+  right: 0;
+}
+
+/* Nhịp = duration / số dấu chân, đúng công thức của `.footstep` ở nút góc
+   desktop (6s / 8 dấu chân = 0,75s). */
+.footstepMini:nth-child(1) {
+  top: 0;
+  animation-delay: -0.9s;
+}
+
+.footstepMini:nth-child(2) {
+  top: 10px;
+  animation-delay: -1.8s;
+}
+
+.footstepMini:nth-child(3) {
+  top: 20px;
+  animation-delay: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diveDeeperInline {
+    animation: none;
+    scale: 1;
+  }
+}
+
+/* Cặp nút playpen của bản gốc (Reset camera / Go back). */
+.playpenPlayback {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Desktop: chỉ hiện khi đang mở một hotspot — giữ nguyên hành vi cũ. */
+.playbackControls[data-playpen="1"] .playpenPlayback {
+  display: flex;
+}
+
+@media (max-width: 900px) {
+
+  .exploreCorner {
+    display: none !important;
+  }
+
+  
+  .playbackControls[data-cta="1"] .seekGroup {
+    display: none;
+  }
+
+  .diveDeeperInline {
+    display: inline-flex;
+  }
+
+  
+  .playbackControls[data-explore="1"] .scenePlaybackGroup {
+    display: none;
+  }
+
+  .playbackControls[data-explore="1"] .playpenPlayback {
+    display: flex;
+  }
 }
 
 .intButtonImg {
@@ -2020,10 +2417,10 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   transform: translateX(-50%);
   width: max-content;
   padding: 0 9px;
-  border-radius: 8px;
-  background-color: #00000099;
+  border-radius: 45px;
+  background-color: rgba(0, 0, 0, 0.7411764706);
   color: #fff;
-  font-size: 9px;
+  font-size: var(--font-size-8);
   font-weight: 400;
   line-height: 22px;
   text-transform: uppercase;
@@ -2042,6 +2439,8 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   transform: scale(1.08);
 }
 
+/* Cặp nút playpen (Reset camera / Go back) — viên kính của bản gốc.
+   Dùng `!important` để thắng `.intButton` / `.ssButton` khai báo trước đó. */
 .intBtn--scene {
   width: 40px !important;
   height: 40px !important;
@@ -2080,6 +2479,18 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
     inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   filter: brightness(1.15);
   transform: none;
+}
+
+/* "Reset camera" chỉ có nghĩa khi đang mở một lens badge — chưa chọn badge nào
+   thì chưa có gì để reset, nên làm mờ + chặn click (giống bản gốc:
+   `pointer-events: none; filter: brightness(0.5)`). Chọn badge xong component
+   bỏ `disabled` nên nút sáng lại.
+   `pointer-events: none` cũng khiến `:hover` không khớp, nên hiệu ứng
+   hover/scale/tooltip của `.intButton` tự động tắt theo. */
+.intResetButton:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+  cursor: default;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -2950,49 +3361,113 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   position: fixed;
   top: 0;
   left: 0;
-  width: 100%;
   height: 3px;
-  z-index: 1000;
-  background: linear-gradient(90deg,
-      var(--UI-color-orange),
-      #ff6b35,
-      var(--UI-color-orange));
-  background-size: 200% 100%;
-  animation: loadingBarShimmer 1.5s ease-in-out infinite;
+  width: 100%;
+  background: rgba(240, 232, 221, 0.15);
+  overflow: hidden;
+  z-index: 9999;
+  pointer-events: none;
 }
 
 .top_loading_bar::before {
   content: "";
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
   height: 100%;
-  background: linear-gradient(90deg,
-      transparent,
-      rgba(255, 255, 255, 0.4),
-      transparent);
-  animation: loadingBarSweep 2s ease-in-out infinite;
+  width: 0%;
+  background: #f0e8dd;
+  animation: loading-indeterminate 2s infinite;
 }
 
-@keyframes loadingBarShimmer {
+@keyframes loading-indeterminate {
   0% {
-    background-position: -200% 0;
+    left: -40%;
+    width: 40%;
+  }
+
+  50% {
+    left: 20%;
+    width: 60%;
   }
 
   100% {
-    background-position: 200% 0;
+    left: 100%;
+    width: 0%;
   }
 }
 
-@keyframes loadingBarSweep {
-  0% {
-    transform: translateX(-100%);
-  }
+.top_loading_bar.hidden {
+  display: none;
+}
 
-  100% {
-    transform: translateX(100%);
-  }
+.worldLoadOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  pointer-events: auto;
+}
+
+.worldLoadOverlayLeave {
+  animation: worldLoadFadeOut 0.5s forwards;
+}
+
+@keyframes worldLoadFadeOut {
+  to { opacity: 0; }
+}
+
+.worldLoadBg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: brightness(0.5) blur(4px);
+  transform: scale(1.02);
+}
+
+.worldLoadGroup {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(340px, calc(100% - 48px));
+  color: #f0e8dd;
+}
+
+.worldLoadTitle {
+  padding-bottom: 9px;
+  font-size: var(--font-size-14);
+  font-weight: 400;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #f0e8dd;
+}
+
+.worldLoadTrack {
+  position: relative;
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 90px;
+  background: rgba(240, 232, 221, 0.2);
+}
+
+.worldLoadFill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: inherit;
+  background: #f0e8dd;
+  box-shadow: 0 0 6px rgba(240, 232, 221, 0.4);
+}
+
+.worldLoadFillIndeterminate {
+  width: 40%;
+  animation: loading-indeterminate 2s infinite;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -3386,23 +3861,6 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
 
 /* Scene-transition blackout — dips to black while the camera flies to
    the next stop (CyArk Tapestry style crossfade). */
-.sceneFade {
-  position: fixed;
-  inset: 0;
-  background: #000;
-  pointer-events: none;
-  opacity: 0;
-  z-index: 40;
-  /* Mở ra chậm hơn một chút để lộ cảnh mới mượt. */
-  transition: opacity 420ms ease-out;
-}
-
-/* Che màn (fade in) nhanh hơn lúc mở. */
-.sceneFadeActive {
-  opacity: 1;
-  transition: opacity 260ms ease-in;
-}
-
 /* Media-strip controls with no data to back them in this demo. */
 .stripControls .navIconBg.disabled {
   opacity: 0.32;
@@ -3535,19 +3993,363 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
 }
 
 .intMediaCarousel {
+  width: 100%;
   display: none;
-  align-items: center;
   justify-content: center;
+  align-items: flex-end;
+  gap: 4px;
+  zoom: var(--zoom-value);
+  pointer-events: auto;
+  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  flex-wrap: nowrap;
+  padding: 6px 0;
 }
 
 .intCarouselViewport {
-  overflow: hidden;
+  overflow: clip;
+  flex: 1;
+  min-width: 0;
+  align-self: flex-end;
+  padding-top: 56px;
+  margin-top: -56px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 10px,
+    black calc(100% - 10px),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 10px,
+    black calc(100% - 10px),
+    transparent
+  );
+}
+
+.intMediaCarousel .carouselArrow.navIconBg {
+  background: none;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  align-self: center;
+  opacity: 0.6;
+  width: 24px;
+  height: 24px;
+  transition:
+    opacity 0.25s ease,
+    filter 0.25s ease,
+    width 0.3s ease,
+    height 0.3s ease;
+}
+
+.intMediaCarousel .carouselArrow.navIconBg:hover {
+  background: none;
+  box-shadow: none;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.7));
+  opacity: 1;
+  transform: none;
+}
+
+.intMediaCarousel:hover .carouselArrow.navIconBg {
+  width: 35px;
+  height: 35px;
+  opacity: 0.85;
+}
+
+.intMediaCarousel:hover .carouselArrow.navIconBg .carouselArrowIcon {
+  width: 28px;
+  height: 28px;
+  font-size: 20px;
 }
 
 .intMediaCarousel-items,
 .intMediaCarouselItems {
   display: flex;
-  gap: 8px;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 4px;
+  flex-wrap: nowrap;
+  transition: transform 0.3s ease;
+}
+
+.intMediaCarouselItems.carouselOverflow {
+  justify-content: flex-start;
+}
+
+.intHighlightItem {
+  display: flex;
+  position: relative;
+  pointer-events: all;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  width: 50px;
+  height: 50px;
+  opacity: 0;
+  filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.4));
+  transition:
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.3s ease;
+}
+
+.intHighlightItem.intHighActive {
+  opacity: 1;
+}
+
+.intHighlightItem:hover {
+  transform: scale(1.15) translateY(-4px);
+  z-index: 10;
+}
+
+.intHighlightItem:hover .intHighlightName {
+  display: flex;
+}
+
+.intHighlightItem:hover .intHighlightImgWrap {
+  border-color: rgba(240, 232, 221, 0.5);
+  box-shadow:
+    0 0 20px 3px rgba(240, 232, 221, 0.15),
+    0 0 40px 6px rgba(240, 232, 221, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.intHighlightItem.intHighlightSelected {
+  transform: scale(1.08);
+  z-index: 2;
+  filter: drop-shadow(0px 2px 6px rgba(0, 0, 0, 0.5)) brightness(1.08);
+}
+
+.intHighlightItem.intHighlightSelected .intHighlightImgWrap {
+  border-width: 2px;
+  border-color: rgba(240, 232, 221, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(240, 232, 221, 0.45),
+    0 0 18px 4px rgba(240, 232, 221, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.intHighlightItem.intHighlightSelected .intHighlightNum {
+  color: #fff;
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.85),
+    0 0 12px rgba(255, 248, 234, 0.75);
+}
+
+@media (hover: hover) {
+  .intHighlightItem:hover {
+    filter: drop-shadow(0px 3px 8px rgba(0, 0, 0, 0.6)) saturate(1.1)
+      brightness(1.15);
+    transform: scale(1.15) translateY(-4px);
+    z-index: 10;
+  }
+}
+
+.intHighlightImgWrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(240, 232, 221, 0.22);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(240, 232, 221, 0.08) 40%,
+    rgba(240, 232, 221, 0.04) 60%,
+    rgba(200, 195, 188, 0.06) 100%
+  );
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  box-shadow:
+    0 0 16px 1px rgba(240, 232, 221, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+  transition:
+    border-color 0.3s ease,
+    border-width 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.intHighlightImgWrap::before {
+  content: "";
+  position: absolute;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at 30% 20%,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.06) 25%,
+    transparent 50%
+  );
+  pointer-events: none;
+  z-index: 3;
+}
+
+.intHighlightImgWrap::after {
+  content: "";
+  position: absolute;
+  top: 6%;
+  left: 18%;
+  width: 55%;
+  height: 35%;
+  border-radius: 50%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.1) 100%
+  );
+  filter: blur(2px);
+  pointer-events: none;
+  transform: rotate(-15deg);
+  z-index: 3;
+}
+
+.intHighlightImg {
+  position: absolute;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  mask-image: radial-gradient(
+    circle at center,
+    rgb(0, 0, 0) 0%,
+    rgb(0, 0, 0) 70%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  -webkit-mask-image: radial-gradient(
+    circle at center,
+    rgb(0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.5) 80%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.intHighlightNum {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 4;
+  color: #f0e8dd;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+  background: radial-gradient(
+    circle at center,
+    rgba(0, 0, 0, 0.5) 0%,
+    rgba(0, 0, 0, 0.3) 45%,
+    rgba(0, 0, 0, 0) 80%
+  );
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.85),
+    0 0 10px rgba(0, 0, 0, 0.6);
+  transition: color 0.3s ease;
+}
+
+@keyframes intHighlightNameIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.intHighlightName {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-10, 11px);
+  line-height: 1.2;
+  height: auto;
+  width: max-content;
+  color: #f0e8dd;
+  background-color: var(--black-opacity-60, rgba(0, 0, 0, 0.65));
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  box-shadow: none;
+  pointer-events: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  animation: intHighlightNameIn 0.18s ease forwards;
+}
+
+@media (max-width: 768px) {
+  .intMediaCarousel .carouselArrow.navIconBg {
+    display: none;
+  }
+
+  .intCarouselViewport {
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 10px,
+      black calc(100% - 10px),
+      transparent
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 10px,
+      black calc(100% - 10px),
+      transparent
+    );
+  }
+
+  .intCarouselViewport::-webkit-scrollbar {
+    display: none;
+  }
+
+  .intMediaCarouselItems {
+    transform: none !important;
+  }
+
+  .intHighlightItem:not(.intHighlightSelected):hover {
+    transform: none;
+    z-index: auto;
+    filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.4));
+  }
+
+  .intHighlightItem:not(.intHighlightSelected):hover .intHighlightName {
+    display: none;
+  }
+
+  .intHighlightItem:not(.intHighlightSelected):hover .intHighlightImgWrap {
+    border-color: rgba(240, 232, 221, 0.22);
+    box-shadow: none;
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -3607,7 +4409,7 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
 .ssNextButtonRing {
   position: absolute;
   inset: -3px;
-  border-radius: 14px;
+  border-radius: 9px 13px 13px 9px !important;
   border: 2px solid #ff9b2d;
   pointer-events: none;
 }
@@ -3691,6 +4493,12 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
 
   .exitCorner {
     top: 128px;
+  }
+}
+
+@media (max-width: 900px) {
+  .exitCorner {
+    display: none;
   }
 }
 
@@ -4119,7 +4927,7 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   overflow: hidden;
 }
 
-.infoInner .playpenInfo-Desc:hover {
+.infoInner .infoDescExpanded {
   -webkit-line-clamp: unset;
   line-clamp: unset;
   overflow: visible;
@@ -4271,4 +5079,733 @@ html:not(.no-hover) .stripControls .navIconBg:hover .navToolTip {
   .hotspotPopupClose {
     transition: none;
   }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Mobile Explore Tooltip & 3D Rotate Tooltip
+   ───────────────────────────────────────────────────────────── */
+
+.exploreMobileTooltip {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.5s ease,
+    visibility 0.5s ease;
+}
+
+@media (max-width: 1000px) {
+  .exploreMobileTooltip.visible {
+    display: flex;
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.joystickTooltipIcon-wrap {
+  position: relative;
+  width: 128px;
+  height: 128px;
+}
+
+.joystickTooltipText {
+  text-align: center;
+  font-weight: 400;
+  font-size: var(--font-size-14);
+  color: #fef1d7;
+  background-color: var(--white-opacity-6);
+  backdrop-filter: blur(5px) saturate(1.2);
+  -webkit-backdrop-filter: blur(5px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.15);
+  width: max-content;
+  padding: 6px 14px;
+  border-radius: 30px;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Media Carousel (Voices + Scene Media Items) & Interactive Strip
+   ───────────────────────────────────────────────────────────── */
+
+.mediaCarousel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  width: 100%;
+  pointer-events: auto;
+  animation: voiceFadeIn 0.15s ease-out;
+}
+
+@keyframes voiceFadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.carouselViewport {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  scrollbar-width: none;
+  padding: 80px 12px 20px;
+  margin-block: -76px -16px;
+  clip-path: inset(-60px 0);
+  will-change: transform;
+  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center bottom;
+}
+
+.carouselViewport::-webkit-scrollbar {
+  display: none;
+}
+
+.carouselTrack {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  margin-inline: auto;
+}
+
+.voicesList {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voiceItem {
+  position: relative;
+  display: none;
+  align-items: center;
+}
+
+.voiceItem:has(.voiceActive) {
+  display: flex;
+}
+
+.voiceItem:focus-within {
+  z-index: 10;
+}
+
+.voice {
+  display: none;
+  margin: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  position: relative;
+  width: 50px;
+  height: 50px;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  filter: grayscale(1);
+  pointer-events: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.voice.voiceActive {
+  display: flex;
+  filter: grayscale(0) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.38));
+  pointer-events: auto;
+  opacity: 1;
+  transition:
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.3s ease;
+}
+
+.voice.voiceActive:focus-visible {
+  transform: scale(1.15) translateY(-4px);
+}
+
+.voiceIconSvg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.voiceAvatar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  pointer-events: none;
+  position: relative;
+  z-index: 1;
+}
+
+.voiceAvatar_img {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px 14px 14px 2px;
+  border: none;
+  object-fit: cover;
+  display: block;
+  position: relative;
+  z-index: 1;
+  transition: box-shadow 0.3s ease;
+}
+
+.voice:focus-visible .voiceAvatar_img {
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.voiceRing {
+  display: none !important;
+  width: 55px;
+  height: 55px;
+  pointer-events: none;
+}
+
+.voiceText {
+  display: none;
+  align-items: center;
+  flex-direction: column;
+  font-size: var(--font-size-8, 8px);
+  height: auto;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 120px));
+  color: #fff;
+  background-color: var(--black-opacity-60, rgba(0, 0, 0, 0.6));
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  box-shadow: none;
+  pointer-events: none;
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  animation: voiceFadeIn 0.15s ease-out;
+}
+
+.voice.voiceActive:focus-visible .voiceText {
+  display: flex;
+}
+
+.voiceText_name,
+.voiceText_title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+  pointer-events: none;
+  background-color: transparent;
+}
+
+.mediaStrip:has(.voice:focus-visible) .closedCaptionsGroup {
+  opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(html:not(.no-hover)) .carouselViewport:hover {
+    transform: scale(1.3);
+  }
+
+  :global(html:not(.no-hover)) .voiceItem:hover {
+    z-index: 10;
+  }
+
+  :global(html:not(.no-hover)) .voice.voiceActive:hover {
+    transform: scale(1.15) translateY(-4px);
+    filter: grayscale(0) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.69)) saturate(1.1) brightness(1.15);
+  }
+
+  :global(html:not(.no-hover)) .voiceItem:hover .voiceAvatar_img {
+    box-shadow: 0 0 0 2px #fff;
+  }
+
+  :global(html:not(.no-hover)) .voice.voiceActive:hover .voiceText {
+    display: flex;
+  }
+
+  :global(html:not(.no-hover)) .mediaStrip:has(.mediaCarousel:hover) .closedCaptionsGroup {
+    opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  .voice.voiceActive:focus .voiceText {
+    display: flex;
+  }
+
+  .mediaStrip:has(.voice:focus) .closedCaptionsGroup {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carouselViewport,
+  .voice,
+  .voiceText,
+  .voiceAvatar_img {
+    transition: none;
+  }
+
+  .mediaCarousel,
+  .voiceText {
+    animation: none;
+  }
+
+  :global(html:not(.no-hover)) .carouselViewport:hover,
+  :global(html:not(.no-hover)) .voice.voiceActive:hover,
+  .voice.voiceActive:focus-visible {
+    transform: none;
+  }
+}
+
+.mediaList {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mediaCard {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 10px;
+  background: rgba(28, 27, 26, 0.78);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  border: 1px solid rgba(240, 232, 221, 0.2);
+  color: #f0e8dd;
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.mediaCard:hover {
+  transform: translateY(-2px);
+  border-color: rgba(240, 232, 221, 0.55);
+  background: rgba(45, 43, 41, 0.9);
+}
+
+.mediaCardThumbWrap {
+  position: relative;
+  width: 44px;
+  height: 34px;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: #2b2927;
+}
+
+.mediaCardThumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mediaCardTypeIcon {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 12px;
+  height: 12px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+
+.mediaCardTitle {
+  font-size: var(--font-size-12);
+  color: #f0e8dd;
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Voice Blur Stage & PopUp Modals (#popUpParent)
+   ───────────────────────────────────────────────────────────── */
+
+.oVoiceBlurOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 700;
+  pointer-events: none;
+  opacity: 0;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  background: rgba(0, 0, 0, 0);
+  transition:
+    opacity 0.35s ease,
+    backdrop-filter 0.35s ease,
+    background 0.35s ease;
+}
+
+.oVoiceBlurOverlayActive {
+  opacity: 1;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.oVoiceStage {
+  position: fixed;
+  inset: 0;
+  z-index: 701;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.oVoiceStageActive {
+  opacity: 1;
+  background: radial-gradient(
+    circle at center,
+    rgba(254, 240, 215, 0.08) 0%,
+    transparent 65%
+  );
+}
+
+.popUpParent {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.popUpParentActive {
+  display: flex;
+  pointer-events: auto;
+}
+
+.popUpOverlay {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+@media (max-width: 768px) {
+  .popUpOverlay {
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.58) 0%,
+      rgba(0, 0, 0, 0.68) 35%,
+      rgb(0, 0, 0) 100%
+    );
+  }
+}
+
+.closeButton {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  z-index: 10;
+  width: 45px;
+  height: 45px;
+  border-radius: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(240, 232, 221, 0.08) 40%,
+    rgba(240, 232, 221, 0.04) 60%,
+    rgba(200, 195, 188, 0.06) 100%
+  );
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid rgba(240, 232, 221, 0.28);
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.closeButton:hover {
+  transform: scale(1.08);
+  border-color: rgba(240, 232, 221, 0.6);
+}
+
+.closeButton img {
+  width: 16px;
+  height: 16px;
+  filter: brightness(0) invert(0.95);
+}
+
+.overflowPage_closeButton {
+  top: 28px;
+  right: 28px;
+}
+
+.popUpGroup {
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  max-width: min(860px, 90vw);
+  max-height: 86dvh;
+  padding: 28px;
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0);
+  color: #f0e8dd;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.overviewVoicePop {
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.oLeftGroup {
+  flex-shrink: 0;
+}
+
+.oImg {
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  border-radius: 16px;
+  object-fit: cover;
+  border: 2px solid rgba(240, 232, 221, 0.35);
+}
+
+.oRightGroup {
+  flex: 1;
+  min-width: 0;
+}
+
+.oRightTextGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popUpVoiceHeading {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  color: #fef0d7;
+}
+
+.popUpVoiceRole {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: rgba(240, 232, 221, 0.72);
+}
+
+.popUpVoiceBio {
+  margin: 4px 0 0;
+  font-size: var(--font-size-14);
+  line-height: 1.6;
+  color: rgba(240, 232, 221, 0.9);
+}
+
+.overview_video_VoicePop,
+.sceneVoicePop {
+  flex-direction: column;
+}
+
+.spVideo {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  display: flex;
+  justify-content: center;
+}
+
+.popUpVideoPlayer {
+  width: 100%;
+  max-height: 56dvh;
+  display: block;
+  background: #000;
+}
+
+.voiceCaptionSlot {
+  min-height: 20px;
+  text-align: center;
+}
+
+.voiceCaptionText {
+  font-size: 15px;
+  color: #fff;
+}
+
+.ovText,
+.spText {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oLeftText_parent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oLeft_text {
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  color: rgba(240, 232, 221, 0.85);
+}
+
+.spLeftText {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: #f0e8dd;
+}
+
+.spRightText {
+  font-size: var(--font-size-13);
+  color: rgba(240, 232, 221, 0.75);
+  white-space: pre-line;
+}
+
+.imagePop {
+  align-items: center;
+}
+
+.iMediaItem {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f0e0d;
+}
+
+.iMediaAsset {
+  max-width: 100%;
+  max-height: 58dvh;
+  object-fit: contain;
+  display: block;
+}
+
+.iText {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.iTextTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: #fef0d7;
+}
+
+.iTextCaption {
+  margin: 0;
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  color: rgba(240, 232, 221, 0.85);
+}
+
+.iTextCredit {
+  margin: 0;
+  font-size: var(--font-size-11);
+  font-style: italic;
+  color: rgba(240, 232, 221, 0.6);
+  text-align: right;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   WebGL Error & Graphics Context Lost Templates (#errorPage, #graphicsLostPage)
+   ───────────────────────────────────────────────────────────── */
+
+.errorPage {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.errorOverlay_bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 10, 10, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.errorTextParent {
+  position: relative;
+  z-index: 1;
+  max-width: 520px;
+  width: 90vw;
+  padding: 32px 36px;
+  border-radius: 18px;
+  background: rgba(28, 27, 26, 0.92);
+  border: 1px solid rgba(240, 232, 221, 0.22);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  color: #f0e8dd;
+}
+
+.errorTitle {
+  font-size: 30px;
+  font-weight: 600;
+  color: #fef0d7;
+  margin-bottom: 12px;
+}
+
+.errorText {
+  font-size: var(--font-size-14);
+  line-height: 1.6;
+  color: rgba(240, 232, 221, 0.85);
+}
+
+.errorActions {
+  margin-top: 20px;
+  display: flex;
+  justify-content: center;
+}
+
+.errorReload {
+  padding: 10px 24px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0);
+  border: 1px solid rgba(240, 232, 221, 0.35);
+  color: #fef0d7;
+  font-size: var(--font-size-13);
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.errorReload:hover {
+  transform: scale(1.04);
+  border-color: #ff9b2d;
 }

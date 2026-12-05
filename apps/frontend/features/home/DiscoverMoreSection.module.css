@@ -1,0 +1,123 @@
+.discoverSection {
+  border-top: 1px solid rgba(255, 155, 45, 0.15);
+  background:
+    linear-gradient(0deg, rgba(0, 0, 0, 0.2), rgba(255, 155, 45, 0.086)),
+    #000;
+  padding: 80px 24px;
+  font-family: "Poppins", sans-serif;
+  text-align: center;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  max-width: 600px;
+  margin-inline: auto;
+}
+
+.title {
+  margin: 0;
+  padding-block: 2px;
+  color: #fff;
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.subtitle {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.buttonGroup {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+  padding-top: 21px;
+}
+
+.btnPrimary,
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 51px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 13px 31px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+  transition: box-shadow 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.btnPrimary {
+  background: linear-gradient(135.75deg, #ff9b2d, #fa500f);
+  box-shadow: 0 4px 10px rgba(255, 155, 45, 0.35);
+}
+
+.btnSecondary {
+  border-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.95);
+}
+
+@media (hover: hover) {
+  .btnPrimary:hover {
+    box-shadow: 0 4px 16px rgba(255, 155, 45, 0.5);
+  }
+
+  .btnSecondary:hover {
+    border-color: rgba(255, 255, 255, 0.32);
+    background-color: rgba(255, 255, 255, 0.16);
+  }
+}
+
+.btnPrimary:focus-visible,
+.btnSecondary:focus-visible {
+  outline: 2px solid #ff9b2d;
+  outline-offset: 4px;
+}
+
+@media (max-width: 640px) {
+  .discoverSection {
+    padding: 48px 20px;
+  }
+
+  .title {
+    font-size: 30px;
+  }
+
+  .subtitle {
+    font-size: 14px;
+  }
+
+  .buttonGroup {
+    gap: 12px;
+    padding-top: 13px;
+  }
+
+  .btnPrimary,
+  .btnSecondary {
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btnPrimary,
+  .btnSecondary {
+    transition: none;
+  }
+}

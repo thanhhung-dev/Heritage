@@ -62,11 +62,12 @@ class HeritageService:
     async def _load_heritage(self, stmt) -> Heritage | None:
         return (await self.db.execute(stmt)).scalars().unique().first()
 
-    async def get_by_slug(self, slug: str) -> Heritage | None:
+    async def get_by_slug(self, slug: str, *, include_drafts: bool = False) -> Heritage | None:
         """Return a single published heritage by slug (with languages + scenes loaded)."""
         stmt = (
             select(Heritage)
-            .where(Heritage.slug == slug, Heritage.publish_state == "published")
+            .where(Heritage.slug == slug)
+            .where(True if include_drafts else Heritage.publish_state == "published")
             .options(
                 selectinload(Heritage.language1),
                 selectinload(Heritage.language2),
@@ -85,13 +86,13 @@ class HeritageService:
         )
         return await self._load_heritage(stmt)
 
-    async def get_content_by_slug(self, slug: str) -> dict[str, Any] | None:
+    async def get_content_by_slug(self, slug: str, *, include_drafts: bool = False) -> dict[str, Any] | None:
         """Return heritage + overview + full scenes for content page (single load).
 
         The overview (intro) scene is the one with ``sequence == -1``; all
         other scenes are returned under ``scenes``.
         """
-        heritage = await self.get_by_slug(slug)
+        heritage = await self.get_by_slug(slug, include_drafts=include_drafts)
         if heritage is None:
             return None
 
@@ -110,5 +111,10 @@ class HeritageService:
             "voices": voices,
             "voice_length": len(voices),
             "overview": overview,
-            "scenes": scenes,
+            "scenes": sorted(scenes, key=lambda scene: scene.sequence),
+            "authoring": await self.authoring(heritage.scenes),
         }
+
+    async def authoring(self, scenes):
+        from apps.backend.services.scene_authoring import load_authoring
+        return await load_authoring(self.db, [scene.id for scene in scenes])

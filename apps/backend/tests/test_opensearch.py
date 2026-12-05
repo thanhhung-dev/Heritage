@@ -1,9 +1,11 @@
 """OpenSearch passage contract; integration tests use a disposable local index."""
+import importlib
 import json
 import os
 import unittest
 import uuid
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -18,7 +20,82 @@ def vectors(texts):
             or 'thien mu' in t.lower() else [0.0, 1.0] + [0.0] * 1022 for t in texts]
 
 
+class SearchScopeContractTests(unittest.IsolatedAsyncioTestCase):
+    """The legacy runtime and refactored adapter must accept the same scope."""
+
+    async def test_scope_filters_apply_to_both_search_channels_and_returned_hits(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                module = importlib.import_module(name)
+                def hit(identity, area='lang-tu-duc', artifacts=None):
+                    return {'_id': identity, '_score': 1.0, '_source': {
+                        'text': 'Lăng Tự Đức', 'embedding': [1.0, 0.0],
+                        'active_area_id': area, 'artifact_keys': artifacts or ['marker-1'],
+                    }}
+                store = module.PassageStore(client=object())
+                store._request = AsyncMock(return_value={'hits': {'hits': [
+                    hit('allowed'), hit('allowed', area='dai-noi-hue'),
+                    hit('allowed', artifacts=['marker-2']), hit('not-allowed'),
+                ]}})
+                result = await store.search('Lăng Tự Đức', [1.0, 0.0], active_area_id='lang-tu-duc',
+                    artifact_key='marker-1', passage_ids=['allowed'])
+                self.assertEqual([row['id'] for row in result], ['allowed'])
+                self.assertNotIn('embedding', result[0])
+                args, kwargs = store._request.call_args
+                self.assertEqual(args, ('POST', f'/{store.index}/_search'))
+                self.assertEqual(kwargs['params']['search_pipeline'], f'{store.index}-hybrid')
+                branches = kwargs['json']['query']['hybrid']['queries']
+                expected = [
+                    {'term': {'embedding_model': module.EMBEDDING_ID}},
+                    {'term': {'active_area_id': 'lang-tu-duc'}},
+                    {'term': {'artifact_keys': 'marker-1'}},
+                    {'ids': {'values': ['allowed']}},
+                ]
+                self.assertEqual(branches[0]['bool']['filter'], expected)
+                self.assertEqual(branches[1]['function_score']['query']['knn']['embedding']['filter'],
+                    {'bool': {'filter': expected}})
+
+    async def test_empty_allowed_passages_never_query_opensearch(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                store = importlib.import_module(name).PassageStore(client=object())
+                store._request = AsyncMock()
+                self.assertEqual(await store.search('Lăng Tự Đức', [1.0, 0.0], passage_ids=[]), [])
+                store._request.assert_not_awaited()
+
+    async def test_existing_unscoped_search_still_works(self):
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                store = importlib.import_module(name).PassageStore(client=object())
+                store._request = AsyncMock(return_value={'hits': {'hits': []}})
+                self.assertEqual(await store.search('Di sản Huế', [1.0, 0.0]), [])
+                store._request.assert_awaited_once()
+
+
 class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pruning_is_scoped_and_preserves_new_chunks(self):
+        requests = []
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={'deleted': 2})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            async with PassageStore(client=client) as store:
+                await store.prune_source('knowledge/history.txt', 'bucket', ['new-id'])
+                with self.assertRaises(ValueError):
+                    await store.prune_source('knowledge/history.txt', 'bucket', [])
+        self.assertEqual(len(requests), 1)
+        query = json.loads(requests[0].content)['query']['bool']
+        self.assertEqual(query['filter'], [{'term': {'object_key': 'knowledge/history.txt'}},
+                                           {'term': {'bucket': 'bucket'}}])
+        self.assertEqual(query['must_not'], [{'ids': {'values': ['new-id']}}])
+
+    async def test_pruning_conflicts_are_failures(self):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={'version_conflicts': 1}))) as client:
+            async with PassageStore(client=client) as store:
+                with self.assertRaises(SearchError):
+                    await store.prune_source('knowledge/history.txt', 'bucket', ['new-id'])
+
     async def test_partial_bulk_failure_is_reported_not_a_successful_import(self):
         def respond(request):
             if request.url.path == '/_bulk':
@@ -51,6 +128,52 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(SearchError) as error:
                     await PassageRepository(store, embedder=vectors).search_evidence('Thiên Mụ')
         self.assertNotIn('private', str(error.exception))
+
+    async def test_post_mix_drops_weak_hits_unless_cosine_or_lexical_supports_them(self):
+        aligned = [1.0, 0.0]
+        orthogonal = [0.0, 1.0]
+        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+            with self.subTest(module=name):
+                def respond(request):
+                    question = json.loads(request.content)['query']['hybrid']['queries'][0]['bool']['must'][0]['multi_match']['query']
+                    if 'bitcoin' in question.casefold():
+                        hits = [{'_id': 'leak', '_score': 1.0, '_source': {
+                            'text': 'Lăng Tự Đức tại Huế.', 'embedding': orthogonal,
+                        }}]
+                    elif 'thien mu' in question.casefold():
+                        hits = [{'_id': 'lexical', '_score': 0.4, '_source': {
+                            'text': 'Chùa Thiên Mụ dựng năm 1601.', 'embedding': orthogonal,
+                        }}]
+                    else:
+                        hits = [{'_id': 'semantic', '_score': 0.4, '_source': {
+                            'text': 'Văn hóa miền Trung.', 'embedding': aligned,
+                        }}]
+                    return httpx.Response(200, json={'hits': {'hits': hits}})
+                module = importlib.import_module(name)
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                    store = module.PassageStore(client=client)
+                    with patch.dict(os.environ, {'PASSAGE_MIN_SIMILARITY': '0.55'}):
+                        bitcoin = await store.search('Giá bitcoin hôm nay bao nhiêu?', aligned)
+                        temple = await store.search('chua thien mu xay nam nao', orthogonal)
+                        semantic = await store.search('zzqxv ancient', aligned)
+                self.assertEqual([row['id'] for row in bitcoin], [])
+                self.assertEqual([row['id'] for row in temple], ['lexical'])
+                self.assertEqual([row['id'] for row in semantic], ['semantic'])
+                self.assertNotIn('embedding', temple[0])
+
+    async def test_default_evidence_keeps_up_to_six_in_scope_chunks(self):
+        rows = [{'id': str(i), 'text': f'Chùa Thiên Mụ đoạn {i}.'} for i in range(8)]
+        store = SimpleNamespace(search=AsyncMock(return_value=rows), get_passages=AsyncMock())
+        with patch.dict(os.environ, {'GRAPHRAG_ENABLED': 'false'}):
+            result = await PassageRepository(
+                store, embedder=lambda texts: [[0.0] * 1024],
+                reranker=lambda question, texts: [1.0] * len(texts),
+            ).search_evidence('Chùa Thiên Mụ')
+        self.assertEqual([item.id for item in result.evidence], [str(i) for i in range(6)])
+
+
+
+
 
 
 @unittest.skipUnless(os.environ.get('OPENSEARCH_TEST_URL'), 'local OpenSearch required')
@@ -113,13 +236,13 @@ class OpenSearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         semantic = PassageRepository(self.store, embedder=lambda texts: [vectors(['Thiên Mụ'])[0]])
         self.assertIn('1601', (await semantic.search_evidence('ancient pagoda', 1)).evidence[0].text)
 
-    async def test_context_budget_preserves_whole_chunks(self):
+    async def test_retrieval_preserves_whole_chunks_for_later_context_selection(self):
         content = 'Chùa Thiên Mụ ở Huế. ' + 'Di sản văn hóa. ' * 120
         await import_passages([{'text': content, 'id': str(i)} for i in range(3)],
                               store=self.store, embedder=vectors)
         result = await PassageRepository(self.store, embedder=vectors).search_evidence('Chùa Thiên Mụ')
         self.assertTrue(result.evidence)
-        self.assertLessEqual(sum(len(e.text) for e in result.evidence), 4800)
+        self.assertEqual(len(result.evidence), 3)
         self.assertTrue(all(e.text == content for e in result.evidence))
 
     async def test_semantic_threshold_is_cosine_not_opensearch_score(self):

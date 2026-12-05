@@ -1,5 +1,8 @@
 # Kiến trúc chatbot HeritageGraph
 
+Phần hướng dẫn viên trong tour 3D có thêm [khóa phạm vi khu vực](area-locked-tour-guide.md)
+cho Khiêm Lăng/Lăng Tự Đức: contract API, lọc Hybrid/GraphRAG và hướng dẫn dữ liệu local.
+
 Ngày cập nhật: 04/10/2026.
 
 ## 1. Mục tiêu và quyết định kiến trúc
@@ -564,3 +567,49 @@ Kiến trúc chốt:
 > **R2 versioned knowledge store → reproducible ingestion → replaceable hybrid
 > search index → KAG-lite query planner → Evidence Context Builder → Qwen3-4B →
 > grounding gate; PostgreSQL giữ graph, nghiệp vụ, trạng thái và cache.**
+
+## 16. Quan sát local
+
+Langfuse không còn trong `docker-compose.yml`. Stack local là Prometheus, Loki,
+Grafana và Alloy; xem `observability/README.md`. SDK Langfuse trong backend vẫn
+fail-open khi `LANGFUSE_ENABLED=false` hoặc thiếu key. Không khởi động
+ClickHouse, MinIO hay PostgreSQL riêng cho trace.
+
+Grafana chỉ bind `127.0.0.1:3001`. Prometheus `9090`, Loki `3100` và Alloy
+`12345` ở trên Docker network, không publish. Không chạy `down -v`.
+
+### Diễn giải lượt đánh giá 50 câu
+
+Runner hỗ trợ `--hybrid-only` để không yêu cầu snapshot GraphRAG và `--balanced`
+để lấy đều câu hỏi trải từ đầu tới cuối mỗi nhóm. Cờ hybrid chỉ điều khiển runner,
+không tắt GraphRAG trong backend: phải kiểm tra môi trường backend riêng.
+Ví dụ với inventory đã export và runtime manifest không chứa secrets:
+
+```bash
+.venv/bin/python -m pipelines.evaluation.eval_graphrag_chat \
+  --url http://127.0.0.1:8001 \
+  --inventory-root .amp/in/langfuse-50-inventory \
+  --hybrid-only --balanced --limit 50 \
+  --runtime-manifest .amp/in/artifacts/langfuse-50-runtime.json \
+  --output .amp/in/artifacts/langfuse-50.jsonl
+```
+
+Runner không ghi đè kết quả cũ; dùng output mới cho lần chạy tiếp theo. Manifest
+runtime cần ghi cấu hình **đã kiểm tra của server đang chạy**, không suy ra chỉ từ
+`.env`. Summary dùng p95 nearest-rank, gồm cả response validation dự kiến; số
+`all_evidence_groups_hit` chỉ là độ phủ ID nguồn kỳ vọng, không chứng minh mọi
+khẳng định trong đáp án đều đúng. Compose không còn Langfuse để đối soát span;
+đối soát local bằng correlation ID trong Loki và artifact JSONL của runner.
+
+Chốt danh sách 50 câu (5 câu mỗi nhóm), model, prompt, reasoning settings và hash
+corpus trước khi chạy tuần tự. Ghi correlation ID, timing, câu trả lời, lỗi và
+run identity vào artifacts local bị Git bỏ qua. Không retry POST chatbot khi
+transport lỗi mà chưa biết request có hoàn tất không; lưu phần đã có và báo số
+câu chưa chạy. Ingestion bất đồng bộ cần được đợi/đối soát theo correlation ID;
+chỉ đếm retrieval/context/generation nếu bước đó thực sự chạy, không suy từ HTTP
+200 hay health check. Nội dung capture vẫn có thể nhạy cảm sau redact: chỉ dùng
+câu đánh giá cố định, không chia sẻ trace thô ra ngoài.
+
+Báo cáo phải tách HTTP/schema, bằng chứng được chọn/citation và nhận xét nội dung.
+`grounded=True`, rubric/passage ID nội bộ hoặc trace đủ span **không phải** bằng
+chứng đúng lịch sử; không công bố historical accuracy khi chưa thẩm định nguồn.

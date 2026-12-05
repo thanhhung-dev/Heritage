@@ -32,24 +32,39 @@ import sound_on from "@/access/icons/sound_on.png"
 import Pause from "@/access/icons/pause.svg"
 import Play from "@/access/icons/play.svg"
 import { useTourPlayer } from "./player/useTourPlayer";
+import { TOUR_SFX } from "./player/audio-config";
 import ExploreControls from "./components/ExploreControls";
 import ExploreInfoPanel from "./components/ExploreInfoPanel";
 import ExploreTooltip from "./components/ExploreTooltip";
+import LookAroundHint from "./components/LookAroundHint";
+import MobileJoystick from "./components/MobileJoystick";
 import HighlightPanel from "./components/HighlightPanel";
+import {
+  InteractiveMediaCarousel,
+  SceneMediaCarousel,
+  TourMediaPopups,
+  type ActiveTourPopup,
+} from "./components/MediaCarousels";
 import Replay from "@/access/icons/replay.svg"
 import skip_voicer from "@/access/icons/skip_voicer.svg"
 import styles from "./styles.module.css";
 import next_scene from "@/access/icons/next_scene.svg"
 
 const INTERACTIVE_ICONS = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/nav_bar";
+const UI_ICONS = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/icons";
 
 export default function HeritageViewer({ interactiveRoute = false }: { interactiveRoute?: boolean }) {
   const { slug, sceneKey } = useParams<{ slug: string; sceneKey: string }>();
   const router = useRouter();
-  const { payload, currentScene } = useHeritageTour();
+  const { payload, currentScene, isModelReady, engine, modelError } = useHeritageTour();
+  const playbackKey = `${slug}/${sceneKey}`;
+  const [endedScene, setEndedScene] = useState<string | null>(null);
+  const isEnded = endedScene === playbackKey;
+  // Camera và gợi ý "Drag to Look Around" dùng cùng điều kiện mở khóa.
+  const allowLookAround = isEnded && isModelReady;
 
   // Trang thử dùng narration/VTT từ tour.json; payload backend chưa có các URL này.
-  const player = useTourPlayer({ interactiveRoute });
+  const player = useTourPlayer({ interactiveRoute, allowLookAround });
   const { isPlaying, isMuted, setIsMuted, ccOn, setCcOn } = player;
   const progress = player.duration > 0 ? player.currentTime / player.duration * 100 : 0;
   const formatTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -59,9 +74,18 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
   // UI state
   const [menuOpen, setMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [activePopup, setActivePopup] = useState<ActiveTourPopup>(null);
+  const [visitedVoices, setVisitedVoices] = useState<Set<string>>(() => new Set());
+  const wasPlayingBeforePopupRef = useRef(false);
+  const [isSecondaryLoading, setIsSecondaryLoading] = useState(false);
+  const [isGraphicsLost, setIsGraphicsLost] = useState(false);
+  const [isRefining, setIsRefining] = useState(false);
+  const [frameLoading, setFrameLoading] = useState(false);
+  const isWebGLError = modelError === "WEBGL_UNSUPPORTED";
 
-  // Carousel refs
-  const intViewportRef = useRef<HTMLDivElement>(null);
+  // Timeline scrubbing state
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const isScrubbingRef = useRef(false);
 
   // Scene navigation
   const keys = sceneKeys(payload);
@@ -73,8 +97,6 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
   // "ended" → narration chạy hết (hoặc scene không có audio): hiện Prev + Next.
   // Lưu kèm `key` = playbackKey để trạng thái cũ của scene trước KHÔNG thể rò rỉ:
   // khi sang scene mới, `endedFor` khác key ⇒ tự động coi như "idle".
-  const playbackKey = `${slug}/${sceneKey}`;
-  const [endedScene, setEndedScene] = useState<string | null>(null);
   // Scene này đã từng báo "chưa kết thúc" chưa — chặn cờ ended cũ lọt vào lúc mới vào.
   const sceneSawNotEnded = useRef(false);
   const lastPlaybackKey = useRef(playbackKey);
@@ -84,8 +106,6 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
   }
 
   const hasAudio = player.hasAudio;
-  // Chỉ "ended" nếu trạng thái ended thuộc ĐÚNG scene hiện tại.
-  const isEnded = endedScene === playbackKey;
 
   // Vừa vào scene: tạm hiện Prev Scene trong ~2 giây đầu, sau đó mới đổi sang
   // Replay Scene. Cho người dùng thời gian ngắn để quay lại scene trước.
@@ -95,8 +115,29 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
   useEffect(() => {
     // Vào scene mới: về "idle" ngay (bỏ trạng thái ended của scene trước).
     setEndedScene(null);
+    setActivePopup(null);
     sceneSawNotEnded.current = false;
   }, [playbackKey]);
+
+  useEffect(() => {
+    if (!engine) {
+      setIsSecondaryLoading(false);
+      setIsGraphicsLost(false);
+      setIsRefining(false);
+      setFrameLoading(false);
+      return;
+    }
+    const offLoad = engine.onLoadingChange(setIsSecondaryLoading);
+    const offLost = engine.onContextLostChange(setIsGraphicsLost);
+    const offRefine = engine.onRefiningChange(setIsRefining);
+    const offFrame = engine.onWorldLoadingChange(setFrameLoading);
+    return () => {
+      offLoad();
+      offLost();
+      offRefine();
+      offFrame();
+    };
+  }, [engine]);
 
   useEffect(() => {
     // Chưa có audio (chưa gắn URL narration) thì coi như scene đã kết thúc.
@@ -119,14 +160,14 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
     return () => window.clearTimeout(timer);
   }, [playbackKey]);
 
-  // Tự động phát narration khi vào scene (overview s0 hoặc sau khi bấm Next/Prev).
+  // Chỉ tự phát narration sau khi camera, màn che và SFX chuyển cảnh đã xong.
   // Trình duyệt chỉ cho autoplay sau một thao tác người dùng; ở đây người dùng đã
   // bấm "Bắt đầu trải nghiệm" hoặc nút điều hướng nên thường đã có gesture.
   // Nếu bị chặn, useNarration sẽ ghi lỗi — nuốt lỗi để không hiện cảnh báo.
   const autoplayRef = useRef(player.play);
   autoplayRef.current = player.play;
   useEffect(() => {
-    if (!hasAudio) return;
+    if (!hasAudio || isEnded || player.isSceneTransitioning || player.exploreMode !== null) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (!cancelled) void autoplayRef.current().catch(() => {});
@@ -135,22 +176,30 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [hasAudio, playbackKey]);
-
-  // Chuyển cảnh: màn đen mờ dần che lúc camera bay, rồi mở ra (kiểu CyArk Tapestry).
-  // Dùng CSS transition của .sceneFade qua thuộc tính opacity điều khiển bằng class.
-  const [sceneFading, setSceneFading] = useState(false);
-  useEffect(() => {
-    setSceneFading(true);
-    const timer = window.setTimeout(() => setSceneFading(false), 620);
-    return () => window.clearTimeout(timer);
-  }, [playbackKey]);
+  }, [hasAudio, isEnded, playbackKey, player.isSceneTransitioning, player.exploreMode]);
 
   // Trong ~2s đầu ở scene mới: hiện Prev Scene. Sau đó (hoặc khi narration kết thúc
   // và còn scene trước): hiện theo trạng thái ended.
   const arrivalPrev = showArrivalPrev && index > 0 && !isEnded;
   const showPrev = (isEnded && index > 0) || arrivalPrev;
   const showNextScene = isEnded;
+
+  // Trên mobile, nút "Dive Deeper" ở góc bị ẩn (xem CSS `.exploreCorner`), nên
+  // CTA được đưa vào chính thanh playback — chỗ 3 nút 15s/Play/Pause đã bị ẩn.
+  // Phải gate bằng `isEnded` giống CTA ở góc trên desktop: chỉ khi narration
+  // của scene đã chạy xong mới được vào chế độ 3D.
+  const showDiveInline = isEnded && player.interactive !== null && player.exploreMode === null;
+  const diveLabel = player.initialExploreMode === "walk" ? "Explore in 3D" : "Dive Deeper";
+  const { playExploreReveal, stopExploreReveal } = player;
+  useEffect(() => {
+    if (!showDiveInline || !isModelReady) return;
+    // Một cue cho cả CTA desktop/mobile, chỉ khi nút thực sự được mở khóa.
+    const timer = window.setTimeout(playExploreReveal, TOUR_SFX.exploreReveal.delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      stopExploreReveal();
+    };
+  }, [playbackKey, showDiveInline, isModelReady, playExploreReveal, stopExploreReveal]);
 
   // Vào/ra chế độ điểm tương tác là ĐỔI URL, không phải đổi state: đuôi `/int` là
   // nguồn sự thật duy nhất cho trạng thái đó (`lib/tour-routes.ts`). `useTourPlayer`
@@ -227,10 +276,44 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
   };
 
   const handleSeek = player.seekBy;
-  const hotspotPlayback = player.exploreMode !== null && player.selectedHighlight !== null;
+  // Đang ở Dive Deeper (URL `/int`) hay không — tách riêng khỏi `hotspotPlayback`
+  // vì mobile cần thay cả thanh điều khiển ngay khi vào chế độ 3D, chưa cần
+  // chọn hotspot nào.
+  const exploreActive = player.exploreMode !== null;
+  const hotspotPlayback = exploreActive && player.selectedHighlight !== null;
 
-  const scrollCarousel = (ref: RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
-    ref.current?.scrollBy({ left: dir * 200, behavior: "smooth" });
+  const seekToClientX = (clientX: number) => {
+    if (player.duration <= 0) return;
+    const bar = timelineRef.current;
+    if (!bar) return;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    if (isEnded && ratio < 0.995) {
+      sceneSawNotEnded.current = false;
+      setEndedScene(null);
+    }
+    player.seek(ratio * player.duration);
+  };
+
+  const openPopup = (next: ActiveTourPopup) => {
+    if (!next) return;
+    wasPlayingBeforePopupRef.current = isPlaying;
+    if (isPlaying) player.pause();
+    if (next.kind === "overview_voice") {
+      setVisitedVoices((prev) => new Set(prev).add(`ov:${next.voice.id}`));
+    } else if (next.kind === "scene_voice") {
+      setVisitedVoices((prev) => new Set(prev).add(`clip:${next.clip.id}`));
+    }
+    setActivePopup(next);
+  };
+
+  const closePopup = () => {
+    setActivePopup(null);
+    if (wasPlayingBeforePopupRef.current && !isEnded) {
+      wasPlayingBeforePopupRef.current = false;
+      void player.play().catch(() => {});
+    }
   };
 
   return (
@@ -269,19 +352,34 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
         aria-label="Tour navigation"
       >
         <div className={styles.ssNavBars}>
-          {keys.map((key) => {
+          {keys.map((key, idx) => {
             const active = key === sceneKey;
+            const isFirst = idx === 0;
+            const isLast = keys.length > 1 && idx === keys.length - 1;
+            const hasIcon = isFirst || isLast;
+            const displayNo = String(idx);
             return (
-              <div key={key} className={styles.ssNavBarGroup}>
+              <div
+                key={key}
+                className={`${styles.ssNavBarGroup} ${hasIcon ? styles.survey : ""}`}
+              >
                 <Link
                   href={`/content/${slug}/${key}`}
                   role="tab"
                   aria-selected={active}
                   className={`${styles.ssNavBar} ${active ? styles.ssActiveNavBar : ""}`}
-                  data-no={key}
-                  aria-label={`Scene ${key}`}
+                  data-no={hasIcon ? undefined : displayNo}
+                  aria-label={sceneTitle(key) || `Scene ${displayNo}`}
                   title={sceneTitle(key)}
                 >
+                  {hasIcon && (
+                    <span className={styles.ssNavBarIcon} aria-hidden="true">
+                      <img
+                        src={`${INTERACTIVE_ICONS}/${isFirst ? "navigation_home.svg" : "navigation_flag.svg"}`}
+                        alt=""
+                      />
+                    </span>
+                  )}
                   <span className={styles.ssDivBarText}>{sceneTitle(key)}</span>
                 </Link>
               </div>
@@ -302,8 +400,33 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
         <p>{payload.heritage.region}</p>
       </footer>
 
-      {/* Scene-transition blackout */}
-      <div className={`${styles.sceneFade} ${sceneFading ? styles.sceneFadeActive : ""}`} aria-hidden="true" />
+      <div
+        id="topLoadingBar"
+        className={styles.top_loading_bar}
+        style={{
+          display:
+            !frameLoading && (isRefining || isSecondaryLoading || player.isSceneTransitioning) ? "block" : "none",
+        }}
+        role="progressbar"
+        aria-label="Loading texture"
+        aria-hidden={frameLoading || (!isRefining && !isSecondaryLoading && !player.isSceneTransitioning)}
+      />
+      {frameLoading ? (
+        <div className={styles.worldLoadOverlay} role="status" aria-live="polite" aria-label="Loading">
+          {payload.heritage.splash_image_url ? (
+            <div
+              className={styles.worldLoadBg}
+              style={{ backgroundImage: `url("${payload.heritage.splash_image_url.replace(/["\\\n\r]/g, "")}")` }}
+            />
+          ) : null}
+          <div className={styles.worldLoadGroup}>
+            <div className={styles.worldLoadTitle}>Loading</div>
+            <div className={styles.worldLoadTrack} aria-hidden="true">
+              <div className={`${styles.worldLoadFill} ${styles.worldLoadFillIndeterminate}`} />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Bottom media strip */}
       <div
@@ -315,14 +438,25 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
         <div
           className={styles.closedCaptionsGroup}
           id="closedCaptionsGroup"
-          style={{ display: ccOn ? "block" : "none" }}
+          style={{ display: ccOn && !exploreActive ? "block" : "none" }}
         >
           <div className={styles.closedCaptions} id="closedCaptions">
-            <div
-              className={styles.closedCaptionsText}
-              dir="auto"
-              id="closedCaptionsText"
-            >{player.captionText}</div>
+            {(() => {
+              const isAudioLoading =
+                hasAudio &&
+                !isEnded &&
+                !player.error &&
+                (player.isSceneTransitioning || player.duration === 0);
+              return (
+                <div
+                  className={`${styles.closedCaptionsText} ${isAudioLoading ? styles.ccLoading : ""}`}
+                  dir="auto"
+                  id="closedCaptionsText"
+                >
+                  {isAudioLoading ? "Audio Loading..." : player.captionText}
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -331,48 +465,78 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
           id="mediaStripContent"
           style={{ display: "block" }}
         >
-          {/* Interactive media carousel */}
-          <div className={styles.intMediaCarousel} id="intMediaCarousel">
-            <button
-              tabIndex={0}
-              className={`${styles.carouselArrow} ${styles.navIconBg}`}
-              id="intCarouselArrow_left"
-              aria-label="Scroll left"
-              onClick={() => scrollCarousel(intViewportRef, -1)}
-            >
-              <LeftOutlined
-                className={`${styles.navIcons} ${styles.carouselArrowIcon}`}
-                aria-hidden="true"
-              />
-            </button>
+          {/* Voices + media items carousel (Scene view) */}
+          <SceneMediaCarousel
+            visible={!exploreActive}
+            isOverview={sceneKey === "s0"}
+            voices={isEnded ? payload.heritage.voices ?? [] : []}
+            voiceClips={isEnded ? scene?.voice_clips ?? [] : []}
+            mediaItems={scene?.media ?? []}
+            visitedVoices={visitedVoices}
+            onSelectOverviewVoice={(voice) =>
+              openPopup({ kind: "overview_voice", voice })
+            }
+            onSelectSceneVoiceClip={(clip) =>
+              openPopup({ kind: "scene_voice", clip })
+            }
+            onSelectMediaItem={(item) =>
+              openPopup({ kind: "media_item", item })
+            }
+          />
 
-            <div
-              className={styles.intCarouselViewport}
-              id="intCarouselViewport"
-              ref={intViewportRef}
-            >
-              <div
-                className={styles.intMediaCarouselItems}
-                id="intMediaCarouselItems"
-              />
-            </div>
+          {/* Interactive media carousel (Explore view) */}
+          <InteractiveMediaCarousel
+            visible={exploreActive}
+            highlights={player.interactive?.highlights ?? []}
+            selectedHighlightId={player.selectedHighlight?.id ?? null}
+            onSelectHighlight={(id) => player.selectHighlight(id)}
+          />
 
-            <button
-              tabIndex={0}
-              className={`${styles.carouselArrow} ${styles.navIconBg}`}
-              id="intCarouselArrow_right"
-              aria-label="Scroll right"
-              onClick={() => scrollCarousel(intViewportRef, 1)}
-            >
-              <RightOutlined
-                className={`${styles.navIcons} ${styles.carouselArrowIcon}`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-
-          {/* Playback timeline */}
-          <div className={styles.playbackTimeline} id="playbackTimeline">
+          {/* Playback timeline (click or drag to seek) */}
+          <div
+            ref={timelineRef}
+            className={`${styles.playbackTimeline} ${isEnded ? styles["playbackTimeline--done"] : ""}`}
+            id="playbackTimeline"
+            role="slider"
+            tabIndex={player.duration > 0 ? 0 : -1}
+            aria-label="Scene narration progress"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(player.duration)}
+            aria-valuenow={Math.round(player.currentTime)}
+            style={{ cursor: player.duration > 0 ? "pointer" : "default" }}
+            onPointerDown={(event) => {
+              if (player.duration <= 0) return;
+              isScrubbingRef.current = true;
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+              seekToClientX(event.clientX);
+            }}
+            onPointerMove={(event) => {
+              if (!isScrubbingRef.current) return;
+              seekToClientX(event.clientX);
+            }}
+            onPointerUp={(event) => {
+              if (!isScrubbingRef.current) return;
+              isScrubbingRef.current = false;
+              event.currentTarget.releasePointerCapture?.(event.pointerId);
+            }}
+            onPointerCancel={() => {
+              isScrubbingRef.current = false;
+            }}
+            onKeyDown={(event) => {
+              if (player.duration <= 0) return;
+              if (event.key === "ArrowLeft") {
+                event.preventDefault();
+                if (isEnded) {
+                  sceneSawNotEnded.current = false;
+                  setEndedScene(null);
+                }
+                player.seekBy(-5);
+              } else if (event.key === "ArrowRight") {
+                event.preventDefault();
+                player.seekBy(5);
+              }
+            }}
+          >
             <div
               className={styles.playbackTimelineFill}
               id="playbackTimelineFill"
@@ -457,45 +621,14 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
             <div
               className={`${styles.playbackControls} ${hotspotPlayback ? styles.interactivePlaybackControls : ""}`}
               data-playback-mode={hotspotPlayback ? "interactive" : "scene"}
+              data-explore={exploreActive ? "1" : undefined}
+              data-playpen={hotspotPlayback ? "1" : undefined}
+              data-cta={showDiveInline ? "1" : undefined}
             >
-              {hotspotPlayback ? (
-                <>
-                  <button
-                    aria-label="Reset camera"
-                    className={`${styles.intResetButton} ${styles.intButton} ${styles.ssButton} ${styles["intBtn--scene"]}`}
-                    id="intResetButton"
-                    type="button"
-                    onClick={player.resetExplore}
-                  >
-                    <Image
-                      className={styles.intButtonImg}
-                      src={`${INTERACTIVE_ICONS}/playpen_restart.svg`}
-                      alt="Reset camera"
-                      width={24}
-                      height={24}
-                      unoptimized
-                    />
-                    <div className={styles.intNavToolTip}>Reset camera</div>
-                  </button>
-                  <button
-                    aria-label="Go back"
-                    className={`${styles.intExitButton} ${styles.intButton} ${styles.ssButton} ${styles["intBtn--scene"]}`}
-                    id="intExitButton"
-                    type="button"
-                    onClick={exitExplore}
-                  >
-                    <Image
-                      className={styles.intButtonImg}
-                      src={`${INTERACTIVE_ICONS}/playpen_exit.svg`}
-                      alt="Go back"
-                      width={24}
-                      height={24}
-                      unoptimized
-                    />
-                    <div className={styles.intNavToolTip}>Go back</div>
-                  </button>
-                </>
-              ) : <>
+              {/* Cụm narration của scene. Trên mobile khi đang ở Dive Deeper
+                  CSS ẩn hẳn cụm này để nhường chỗ cho cặp nút playpen. */}
+              {!hotspotPlayback && (
+              <div className={styles.scenePlaybackGroup}>
               {/* Previous scene / Replay scene (cùng một nút) */}
               <button
                 id="prev-replay"
@@ -515,6 +648,10 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
                 </div>
               </button>
 
+              {/* Cụm 3 nút 15s + Play/Pause. Desktop: `display: contents` nên
+                  vẫn nằm phẳng trong thanh. Mobile: ẩn hẳn (xem `.seekGroup`)
+                  để nhường chỗ cho CTA "Dive Deeper" nằm ngay trong thanh. */}
+              <div className={styles.seekGroup}>
               {/* Back 15 — làm mờ & khóa khi narration đã hết */}
               <button
                 tabIndex={0}
@@ -646,6 +783,42 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
                 </svg>
                 <div className={styles.ssNavToolTip}>Forward 15 seconds</div>
               </button>
+              </div>
+
+              {/* CTA "Dive Deeper" nằm trong thanh playback — chỉ hiện ở mobile,
+                  thay đúng chỗ 3 nút vừa bị ẩn (CSS `.diveDeeperInline`). */}
+              {showDiveInline && (
+                <button
+                  type="button"
+                  id="diveDeeperInline"
+                  className={styles.diveDeeperInline}
+                  aria-label={diveLabel}
+                  onClick={enterExplore}
+                >
+                  {/* Chế độ đi bộ ("Explore in 3D") dùng dải dấu chân, không
+                      dùng icon lens — giống `.exploreCorner.free-explore` của
+                      nút góc trên desktop (ở đó lens bị `visibility: hidden`).
+                      "Dive Deeper" mới dùng lens. */}
+                  {player.initialExploreMode === "walk" ? (
+                    <span className={styles.diveDeeperFootsteps} aria-hidden="true">
+                      {Array.from({ length: 3 }, (_, index) => (
+                        <Image
+                          key={index}
+                          className={`${styles.footstepMini} ${styles[index % 2 === 0 ? "footstepMini-l" : "footstepMini-r"]}`}
+                          src={`${UI_ICONS}/icon_footstep_${index % 2 === 0 ? "l" : "r"}.svg`}
+                          width={14}
+                          height={32}
+                          alt=""
+                          unoptimized
+                        />
+                      ))}
+                    </span>
+                  ) : (
+                    <Image src={`${UI_ICONS}/explore_lens.svg`} width={24} height={24} alt="" aria-hidden="true" unoptimized />
+                  )}
+                  <span>{diveLabel}</span>
+                </button>
+              )}
 
               {/* Next scene / Skip */}
               <div className={styles.ringButtonGroup}>
@@ -681,7 +854,54 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
                   style={{ display: "none" }}
                 />
               </div>
-              </>}
+              </div>
+              )}
+
+              {/* Reset camera / Go back — cặp nút playpen của bản gốc.
+                  Desktop: chỉ hiện khi đang mở một hotspot. Mobile: hiện ngay
+                  khi vào Dive Deeper (xem CSS `.playpenPlayback`). */}
+              {exploreActive && (
+                <div className={styles.playpenPlayback}>
+                  <button
+                    aria-label="Reset camera"
+                    className={`${styles.intResetButton} ${styles.intButton} ${styles.ssButton} ${styles["intBtn--scene"]}`}
+                    id="intResetButton"
+                    type="button"
+                    // Chưa mở badge nào thì chưa có gì để "reset" — khoá nút lại,
+                    // CSS làm mờ đi. Chọn một lens badge xong mới bật lại.
+                    disabled={!hotspotPlayback}
+                    aria-disabled={!hotspotPlayback}
+                    onClick={player.resetExplore}
+                  >
+                    <Image
+                      className={styles.intButtonImg}
+                      src={`${INTERACTIVE_ICONS}/playpen_restart.svg`}
+                      alt="Reset camera"
+                      width={24}
+                      height={24}
+                      unoptimized
+                    />
+                    <div className={styles.intNavToolTip}>Reset camera</div>
+                  </button>
+                  <button
+                    aria-label="Go back"
+                    className={`${styles.intExitButton} ${styles.intButton} ${styles.ssButton} ${styles["intBtn--scene"]}`}
+                    id="intExitButton"
+                    type="button"
+                    onClick={exitExplore}
+                  >
+                    <Image
+                      className={styles.intButtonImg}
+                      src={`${INTERACTIVE_ICONS}/playpen_exit.svg`}
+                      alt="Go back"
+                      width={24}
+                      height={24}
+                      unoptimized
+                    />
+                    <div className={styles.intNavToolTip}>Go back</div>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* System controls */}
@@ -847,7 +1067,12 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
 
       {/* Transient toast */}
       <div className={styles.toast} role="status" aria-live="polite" />
-      {isEnded && <ExploreControls interactive={player.interactive} mode={player.exploreMode}
+      {/* Gợi ý kéo để xoay: chỉ hiện khi narration đã xong và đang ở scene view
+          (vào chế độ 3D thì đã có tooltip điều khiển riêng). Tự tắt sau cú kéo
+          canvas đầu tiên — xem `LookAroundHint`. Không có model 3D thì không có
+          gì để xoay nên ẩn luôn. */}
+      <LookAroundHint key={playbackKey} hidden={!allowLookAround || player.exploreMode !== null} />
+      {isEnded && isModelReady && <ExploreControls interactive={player.interactive} mode={player.exploreMode}
         onEnter={enterExplore} onReset={player.resetExplore} onExit={exitExplore}
         initialMode={player.initialExploreMode} onSelectHighlight={player.selectHighlight}
         selectedHighlightId={player.selectedHighlight?.id} />}
@@ -856,8 +1081,72 @@ export default function HeritageViewer({ interactiveRoute = false }: { interacti
       {player.exploreMode === "walk" && <ExploreTooltip key={`tip-${playbackKey}`} />}
       {player.exploreMode === "walk" && <ExploreInfoPanel key={`info-${playbackKey}`}
         title={player.exploreTitle} description={player.exploreDescription} />}
+      {/* Đi bộ trên mobile: không có WASD nên thay bằng cần gạt ảo. CSS chỉ bật
+          ở ≤768px, nên desktop vào chế độ này vẫn không thấy gì. */}
+      {player.exploreMode === "walk" && <MobileJoystick
+        onChange={player.setWalkStick} onRelease={player.releaseWalkStick} />}
       <HighlightPanel key={player.interactive?.id} highlight={player.selectedHighlight}
-        highlights={player.interactive?.highlights} onClose={player.closeHighlight} />
+        highlights={player.interactive?.highlights} muted={isMuted} onClose={player.closeHighlight} />
+      <TourMediaPopups activePopup={activePopup} muted={isMuted} onClose={closePopup} />
+
+      {/* WebGL check failed template (#errorPage) */}
+      <div
+        className={styles.errorPage}
+        id="errorPage"
+        role="alert"
+        style={{ display: isWebGLError ? "flex" : "none" }}
+      >
+        <div className={styles.errorOverlay_bg} id="errorOverlay_bg" />
+        <div className={styles.errorTextParent} id="errorTextParent">
+          <div className={styles.errorTitle} id="errorTitle">
+            WebGL check failed
+          </div>
+          <div className={styles.errorText} id="errorText">
+            To display a Tapestry in 3D we rely on{" "}
+            <a
+              href="https://en.wikipedia.org/wiki/WebGL"
+              target="_blank"
+              rel="noreferrer"
+            >
+              WebGL
+            </a>
+            , a standard rendering library in most modern browsers. Your browser
+            appears to be incompatible or WebGL has been disabled. Please refer
+            to your browser&apos;s documentation to enable WebGL or hardware
+            acceleration.
+          </div>
+        </div>
+      </div>
+
+      {/* WebGL graphics context lost template (#graphicsLostPage) */}
+      <div
+        className={styles.errorPage}
+        id="graphicsLostPage"
+        role="alert"
+        style={{ display: isGraphicsLost ? "flex" : "none" }}
+      >
+        <div className={styles.errorOverlay_bg} />
+        <div className={styles.errorTextParent}>
+          <div className={styles.errorTitle}>Graphics stopped responding</div>
+          <div className={styles.errorText}>
+            Your browser&apos;s 3D graphics stopped while playing this tour and
+            did not recover automatically. This usually means the device ran low
+            on graphics memory or the browser paused the page. Try closing other
+            tabs and reload the tour.
+          </div>
+          <div className={styles.errorActions}>
+            <button
+              type="button"
+              className={styles.errorReload}
+              id="graphicsLostReload"
+              onClick={() => window.location.reload()}
+            >
+              Reload the tour
+            </button>
+          </div>
+        </div>
+      </div>
+
       {(player.error || player.captionsError) && <p className={styles.playerError} role="alert">{player.error || player.captionsError}</p>}
     </div>
   );

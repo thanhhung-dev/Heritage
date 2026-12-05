@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+import math
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
+
+log = logging.getLogger(__name__)
 
 # Project root
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -54,6 +59,42 @@ class StartupSettings:
     cors_origins: tuple[str, ...] = field(default_factory=tuple)
     r2_public_base_url: str | None = None
     r2_allowed_asset_hosts: tuple[str, ...] = field(default_factory=tuple)
+    chat_timeout_seconds: float = 120.0
+
+
+def chat_requires_sources(environ: Mapping[str, str] | None = None) -> bool:
+    """Companion mode by default; explicitly opt in to the existing grounded RAG."""
+    env = os.environ if environ is None else environ
+    errors: list[str] = []
+    required = _boolean(env, "CHAT_REQUIRE_SOURCES", False, errors)
+    if errors:
+        log.warning("chat_source_policy_invalid")
+        return True
+    return required
+
+
+def chat_timeout_seconds(environ: Mapping[str, str] | None = None) -> float:
+    """One deadline policy for transient, persisted and area-locked chat."""
+    env = os.environ if environ is None else environ
+    try:
+        timeout = float(env.get("CHAT_TIMEOUT_SECONDS", "").strip() or "120")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError("CHAT_TIMEOUT_SECONDS must be a finite positive number of seconds.") from None
+    return timeout
+
+
+def answer_cache_revision(environ: Mapping[str, str] | None = None) -> str | None:
+    """Opt in only with a release revision; invalid cache config never stops chat."""
+    env = os.environ if environ is None else environ
+    errors: list[str] = []
+    enabled = _boolean(env, "ANSWER_CACHE_ENABLED", False, errors)
+    revision = env.get("ANSWER_CACHE_REVISION", "").strip()
+    if errors or (enabled and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", revision)):
+        log.warning("answer_cache_config_invalid")
+        return None
+    return revision if enabled else None
 
 
 def _is_http_url(value: str) -> bool:
@@ -104,6 +145,11 @@ def validate_startup_config(
 
     env = os.environ if environ is None else environ
     errors: list[str] = []
+
+    try:
+        chat_timeout = chat_timeout_seconds(env)
+    except ValueError as error:
+        errors.append(str(error))
 
     database_url = env.get("DATABASE_URL", "").strip()
     # Chat uses OpenSearch. PostgreSQL remains optional for heritage/business APIs.
@@ -235,6 +281,7 @@ def validate_startup_config(
         cors_origins=tuple(configured_cors_origins),
         r2_public_base_url=r2_public_base_url,
         r2_allowed_asset_hosts=r2_allowed_asset_hosts,
+        chat_timeout_seconds=chat_timeout,
     )
 
 

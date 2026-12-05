@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
+import { ProgressiveKTX2Loader, scheduleTextureSharpen } from "./progressive-ktx2";
+import { loadPreviewGlb } from "./preview-loader";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 
 function disposeModels(roots: Iterable<THREE.Object3D>) {
@@ -25,21 +26,129 @@ function disposeModels(roots: Iterable<THREE.Object3D>) {
   });
 }
 
+/** Tiến độ tải GLB — `ratio` = 0..1, `total` = 0 khi server không trả Content-Length. */
+export type ModelProgress = {
+  loaded: number;
+  total: number;
+  ratio: number;
+};
+
+/**
+ * Đọc body theo luồng để báo tiến độ thật.
+ *
+ * `response.arrayBuffer()` không cho biết đã nhận được bao nhiêu, nên với model
+ * ~100 MB thì thanh loading sẽ đứng im. Đọc bằng `getReader()` cho phép cộng dồn
+ * từng chunk và chia cho `Content-Length` của R2.
+ */
+async function readWithProgress(
+  response: Response,
+  onProgress?: (progress: ModelProgress) => void,
+): Promise<ArrayBuffer> {
+  const total = Number(response.headers.get("content-length")) || 0;
+  if (!response.body) {
+    const buffer = await response.arrayBuffer();
+    onProgress?.({ loaded: buffer.byteLength, total: buffer.byteLength, ratio: 1 });
+    return buffer;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  // Chỉ báo khi % đổi — model 100 MB đọc theo chunk sẽ bắn hàng nghìn lần
+  // callback, mỗi lần một lần render React.
+  let lastPercent = -1;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    // Giữ dưới 1 cho tới khi giải mã xong: tải xong byte chưa có nghĩa là model dùng được.
+    const ratio = total > 0 ? Math.min(loaded / total, 0.99) : 0;
+    const percent = Math.floor(ratio * 100);
+    if (percent !== lastPercent) {
+      lastPercent = percent;
+      onProgress?.({ loaded, total, ratio });
+    }
+  }
+
+  const buffer = new ArrayBuffer(loaded);
+  const view = new Uint8Array(buffer);
+  let offset = 0;
+  for (const chunk of chunks) {
+    view.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  // Không bắn ratio = 1 ở đây: tải xong mới là hết bước 1, còn giải mã nữa.
+  // Engine báo xong qua `onStatus(null)` → trang splash tự chuyển sang Start.
+  return buffer;
+}
+
 /** Cache theo URL trong một engine; loader sở hữu tài nguyên của mọi bản clone. */
 export function createModelLoader(renderer: THREE.WebGLRenderer) {
   const controller = new AbortController();
-  const decoder = new KTX2Loader().setTranscoderPath("/three/basis/").setWorkerLimit(2);
+  const decoder = new ProgressiveKTX2Loader().setTranscoderPath("/three/basis/").setWorkerLimit(2);
   decoder.detectSupport(renderer);
   const draco = new DRACOLoader().setDecoderPath("/three/draco/").setWorkerLimit(2);
   const loader = new GLTFLoader().setKTX2Loader(decoder).setDRACOLoader(draco);
   const cache = new Map<string, Promise<GLTF>>();
+  const settledUrls = new Set<string>();
+  const settleListeners = new Map<string, Set<() => void>>();
   const models = new Set<THREE.Object3D>();
+  const progressListeners = new Set<(url: string, progress: ModelProgress) => void>();
   let disposed = false;
 
-  async function fetchModel(url: string, onDecode?: () => void) {
+  function publishProgress(
+    url: string,
+    progress: ModelProgress,
+    onProgress?: (progress: ModelProgress) => void,
+  ) {
+    onProgress?.(progress);
+    for (const listener of progressListeners) listener(url, progress);
+  }
+
+  async function fetchModel(
+    url: string,
+    onDecode?: () => void,
+    onProgress?: (progress: ModelProgress) => void,
+    coarseFirst = false,
+  ) {
+    const report = (loaded: number, total: number) => {
+      publishProgress(url, {
+        loaded,
+        total,
+        ratio: total > 0 ? Math.min(loaded / total, 0.99) : 0,
+      }, onProgress);
+    };
+    if (coarseFirst) {
+      try {
+        const preview = await loadPreviewGlb(
+          url,
+          controller.signal,
+          (bytes) => loader.parseAsync(bytes, url.slice(0, url.lastIndexOf("/") + 1)),
+          (bytes) => {
+            const { promise, resolve, reject } = Promise.withResolvers<THREE.CompressedTexture>();
+            decoder.parse(bytes, resolve, reject);
+            return promise;
+          },
+          (texture) => scheduleTextureSharpen(renderer, texture),
+          report,
+        );
+        if (preview) {
+          if (disposed) {
+            disposeModels([preview.gltf.scene]);
+            throw new DOMException("Loader đã đóng", "AbortError");
+          }
+          models.add(preview.gltf.scene);
+          void preview.settled.then(() => markSettled(url));
+          return preview.gltf;
+        }
+      } catch (error) {
+        if (disposed || (error instanceof DOMException && error.name === "AbortError")) throw error;
+      }
+    }
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) throw new Error(`Không tải được model (HTTP ${response.status}).`);
-    const bytes = await response.arrayBuffer();
+    const bytes = await readWithProgress(response, (progress) => publishProgress(url, progress, onProgress));
     if (disposed) throw new DOMException("Loader đã đóng", "AbortError");
     onDecode?.();
     const gltf = await loader.parseAsync(bytes, url.slice(0, url.lastIndexOf("/") + 1));
@@ -48,21 +157,52 @@ export function createModelLoader(renderer: THREE.WebGLRenderer) {
       throw new DOMException("Loader đã đóng", "AbortError");
     }
     models.add(gltf.scene);
+    markSettled(url);
     return gltf;
   }
 
+  function markSettled(url: string) {
+    settledUrls.add(url);
+    const listeners = settleListeners.get(url);
+    settleListeners.delete(url);
+    if (!listeners) return;
+    for (const listener of listeners) listener();
+  }
+
   return {
-    load(url: string, onDecode?: () => void) {
+    load(
+      url: string,
+      onDecode?: () => void,
+      onProgress?: (progress: ModelProgress) => void,
+      onSettled?: () => void,
+      coarseFirst = false,
+    ) {
       if (disposed) return Promise.reject(new DOMException("Loader đã đóng", "AbortError"));
+      if (onSettled) {
+        if (settledUrls.has(url)) onSettled();
+        else {
+          const listeners = settleListeners.get(url) ?? new Set<() => void>();
+          listeners.add(onSettled);
+          settleListeners.set(url, listeners);
+        }
+      }
       let pending = cache.get(url);
       if (!pending) {
-        pending = fetchModel(url, onDecode).catch((error) => {
+        pending = fetchModel(url, onDecode, onProgress, coarseFirst).catch((error) => {
           cache.delete(url);
+          markSettled(url);
           throw error;
         });
         cache.set(url, pending);
       }
       return pending;
+    },
+    /** Báo tiến độ của mọi lượt tải đang chạy, kể cả lượt đã bắt đầu trước khi đăng ký. */
+    onProgress(listener: (url: string, progress: ModelProgress) => void) {
+      progressListeners.add(listener);
+      return () => {
+        progressListeners.delete(listener);
+      };
     },
     dispose() {
       disposed = true;
@@ -70,6 +210,7 @@ export function createModelLoader(renderer: THREE.WebGLRenderer) {
       disposeModels(models);
       models.clear();
       cache.clear();
+      progressListeners.clear();
       decoder.dispose();
       draco.dispose();
     },

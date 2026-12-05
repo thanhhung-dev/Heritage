@@ -1,3 +1,4 @@
+# Không còn được Compose dùng. Promtail hết LTS 2026-02-28; log đi qua alloy.alloy.
 server: {http_listen_port: 9080, grpc_listen_port: 0}
 positions: {filename: /tmp/positions.yaml}
 clients: [{url: http://loki:3100/loki/api/v1/push}]

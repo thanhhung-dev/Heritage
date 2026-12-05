@@ -1,17 +1,4 @@
-/**
- * Shared types for the Heritage 3D tour.
- *
- * Mirrors 1:1 the backend response schemas in
- * `apps/backend/schemas/heritage.py` (HeritageContentOut).
- *
- * Contract — `GET /api/heritages/{slug}` returns:
- *   { heritage, overview, scenes[] }
- *   - overview  : the intro scene (sequence -1), slug "s0"
- *   - scenes    : regular scenes (sequence 0..N-1), slug "s1".."sN"
- */
-
-// ── Leaf types (no forward refs) ─────────────────────────────────────────────
-
+import type { StudioCameraConfig, StudioEnvironmentConfig, StudioExploreAreaConfig } from './studio';
 export interface HeritageLanguage {
   code: string;
   name: string;
@@ -43,6 +30,24 @@ export interface HeritageSkyPreset {
   elevation: number | null;
   azimuth: number | null;
   exposure: number | null;
+  /**
+   * Các tham số tán xạ bổ sung của shader Sky, lưu trong bảng `sky_preset`
+   * (API trả về dạng camelCase; thiếu thì dùng mặc định của three.js).
+   * `mieDirectionalG` bị đánh vần sai (`mieDirctionalG`) trong dữ liệu nguồn
+   * nên bộ nạp dữ liệu phải chấp nhận cả hai khoá.
+   */
+  mieCoefficient?: number | null;
+  mieDirectionalG?: number | null;
+  /** Mây — `Sky` của three r186 dựng được trực tiếp từ hai tham số này. */
+  cloudCoverage?: number | null;
+  cloudDensity?: number | null;
+  /** Sao đêm: shader riêng của bản gốc, chưa dựng lại — giữ để dành. */
+  stars?: number | null;
+  /**
+   * Mật độ sương mù (`FogExp2`). Bản gốc để ở `threeJS_sets.fog_density` chứ
+   * không nằm trong preset; thiếu thì không dựng sương mù.
+   */
+  fogDensity?: number | null;
   light_settings: Record<string, unknown> | null;
 }
 
@@ -52,6 +57,13 @@ export interface HeritageCamera {
   start_target: number[] | Record<string, number> | null;
   zoom_position: number[] | Record<string, number> | null;
   zoom_target: number[] | Record<string, number> | null;
+  /**
+   * GLB **chỉ chứa camera + animation clip** (không mesh), thường vài chục KB.
+   *
+   * Có URL này thì quỹ đạo camera của cảnh do clip quyết định và được seek theo
+   * thời gian audio — thay cho cặp preset A/B. Optional để fixture cũ vẫn hợp lệ.
+   */
+  path_url?: string | null;
   instant_move: boolean;
 }
 
@@ -59,6 +71,7 @@ export interface HeritageVoiceClip {
   id: number;
   video_url: string | null;
   audio_url: string | null;
+  captions_url?: string | null;
   bubble_text: string | null;
   sort_order: number;
   voice: HeritageVoice;
@@ -75,10 +88,18 @@ export interface HeritageMediaItem {
   sort_order: number;
 }
 
+export interface GuideStory {
+  id: string;
+  label: string;
+  question: string;
+  source_ids: string[];
+}
+
 export interface HeritageInteractiveHighlight {
   id: number;
   popup_title: string | null;
   popup_text: string | null;
+  guide_stories?: GuideStory[];
   /** Thumbnail từ tour nguồn; API backend hiện chưa trả trường này. */
   thumb_url?: string | null;
   media_url: string | null;
@@ -124,13 +145,33 @@ export interface HeritageSceneHighlight {
 }
 
 
+export interface HeritageWater {
+  position: [number, number, number];
+  size: [number, number];
+  color?: string;
+  effect?: "fft";
+  waves?: number;
+  foam?: number;
+  unitScale?: number;
+  seaState?: "river" | "storm";
+  quality?: "economy" | "balanced";
+}
+
 export interface HeritageScene {
+  studio?: { camera: StudioCameraConfig | null; environment: StudioEnvironmentConfig | null; exploreArea: StudioExploreAreaConfig | null } | null;
   id: number;
   slug: string;
   title: string;
   description: string | null;
+  guide_stories?: GuideStory[];
   sequence: number;
+  /** Track phụ (ví dụ nội thất/ban đêm); thiếu URL thì im lặng. */
+  use_ambient_audio_alt?: boolean;
+  /** Chọn `heritage.interior_model_url` thay cho file thế giới mặc định. */
+  use_interior_model?: boolean;
   sky: HeritageSkyPreset | null;
+  /** Missing/null disables water; coordinates are in the scene model's world. */
+  water?: HeritageWater | null;
   camera: HeritageCamera;
   voice_clips: HeritageVoiceClip[];
   models: HeritageModelAsset[];
@@ -140,10 +181,21 @@ export interface HeritageScene {
 }
 
 
+export type ExperienceType = "story" | "metaverse";
+
+export interface MetaverseConfig {
+  spawn: {
+    position: [number, number, number];
+    target: [number, number, number];
+  } | null;
+  highlights: HeritageInteractiveHighlight[];
+}
+
 export interface HeritageSummary {
   id: number;
   slug: string;
   title: string;
+  experience_type?: ExperienceType;
   tagline: string | null;
   description: string | null;
   region: string | null;
@@ -156,6 +208,13 @@ export interface HeritageSummary {
   headline: string | null;
   map_zoom: number | null;
   hover_video_url: string | null;
+  ambient_audio_url?: string | null;
+  ambient_audio_alt_url?: string | null;
+  transition_sfx_url?: string | null;
+  exterior_model_url?: string | null;
+  interior_model_url?: string | null;
+  metaverse_model_url?: string | null;
+  metaverse_config?: MetaverseConfig | null;
   community_made: boolean;
   presented_by_logo_url: string | null;
   display_map: boolean;
