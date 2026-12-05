@@ -90,8 +90,11 @@ test("lens badge chọn đúng ID sau khi camera quay và không chọn khi ẩn
     highlights.pick(ray);
     assert.equal(selected, 901);
     highlights.select(null);
-    // 0.37 * lens_scale(20) gives a 7.4-wide badge. Probe its transparent corner.
-    highlights.pick(new THREE.Raycaster(new THREE.Vector3(5, -3, 3), new THREE.Vector3(-1, 0, 0)));
+    // Probe a transparent corner of the actual badge, whatever its world scale.
+    const marker = scene.getObjectByName("hotspot_901")?.children[0];
+    assert.ok(marker);
+    const corner = marker.localToWorld(new THREE.Vector3(-0.15, -0.15, 0));
+    highlights.pick(new THREE.Raycaster(camera.position.clone(), corner.sub(camera.position).normalize()));
     assert.equal(selected, null);
     highlights.show(false);
     highlights.select(null);
@@ -111,6 +114,125 @@ test("lens badge chọn đúng ID sau khi camera quay và không chọn khi ẩn
   }
 });
 
+test("lens badge giữ kích thước chiếu khi camera gần/xa, đổi góc, FOV hoặc zoom", () => {
+  const originalDocument = globalThis.document;
+  const context = {
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, fillText() {},
+  };
+  globalThis.document = { createElement: () => ({ width: 1024, height: 1024, getContext: () => context }) } as unknown as Document;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
+  const canvas = { clientHeight: 1080, style: { setProperty() {} } };
+  let hoverApproach: number | null = null;
+  const highlights = createInteractiveHighlights(scene, canvas as unknown as HTMLCanvasElement,
+    (target) => { hoverApproach = target?.approach ?? null; });
+  const base = TEST_TOUR.payload.scenes[1].interactive[0].highlights[0];
+  const projectedSize = (id: number) => {
+    const marker = scene.getObjectByName(`hotspot_${id}`)?.children[0];
+    assert.ok(marker);
+    const lower = marker.localToWorld(new THREE.Vector3(-0.185, -0.185, 0)).project(camera);
+    const upper = marker.localToWorld(new THREE.Vector3(0.185, 0.185, 0)).project(camera);
+    return { width: (upper.x - lower.x) * camera.aspect, height: upper.y - lower.y };
+  };
+  const close = (actual: number, expected: number) =>
+    assert.ok(Math.abs(actual - expected) < 1e-9, `mong ${expected}, nhận ${actual}`);
+  const update = () => {
+    camera.updateProjectionMatrix();
+    const animating = highlights.update(camera);
+    scene.updateMatrixWorld(true);
+    return animating;
+  };
+  try {
+    highlights.set([
+      { ...base, id: 11, lens_pos: [0, 0, 0], lens_scale: [10, 10, 10] },
+      { ...base, id: 22, lens_pos: [4, 0, -50], lens_scale: [10, 10, 10] },
+      { ...base, id: 33, lens_pos: [-4, 0, -50], lens_scale: [20, 10, 10] },
+      // Scale thực tế của Cung An Định: không được thu còn 1–4 px như bản lỗi.
+      { ...base, id: 44, lens_pos: [0, 20, -50], lens_scale: [0.4, 0.4, 0.4] },
+      { ...base, id: 55, lens_pos: [0, -20, -50], lens_scale: [1, 1, 1] },
+    ]);
+    highlights.show(true);
+    camera.position.set(0, 0, 50);
+    camera.lookAt(0, 0, 0);
+    update();
+    const reference = projectedSize(11);
+    assert.ok(reference.height > 0);
+    const smallReference = projectedSize(44);
+    // NDC cao 2; vòng chính trong texture có đường kính 500/1024 của quad.
+    const ringDiameterPx = smallReference.height / 2 * 1080 * 500 / 1024;
+    assert.ok(ringDiameterPx >= 24 - 1e-9, `badge scale 0.4 chỉ còn ${ringDiameterPx}px`);
+    close(projectedSize(55).height, smallReference.height);
+
+    for (const [position, fov, zoom, aspect] of [
+      [[0, 0, 5], 50, 1, 1],
+      [[0, 0, 150], 50, 1, 1],
+      [[0, 0, 0.2], 50, 1, 1],
+      [[100, 15, 25], 50, 1, 1],
+      [[0, 0, 50], 25, 1, 1],
+      [[0, 0, 50], 80, 2, 16 / 9],
+      [[0, 0, 50], 50, 0.5, 9 / 16],
+    ] as const) {
+      camera.position.set(...position);
+      camera.lookAt(0, 0, 0);
+      camera.fov = fov;
+      camera.zoom = zoom;
+      camera.aspect = aspect;
+      update(); // Bù camera ngay trong một frame, không đợi lerp ổn định.
+      for (const id of [11, 22, 33]) {
+        const size = projectedSize(id);
+        close(size.height, reference.height);
+        close(size.width, reference.width * (id === 33 ? 2 : 1));
+      }
+      for (const id of [44, 55]) close(projectedSize(id).height, smallReference.height);
+      assert.equal(update(), false, "camera đứng yên không được làm render mãi");
+
+      // Vùng click phải đi theo kích thước mới, kể cả khi camera áp sát.
+      highlights.select(null);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(0, reference.height * 0.2), camera);
+      highlights.pick(ray);
+      assert.equal(highlights.selectedId(), 11);
+      highlights.select(null);
+    }
+
+    // Hover vẫn phóng 1.12 lần, và vẫn đúng khi camera vừa tiến gần badge.
+    camera.position.set(0, 0, 50);
+    camera.lookAt(0, 0, 0);
+    camera.fov = 50;
+    camera.zoom = camera.aspect = 1;
+    update();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+    highlights.hover(ray);
+    assert.equal(hoverApproach, 0.75, "hover phải tiến gần 25% thay vì chỉ 10%");
+    for (let frame = 0; frame < 150; frame += 1) update();
+    close(projectedSize(11).height, reference.height * 1.12);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    update();
+    close(projectedSize(11).height, reference.height * 1.12);
+
+    highlights.select(11);
+    for (let frame = 0; frame < 150; frame += 1) update();
+    for (const id of [11, 22, 33, 44, 55]) close(projectedSize(id).height, 0);
+    highlights.select(null);
+    for (let frame = 0; frame < 150; frame += 1) update();
+    close(projectedSize(11).height, reference.height);
+    for (const height of [1080, 720, 480]) {
+      canvas.clientHeight = height;
+      update();
+      for (const id of [11, 44, 55]) {
+        const ringPx = projectedSize(id).height / 2 * height * 500 / 1024;
+        assert.ok(ringPx >= 24 - 1e-9, `badge ${id} chỉ còn ${ringPx}px khi viewport cao ${height}`);
+      }
+    }
+  } finally {
+    highlights.dispose();
+    globalThis.document = originalDocument;
+  }
+});
+
 test("mở panel điểm ⇒ TẤT CẢ lens badge thu về 0, không chỉ badge vừa bấm", () => {
   const originalDocument = globalThis.document;
   const context = {
@@ -120,6 +242,8 @@ test("mở panel điểm ⇒ TẤT CẢ lens badge thu về 0, không chỉ badg
   globalThis.document = { createElement: () => ({ width: 256, height: 256, getContext: () => context }) } as unknown as Document;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 0, 50);
+  camera.lookAt(0, 0, 0);
   const highlights = createInteractiveHighlights(scene);
   const base = TEST_TOUR.payload.scenes[1].interactive[0].highlights[0];
   /** Tỉ lệ hiện tại của marker, đọc thẳng từ scene graph. */
@@ -137,15 +261,15 @@ test("mở panel điểm ⇒ TẤT CẢ lens badge thu về 0, không chỉ badg
     assert.ok(Math.abs(actual - expected) < 1e-3, `mong ${expected}, nhận ${actual}`);
   try {
     highlights.set([
-      { ...base, id: 11, sort_order: 1, lens_pos: [0, 0, 0], lens_scale: [1, 1, 1] },
-      { ...base, id: 22, sort_order: 2, lens_pos: [0, 3, 0], lens_scale: [2, 2, 2] },
-      { ...base, id: 33, sort_order: 3, lens_pos: [0, -3, 0], lens_scale: [3, 3, 3] },
+      { ...base, id: 11, sort_order: 1, lens_pos: [0, 0, 0], lens_scale: [10, 10, 10] },
+      { ...base, id: 22, sort_order: 2, lens_pos: [0, 3, 0], lens_scale: [20, 20, 20] },
+      { ...base, id: 33, sort_order: 3, lens_pos: [0, -3, 0], lens_scale: [30, 30, 30] },
     ]);
     highlights.show(true);
     assert.equal(settle(), false, "chưa chọn gì thì không có animation");
-    close(scaleOf(11), 1);
-    close(scaleOf(22), 2);
-    close(scaleOf(33), 3);
+    close(scaleOf(11), 10);
+    close(scaleOf(22), 20);
+    close(scaleOf(33), 30);
 
     // Chọn badge 22: cả ba phải cùng teo, kể cả hai badge không liên quan.
     highlights.select(22);
@@ -157,9 +281,9 @@ test("mở panel điểm ⇒ TẤT CẢ lens badge thu về 0, không chỉ badg
     // Đóng panel: mọi badge phình lại đúng tỉ lệ gốc, không dính HOVER_SCALE.
     highlights.select(null);
     settle();
-    close(scaleOf(11), 1);
-    close(scaleOf(22), 2);
-    close(scaleOf(33), 3);
+    close(scaleOf(11), 10);
+    close(scaleOf(22), 20);
+    close(scaleOf(33), 30);
   } finally {
     highlights.dispose();
     globalThis.document = originalDocument;
@@ -891,7 +1015,7 @@ test("hover badge: camera bay tới trước badge rồi bay về đúng pose c�
     // Đích: gần đúng tỉ lệ yêu cầu (10 × 0.3) và đang "đối mặt" badge.
     assert.ok(Math.abs(camera.position.distanceTo(badge) - 3) < 1e-6,
       `dừng ở ${camera.position.distanceTo(badge)}, mong đợi 3`);
-    assert.ok(camera.position.y > 0, "góc máy phải ở phía trên badge để không bị địa hình che");
+    assert.ok(Math.abs(camera.position.y - origin.y) < 1e-6, "hover ngang không được tự nâng camera lên trên badge");
     const forward = camera.getWorldDirection(new THREE.Vector3());
     const toBadge = badge.clone().sub(camera.position).normalize();
     assert.ok(forward.dot(toBadge) > 0.999, "camera không hướng về badge");
@@ -906,6 +1030,50 @@ test("hover badge: camera bay tới trước badge rồi bay về đúng pose c�
     assert.ok(controls.target.distanceTo(targetBefore) < 1e-8, "target không trở lại pose cũ");
   } finally {
     controls.dispose();
+  }
+});
+
+test("hover badge giữ hướng tiếp cận 3D ở góc ngang, trên và dưới badge", () => {
+  for (const { position, point } of [
+    { position: [0, 0, 10], point: [0, 0, 0] },
+    { position: [3, 8, 12], point: [-1, 2, 0] },
+    // Camera và badge thật của Cung An Định: camera thấp hơn badge.
+    { position: [5.9527, 2.3733, 0.2778], point: [1.3848, 2.7496, 2.1022] },
+  ]) {
+    const harness = createDollyHarness();
+    const { camera, controls, controller } = harness;
+    const badge = new THREE.Vector3(...point);
+    try {
+      controller.applyPreset({ start_position: position, start_target: point } as Parameters<typeof controller.applyPreset>[0]);
+      const origin = camera.position.clone();
+      const targetBefore = controls.target.clone();
+      const upBefore = camera.up.clone();
+      const rotationBefore = camera.quaternion.clone();
+      const direction = origin.clone().sub(badge).normalize();
+      const distance = origin.distanceTo(badge);
+      controller.setDollyTarget({ point: badge, approach: 0.75, minDistance: 0.6 });
+
+      runFrames(harness, 0.3);
+      assert.ok(camera.position.clone().sub(badge).normalize().distanceTo(direction) < 1e-8,
+        "giữa chuyến hover đã tự đổi góc tiếp cận");
+      runFrames(harness, 0.7);
+      const expected = badge.clone().addScaledVector(direction, distance * 0.75);
+      assert.ok(camera.position.distanceTo(expected) < 1e-6,
+        `hover lệch đường tới badge: ${camera.position.toArray()} thay vì ${expected.toArray()}`);
+      assert.ok(camera.up.distanceTo(upBefore) < 1e-8, "hover làm nghiêng trục camera");
+      assert.ok(camera.quaternion.angleTo(rotationBefore) < 1e-6, "hover tự đổi hướng nhìn khi đã nhìn đúng badge");
+      const near = camera.position.clone();
+      runFrames(harness, 0.2);
+      assert.ok(camera.position.distanceTo(near) < 1e-6, "OrbitControls làm camera nhảy sau khi hover dừng");
+
+      controller.setDollyTarget(null);
+      runFrames(harness, 1);
+      assert.ok(camera.position.distanceTo(origin) < 1e-6, "rời badge không về vị trí cũ");
+      assert.ok(controls.target.distanceTo(targetBefore) < 1e-6, "rời badge không về điểm ngắm cũ");
+      assert.ok(camera.up.distanceTo(upBefore) < 1e-8, "rời badge không về trục camera cũ");
+    } finally {
+      controls.dispose();
+    }
   }
 });
 

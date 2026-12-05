@@ -1,5 +1,26 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+const RAW_API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"
+).replace(/\/+$/, "");
+
+function resolveApiBaseUrl(): string {
+  if (typeof window === "undefined") return RAW_API_BASE_URL;
+  const isLocalHost =
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1";
+  if (isLocalHost && /^https?:\/\//i.test(RAW_API_BASE_URL)) {
+    try {
+      const apiOrigin = new URL(RAW_API_BASE_URL).origin;
+      if (apiOrigin !== window.location.origin) {
+        return "/api/proxy";
+      }
+    } catch {
+      return RAW_API_BASE_URL;
+    }
+  }
+  return RAW_API_BASE_URL;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 // Admin identity and member records must come from the same application API.
 export const ADMIN_API_BASE_URL = API_BASE_URL;
