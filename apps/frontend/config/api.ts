@@ -4,10 +4,12 @@ const RAW_API_BASE_URL = (
 
 function resolveApiBaseUrl(): string {
   if (typeof window === "undefined") return RAW_API_BASE_URL;
-  const isLocalHost =
-    window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1";
-  if (isLocalHost && /^https?:\/\//i.test(RAW_API_BASE_URL)) {
+  const host = window.location.hostname;
+  const shouldProxy =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host.endsWith(".vercel.app");
+  if (shouldProxy && /^https?:\/\//i.test(RAW_API_BASE_URL)) {
     try {
       const apiOrigin = new URL(RAW_API_BASE_URL).origin;
       if (apiOrigin !== window.location.origin) {
