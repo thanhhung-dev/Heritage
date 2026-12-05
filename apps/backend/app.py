@@ -85,11 +85,13 @@ app.add_middleware(
     expose_headers=["X-Correlation-ID"],
 )
 app.middleware("http")(correlation_middleware)
+app.add_middleware(heritage.PreviewPrivacyMiddleware)
 
 app.include_router(auth.router)  # prefix="/api/auth" already in router
 app.include_router(admin_auth_router)
 app.include_router(admin_accounts_router)
 app.include_router(admin_rag_router)
+app.include_router(heritage.preview_router)
 app.include_router(admin_scenes_router)
 app.include_router(admin_scene_config_router)
 app.include_router(admin_knowledge.router, prefix="/api")
