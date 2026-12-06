@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_members import (
     MemberCreate,
     MemberCreateOut,

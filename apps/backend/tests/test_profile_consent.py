@@ -26,7 +26,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from apps.backend.app import app
-from apps.backend.db.base import configure_database, dispose_database
+from apps.backend.data.db.base import configure_database, dispose_database
 
 
 class ProfileConsentAPITests(unittest.TestCase):
@@ -39,8 +39,8 @@ class ProfileConsentAPITests(unittest.TestCase):
         admin_account is NOT created/dropped here - it belongs to the auth
         feature and must already exist for the FK to be valid.
         """
-        from apps.backend.db.base import AsyncSessionLocal
-        from apps.backend.models import Base
+        from apps.backend.data.db.base import AsyncSessionLocal
+        from apps.backend.data.models import Base
 
         async def create_tables():
             async with AsyncSessionLocal() as session:

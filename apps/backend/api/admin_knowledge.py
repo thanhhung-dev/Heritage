@@ -9,11 +9,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
-from apps.backend.core.config import cors_origins
-from apps.backend.core.security import require_admin
-from apps.backend.core.r2 import R2Storage
-from apps.backend.core.search import PassageStore, SearchError
-from apps.backend.db.base import AsyncSessionLocal
+from apps.backend.shared.config import cors_origins
+from apps.backend.shared.security import require_admin
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.integrations.search import PassageStore, SearchError
+from apps.backend.data.db.base import AsyncSessionLocal
 from apps.backend.schemas.knowledge import (DocumentPatch, DocumentRegister, FolderCreate, FolderRename,
                                             SourceContentOut, SourceContentWrite, UploadCreate)
 from apps.backend.services.knowledge import KnowledgeService, document_out

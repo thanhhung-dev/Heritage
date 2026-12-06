@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from apps.backend.ai.answering.conversation import CONVERSATION_SYSTEM  # noqa: E402
-from apps.backend.core.corpus import (  # noqa: E402
+from apps.backend.ai.ingestion.wiki_corpus import (  # noqa: E402
     INDEX_FILE,
     chunk_document,
     clean_wiki_text,
@@ -31,9 +31,9 @@ from apps.backend.core.corpus import (  # noqa: E402
     load_docs,
     wiki_url,
 )
-from apps.backend.core.kg import extract_names  # noqa: E402
-from apps.backend.core.prompt import NER_QUESTION, NER_TYPES, SYSTEM, user_msg  # noqa: E402
-from apps.backend.core.textutil import contains_name, sentences, strip_accents  # noqa: E402
+from apps.backend.ai.ingestion.wiki_kg import extract_names  # noqa: E402
+from apps.backend.ai.answering.grounded_prompt import NER_QUESTION, NER_TYPES, SYSTEM, user_msg  # noqa: E402
+from apps.backend.shared.textutil import contains_name, sentences, strip_accents  # noqa: E402
 
 OUT_TRAIN = ROOT / "data" / "train.jsonl"
 OUT_VALID = ROOT / "data" / "valid.jsonl"
@@ -485,7 +485,7 @@ NER_SENT_CHARS = (60, 400)
 
 def make_ner_samples(rng: random.Random, docs: list[dict], per_doc: int = NER_PER_DOC) -> list[dict]:
     """NER giữ SYSTEM cũ: object 4 khóa, không trộn schema hội thoại."""
-    from apps.backend.core.nerlabel import allowed_names, n_labels, ner_label
+    from apps.backend.ai.ingestion.wiki_nerlabel import allowed_names, n_labels, ner_label
 
     out: list[dict] = []
     for doc in docs:

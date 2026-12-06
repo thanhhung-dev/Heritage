@@ -2,8 +2,8 @@
 import unittest
 
 from apps.backend.api.admin import scene_config
-from apps.backend.core import security
-from apps.backend.core.assets import configure_asset_policy
+from apps.backend.shared import security
+from apps.backend.integrations.assets import configure_asset_policy
 from apps.backend.tests import test_admin_scenes as fixtures
 
 

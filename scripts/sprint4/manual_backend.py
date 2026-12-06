@@ -48,9 +48,9 @@ def drop_database(admin_url, database):
 
 
 def seed(database_url, password):
-    from apps.backend.core.security import hash_password
-    from apps.backend.models.knowledge import KnowledgeDocument, KnowledgeUpload
-    from apps.backend.models.revoked_token import RevokedToken
+    from apps.backend.shared.security import hash_password
+    from apps.backend.data.models.knowledge import KnowledgeDocument, KnowledgeUpload
+    from apps.backend.data.models.revoked_token import RevokedToken
 
     engine = create_engine(database_url)
     try:
@@ -84,7 +84,7 @@ def seed(database_url, password):
 
 async def search_setup(url, index, stack):
     from urllib.parse import urlsplit
-    from apps.backend.core.search import PassageStore
+    from apps.backend.integrations.search import PassageStore
     if urlsplit(url).hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise RuntimeError("Use the explicit loopback verification search cluster")
     async with PassageStore(url=url, index=index) as store:
@@ -97,7 +97,7 @@ async def search_setup(url, index, stack):
 
 def search_cleanup(url, index):
     async def remove():
-        from apps.backend.core.search import PassageStore
+        from apps.backend.integrations.search import PassageStore
         async with PassageStore(url=url, index=index) as store:
             for path in (f"/{index}", f"/_search/pipeline/{index}-hybrid"):
                 response = await store.client.delete(store.url + path)
@@ -124,8 +124,8 @@ def source_cleanup(storage, key, owner, etag):
 
 
 def prepare_rag(stack, database_url, owner, index):
-    from apps.backend.core.r2 import R2Storage, knowledge_prefix
-    from apps.backend.models.knowledge import KnowledgeDocument
+    from apps.backend.integrations.r2 import R2Storage, knowledge_prefix
+    from apps.backend.data.models.knowledge import KnowledgeDocument
     search_url = os.environ.get("OPENSEARCH_TEST_URL", "")
     if not search_url:
         raise RuntimeError("--rag requires explicit OPENSEARCH_TEST_URL")
@@ -178,7 +178,7 @@ def check_http(base, password, document_id):
                     assert actual.json()["processed_documents"] == 1
                     assert actual.json()["indexed_passages"] > 0
                     async def verify_vector():
-                        from apps.backend.core.search import PassageStore
+                        from apps.backend.integrations.search import PassageStore
                         async with PassageStore() as store:
                             result = await store._request("POST", f"/{store.index}/_search", json={
                                 "size": 1, "query": {"term": {"document_key": document_id}}})

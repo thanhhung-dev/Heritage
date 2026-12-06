@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
 from apps.backend.api import chat as chat_api
-from apps.backend.core.search import SearchError
+from apps.backend.integrations.search import SearchError
 from apps.backend.services.passages import PassageRepository
 
 
@@ -21,9 +21,9 @@ from apps.backend.services.passages import PassageRepository
 def patched_llama_http(**kwargs):
     mock = Mock(**kwargs)
     with (
-        patch("apps.backend.core.llm.llama_http_post", mock),
-        patch("apps.backend.ai.providers.llm.llama_http_post", mock),
-        patch("apps.backend.core.llm._count_prompt_tokens", return_value=1000),
+        patch("apps.backend.integrations.llm.llama_http_post", mock),
+        patch("apps.backend.integrations.providers.llm.llama_http_post", mock),
+        patch("apps.backend.integrations.llm._count_prompt_tokens", return_value=1000),
     ):
         yield mock
 
@@ -147,7 +147,7 @@ class ChatApiTests(unittest.TestCase):
         failing_client.start_as_current_observation.side_effect = RuntimeError("telemetry down")
         with (
             patch.object(chat_api, "generate_response", return_value=model_answer("Không đổi")),
-            patch("apps.backend.core.observability._langfuse_client", return_value=failing_client),
+            patch("apps.backend.shared.observability._langfuse_client", return_value=failing_client),
         ):
             response = self.client.post("/api/chat", json={"message": "Câu hỏi"})
         self.assertEqual(response.json()["answer"], "Không đổi")

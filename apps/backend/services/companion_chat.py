@@ -14,12 +14,12 @@ from apps.backend.ai.answering.conversation import (
     is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops, prior_user_questions,
     retrieval_question, rewrite_followup, visible_answer,
 )
-from apps.backend.common.config import chat_requires_sources
+from apps.backend.shared.common.config import chat_requires_sources
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
 )
-from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups, is_relation_question
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import guide_stories

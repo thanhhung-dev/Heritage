@@ -1,5 +1,5 @@
 from fastapi import APIRouter,Depends,Response
-from apps.backend.core.security import get_auth_db,require_admin
+from apps.backend.shared.security import get_auth_db,require_admin
 from apps.backend.schemas.admin_dashboard import DashboardSummary
 from apps.backend.services.admin_dashboard import dashboard
 

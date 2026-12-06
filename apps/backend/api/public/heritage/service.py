@@ -13,10 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from apps.backend.common.models.heritage import Heritage
-from apps.backend.common.models.interactive import Interactive
-from apps.backend.common.models.scene import Scene
-from apps.backend.common.models.voice_clip import VoiceClip
+from apps.backend.data.common.models.heritage import Heritage
+from apps.backend.data.common.models.interactive import Interactive
+from apps.backend.data.common.models.scene import Scene
+from apps.backend.data.common.models.voice_clip import VoiceClip
 
 
 

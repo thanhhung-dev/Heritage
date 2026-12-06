@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from apps.backend.common.config import chat_requires_sources
+from apps.backend.shared.common.config import chat_requires_sources
 from apps.backend.ai.answering.conversation import conversation_messages
 from apps.backend.api.public.chat.schemas import ChatRequest, TourReplyContext
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
@@ -80,7 +80,7 @@ class CompanionPolicyTests(unittest.TestCase):
         self.assertNotIn('retrieval_status:', messages[-1]['content'])
 
     def test_both_base_prompts_allow_plain_chat_without_an_empty_source_template(self):
-        for name in ('apps.backend.core.prompt', 'apps.backend.ai.answering.prompt'):
+        for name in ('apps.backend.ai.answering.grounded_prompt', 'apps.backend.ai.answering.prompt'):
             module = importlib.import_module(name)
             with patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'false'}):
                 messages = module.chat_messages('', 'Giải thích đơn giản nhé')
@@ -498,7 +498,7 @@ class CompanionAdapterTests(unittest.IsolatedAsyncioTestCase):
 class CompanionCacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from apps.backend.services.passages import PassageEvidence
-        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.integrations.answer_cache import RedisAnswerStore
         from apps.backend.tests.test_answer_cache import RedisMemory
 
         self.enterContext(patch.dict(os.environ, {'CHAT_REQUIRE_SOURCES': 'false',

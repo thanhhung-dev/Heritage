@@ -367,7 +367,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
 class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
-        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.integrations.answer_cache import RedisAnswerStore
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory
 

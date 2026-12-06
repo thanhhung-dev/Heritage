@@ -10,9 +10,9 @@ from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.r2 import knowledge_prefix, safe_name
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.rag_pipeline import RagPipeline, ReindexJob
+from apps.backend.integrations.r2 import knowledge_prefix, safe_name
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.rag_pipeline import RagPipeline, ReindexJob
 from apps.backend.schemas.rag_pipeline import JobOut, PipelineCreate, PipelineOut, PipelineUpdate
 from apps.backend.services.review_gate import require_approved_revisions
 from apps.backend.services.admin_audit import record_event

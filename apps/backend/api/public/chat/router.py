@@ -16,16 +16,16 @@ from apps.backend.ai.answering.conversation import (
     visible_answer,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
-from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
-from apps.backend.ai.providers.llm import generate_response, get_generation_details
-from apps.backend.core.observability import correlation_id, observe_grounded_qa, rag_observation
-from apps.backend.common.search.opensearch import PassageStore, SearchError
+from apps.backend.integrations.providers.llm import generate_response, get_generation_details
+from apps.backend.shared.observability import correlation_id, observe_grounded_qa, rag_observation
+from apps.backend.integrations.common.search.opensearch import PassageStore, SearchError
 from apps.backend.ai.retrieval.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
 from apps.backend.services.tour_chat import TourChatError, answer_in_area
 from apps.backend.services.tour_suggestions import suggest_tour_questions
-from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
+from apps.backend.integrations.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, publish_stream_status, validated_tour_context
 from apps.backend.services.chat_context import question_with_context

@@ -4,8 +4,8 @@ from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from apps.backend.core.assets import asset_policy
-from apps.backend.models.admin_asset import AdminAssetUpload
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.data.models.admin_asset import AdminAssetUpload
 from apps.backend.schemas.admin_asset import AssetUploadTicket, StoredAsset
 from apps.backend.services.admin_audit import record_event
 from apps.backend.services.admin_common import require_tables, utc

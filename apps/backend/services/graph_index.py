@@ -10,7 +10,7 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from apps.backend.common.utils.text import strip_accents
+from apps.backend.shared.common.utils.text import strip_accents
 from apps.backend.services.tour_passages import matches_reviewed_passage
 
 _CACHE: dict[str, tuple[tuple[int, int], list[dict]]] = {}

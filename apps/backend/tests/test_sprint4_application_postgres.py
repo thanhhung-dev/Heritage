@@ -21,9 +21,9 @@ from sqlalchemy.pool import NullPool
 
 from apps.backend.api import auth, heritage
 from apps.backend.api.admin import accounts, auth as admin_auth, rag, scene_config, scenes
-from apps.backend.core import security
-from apps.backend.core.assets import configure_asset_policy
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.shared import security
+from apps.backend.integrations.assets import configure_asset_policy
+from apps.backend.data.models.revoked_token import RevokedToken
 from apps.backend.services.account_status import update_account_status
 from apps.backend.tests import test_sprint4_postgres as fixtures
 

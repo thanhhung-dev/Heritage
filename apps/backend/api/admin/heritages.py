@@ -2,8 +2,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import select
-from apps.backend.models.language import Language
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.data.models.language import Language
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_heritage import AdminHeritageOut, HeritageCreate, HeritageDelete, HeritagePublish, HeritageUpdate
 from apps.backend.services.admin_heritage import HeritageAdminService
 from apps.backend.services.heritage_readiness import publication_readiness

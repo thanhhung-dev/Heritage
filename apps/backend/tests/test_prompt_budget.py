@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from apps.backend.core import llm
+from apps.backend.integrations import llm
 
 
 def byte_tokens(messages):
@@ -15,7 +15,7 @@ def byte_tokens(messages):
 
 class PromptBudgetTests(unittest.TestCase):
     def setUp(self):
-        self.module = importlib.import_module('apps.backend.core.prompt_budget')
+        self.module = importlib.import_module('apps.backend.ai.answering.prompt_budget')
 
     def test_small_prompt_is_preserved(self):
         context = '[Passage a]\nGiá vé 150.000 đồng.'

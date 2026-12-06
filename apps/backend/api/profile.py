@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.security import get_current_user
-from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.models.user import UserConsent, UserProfile
+from apps.backend.shared.security import get_current_user
+from apps.backend.data.db.base import AsyncSessionLocal
+from apps.backend.data.models.user import UserConsent, UserProfile
 from apps.backend.schemas.user import (
     BadgeResponse,
     MilestoneLevelResponse,

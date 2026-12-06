@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.api.public.chat.schemas import ChatRequest
-from apps.backend.core.prompt_budget import PromptBudgetError
+from apps.backend.ai.answering.prompt_budget import PromptBudgetError
 from apps.backend.services import web_research as web
 from apps.backend.services.companion_chat import answer_as_companion
 

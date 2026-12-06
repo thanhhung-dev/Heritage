@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends
 
 from apps.backend.api.admin.dependencies import local_only
-from apps.backend.core.security import require_admin
+from apps.backend.shared.security import require_admin
 from apps.backend.api.admin.documents import router as documents
 from apps.backend.api.admin.storage import router as storage
 from apps.backend.api.admin.uploads import router as uploads

@@ -12,9 +12,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.r2 import FILE_TYPES, R2Storage, knowledge_prefix, safe_name
-from apps.backend.core.search import PassageStore, SearchError
-from apps.backend.models.knowledge import KnowledgeDocument, KnowledgeUpload
+from apps.backend.integrations.r2 import FILE_TYPES, R2Storage, knowledge_prefix, safe_name
+from apps.backend.integrations.search import PassageStore, SearchError
+from apps.backend.data.models.knowledge import KnowledgeDocument, KnowledgeUpload
 from apps.backend.schemas.knowledge import UploadCreate
 
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from apps.backend.common.config import chat_requires_sources
+from apps.backend.shared.common.config import chat_requires_sources
 
 NER_TYPES: tuple[str, ...] = ("người", "địa điểm", "sự kiện", "thời gian")
 

@@ -9,7 +9,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from apps.backend.ai.answering.prompt import SYSTEM, user_msg
-from apps.backend.common.config import chat_requires_sources
+from apps.backend.shared.common.config import chat_requires_sources
 from apps.backend.services.heritage_graph import in_entity_follow_up, neighbor_follow_ups
 from apps.backend.services.tour_scope import area_system_policy, allowed_output, normalized, resolve_area
 

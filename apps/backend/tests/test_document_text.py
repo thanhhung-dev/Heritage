@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from apps.backend.core.document_text import IngestionError, extract_text
+from apps.backend.ai.ingestion.document_text import IngestionError, extract_text
 from apps.backend.services.reindex_worker import read_document
 
 

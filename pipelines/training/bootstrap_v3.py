@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from apps.backend.core.corpus import INDEX_FILE, load_docs  # noqa: E402
+from apps.backend.ai.ingestion.wiki_corpus import INDEX_FILE, load_docs  # noqa: E402
 from pipelines.training.bootstrap_deep_qa import (  # noqa: E402
     DEFAULT_TEACHER,
     NO_SOURCE_QUESTIONS,

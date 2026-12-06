@@ -22,8 +22,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from apps.backend.api.heritage import get_service, router
-from apps.backend.core.assets import AssetUrlPolicy, configure_asset_policy
-from apps.backend.core.config import (
+from apps.backend.integrations.assets import AssetUrlPolicy, configure_asset_policy
+from apps.backend.shared.config import (
     ConfigurationError,
     cors_origins,
     validate_startup_config,

@@ -152,8 +152,8 @@ Cache outage nên được bypass ngắn hạn theo pattern context hiện có �
 
 ### Bước 1 — Store Redis độc lập, TTL không trượt
 
-- [x] Thêm `apps/backend/services/answer_cache.py` sở hữu key/payload, đọc/ghi Redis hữu hạn và fail-open; không nhét vào context worker.
-- [x] Bổ sung parsing enable/revision tại `apps/backend/common/config.py` theo pattern sẵn có; không sửa bản cấu hình legacy.
+- [x] Thêm `apps/backend/integrations/answer_cache.py` sở hữu key/payload, đọc/ghi Redis hữu hạn và fail-open; không nhét vào context worker.
+- [x] Bổ sung parsing enable/revision tại `apps/backend/shared/common/config.py` theo pattern sẵn có; không sửa bản cấu hình legacy.
 - [x] Thêm và chạy `apps/backend/tests/test_answer_cache.py`: TTL biên, đọc nhiều lần, concurrent write không gia hạn, JSON/schema lỗi, config thiếu và Redis lỗi, dùng fake clock/Redis giả lập.
 
 **Đầu ra bước 1:** store độc lập; thời điểm hoàn thành bước 1 chưa có caller. Bước 2 bên dưới đã nối caller và lifecycle, vẫn không bật env ngoài test hoặc cài thêm dependency.

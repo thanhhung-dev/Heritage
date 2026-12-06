@@ -13,10 +13,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from apps.backend.common.config import chat_timeout_seconds
-from apps.backend.core.llm import llama_abort_scope
-from apps.backend.core.security import decode_access_token, get_current_user
-from apps.backend.db.base import AsyncSessionLocal
+from apps.backend.shared.common.config import chat_timeout_seconds
+from apps.backend.integrations.llm import llama_abort_scope
+from apps.backend.shared.security import decode_access_token, get_current_user
+from apps.backend.data.db.base import AsyncSessionLocal
 from apps.backend.schemas.chat import (
     ChatAnswer, ChatMessageCreate, ChatResponse, ConversationDetailResponse, ConversationResponse,
     CurrentConversationResponse, TourChatMessageCreate,

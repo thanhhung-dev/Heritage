@@ -11,10 +11,10 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.email import send_account_setup_email
-from apps.backend.core.security import hash_password
-from apps.backend.models.admin import AdminAccount
-from apps.backend.models.member_workspace import MemberSetupToken, MemberWorkspace
+from apps.backend.integrations.email import send_account_setup_email
+from apps.backend.shared.security import hash_password
+from apps.backend.data.models.admin import AdminAccount
+from apps.backend.data.models.member_workspace import MemberSetupToken, MemberWorkspace
 from apps.backend.services.member_capabilities import frontend_origin, setup_email_ready
 from apps.backend.services.member_schema import workspace_ready
 

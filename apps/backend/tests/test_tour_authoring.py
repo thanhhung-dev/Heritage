@@ -93,7 +93,7 @@ class TourAuthoringTests(fixtures.StudioTests):
 
     def test_public_content_roundtrip_and_unpublished_guard(self):
         from apps.backend.api import heritage
-        from apps.backend.core import security
+        from apps.backend.shared import security
         self.app.include_router(heritage.router, prefix='/api')
         self.app.dependency_overrides[heritage.get_db] = self.app.dependency_overrides[security.get_auth_db]
         saved = self.client.post(self.url + '/studio/import', headers=self.admin, json=self.draft())
@@ -149,7 +149,7 @@ class TourAuthoringTests(fixtures.StudioTests):
 
     def test_existing_public_tour_without_workspace_table(self):
         from apps.backend.api import heritage
-        from apps.backend.core import security
+        from apps.backend.shared import security
         self.app.include_router(heritage.router, prefix='/api')
         self.app.dependency_overrides[heritage.get_db] = self.app.dependency_overrides[security.get_auth_db]
         self.sql('DROP TABLE admin_scene_workspace')
@@ -175,7 +175,7 @@ class TourAuthoringTests(fixtures.StudioTests):
         self.assertEqual(self.sql('SELECT cam_start_pos, cam_zoom_pos FROM scene WHERE id=1'), [(None, None)])
 
     def test_import_rolls_back_metadata_on_late_asset_error(self):
-        from apps.backend.core.assets import configure_asset_policy
+        from apps.backend.integrations.assets import configure_asset_policy
         import json
         self.assertEqual(self.client.put(self.url + '/studio', headers=self.admin, json=self.payload()).status_code, 200)
         settings = json.loads(self.sql('SELECT settings FROM admin_scene_workspace')[0][0])
@@ -190,7 +190,7 @@ class TourAuthoringTests(fixtures.StudioTests):
         self.assertEqual(state['signature'], data['expected_signature'])
 
     def test_import_and_workspace_reject_regular_user(self):
-        from apps.backend.core import security
+        from apps.backend.shared import security
         headers = self.headers(security.create_access_token({'sub': '2', 'role': 'admin'}))
         self.assertEqual(self.client.post(self.url + '/studio/import', headers=headers, json=self.draft()).status_code, 403)
         self.assertEqual(self.client.get('/api/admin/heritages/1/workspace', headers=headers).status_code, 403)

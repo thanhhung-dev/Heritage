@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.data.models.revoked_token import RevokedToken
 
 
 def token_digest(token: str) -> str:

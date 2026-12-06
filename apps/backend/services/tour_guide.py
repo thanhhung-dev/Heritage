@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from sqlalchemy import select
 
 from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.scene import Scene
-from apps.backend.models.interactive import Interactive
-from apps.backend.models.interactive_highlight import InteractiveHighlight
-from apps.backend.models.interactive_highlight_passage import InteractiveHighlightPassage
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.scene import Scene
+from apps.backend.data.models.interactive import Interactive
+from apps.backend.data.models.interactive_highlight import InteractiveHighlight
+from apps.backend.data.models.interactive_highlight_passage import InteractiveHighlightPassage
 from apps.backend.services.tour_scope import resolve_area
 
 GUIDE_STORIES: dict[tuple[str, str, str | None], tuple[GuideStory, ...]] = {}

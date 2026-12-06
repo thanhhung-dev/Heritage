@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_review import ReviewDecision, ReviewOut, ReviewPage, ReviewSubmit, DocumentWorkflowOut
 from apps.backend.services.admin_review import ReviewService
 

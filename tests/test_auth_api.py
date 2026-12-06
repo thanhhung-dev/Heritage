@@ -27,7 +27,7 @@ os.environ.setdefault("LLAMA_SERVER_URL", "http://localhost:8080")
 from fastapi.testclient import TestClient
 
 from apps.backend.app import app
-from apps.backend.db.base import configure_database
+from apps.backend.data.db.base import configure_database
 
 
 class AuthAPITests(unittest.TestCase):

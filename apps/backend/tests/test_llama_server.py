@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from apps.backend.core import llm
+from apps.backend.integrations import llm
 
 
 class LlamaServerTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class LlamaServerTests(unittest.TestCase):
             "usage": {"total_tokens": 42},
         }
 
-        with patch("apps.backend.core.llm.httpx.post", return_value=response) as post:
+        with patch("apps.backend.integrations.llm.httpx.post", return_value=response) as post:
             result = llm._llama_server_generate(
                 [{"role": "user", "content": "Xin chào"}],
                 max_tokens=123,
@@ -61,7 +61,7 @@ class LlamaServerTests(unittest.TestCase):
             "choices": [{"message": {"content": "", "reasoning_content": "<think>draft</think>{\"answer_type\":\"conversation\"}"}}],
             "model": "qwen3",
         }
-        with patch("apps.backend.core.llm.httpx.post", return_value=response):
+        with patch("apps.backend.integrations.llm.httpx.post", return_value=response):
             result = llm._llama_server_generate([{"role": "user", "content": "hi"}], max_tokens=8)
         self.assertEqual(result, '{"answer_type":"conversation"}')
 
@@ -80,7 +80,7 @@ class LlamaServerTests(unittest.TestCase):
     def test_generate_response_uses_llama_server_backend(self) -> None:
         llm.get_model.cache_clear()
         with patch(
-            "apps.backend.core.llm._llama_server_generate",
+            "apps.backend.integrations.llm._llama_server_generate",
             return_value="portable",
         ) as generate, patch.object(llm, '_count_prompt_tokens', return_value=1000):
             result = llm.generate_response("Câu hỏi", "Nguồn", max_tokens=99)

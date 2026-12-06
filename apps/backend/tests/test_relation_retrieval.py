@@ -15,8 +15,8 @@ from apps.backend.ai.retrieval.passages import (
     RetrievalQuery,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest
-from apps.backend.core import llm
-from apps.backend.core.prompt_budget import PromptBudgetError, fit_evidence_messages
+from apps.backend.integrations import llm
+from apps.backend.ai.answering.prompt_budget import PromptBudgetError, fit_evidence_messages
 from apps.backend.services.companion_chat import answer_as_companion
 from apps.backend.services.evidence_context import CompactedEvidence, compact_evidence
 from apps.backend.services.graph_index import find_relation_paths

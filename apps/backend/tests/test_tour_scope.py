@@ -627,7 +627,7 @@ class AreaApiTests(unittest.TestCase):
 
 class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
     async def test_hybrid_filters_both_branches_and_rechecks_hits(self):
-        for module_name in ("apps.backend.core.search", "apps.backend.common.search.opensearch"):
+        for module_name in ("apps.backend.integrations.search", "apps.backend.integrations.common.search.opensearch"):
             with patch.object(REGISTRY, "register"):
                 module = importlib.import_module(module_name)
             requests = []
@@ -669,7 +669,7 @@ class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.search.call_args.kwargs["active_area_id"], AREA)
 
     async def test_import_metadata_is_explicit_consistent_and_preserves_ids(self):
-        for module_name in ("apps.backend.db.import_passages", "apps.backend.ai.ingestion.import_passages"):
+        for module_name in ("apps.backend.data.db.import_passages", "apps.backend.ai.ingestion.import_passages"):
             with patch.object(REGISTRY, "register"):
                 module = importlib.import_module(module_name)
             store = SimpleNamespace(ensure_index=AsyncMock(), index_passages=AsyncMock())

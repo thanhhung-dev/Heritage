@@ -24,8 +24,8 @@ from apps.backend.ai.answering.conversation import (
     is_social_turn,
     retrieval_question,
 )
-from apps.backend.core.llm import llama_abort_scope
-from apps.backend.core.prompt_budget import PromptBudgetError
+from apps.backend.integrations.llm import llama_abort_scope
+from apps.backend.ai.answering.prompt_budget import PromptBudgetError
 from apps.backend.services.evidence_context import compact_evidence
 from apps.backend.services.tour_scope import normalized, referenced_areas
 

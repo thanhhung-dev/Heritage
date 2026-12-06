@@ -11,7 +11,7 @@ from datetime import datetime
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.models import Document, ModelAsset, Site, Story, Tour
+from apps.backend.data.models import Document, ModelAsset, Site, Story, Tour
 
 
 @dataclass(frozen=True)

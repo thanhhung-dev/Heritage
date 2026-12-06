@@ -5,7 +5,7 @@ import unittest
 from sqlalchemy import text
 
 from apps.backend.api.admin import scenes
-from apps.backend.core import security
+from apps.backend.shared import security
 from apps.backend.tests import test_admin_auth as fixtures
 
 

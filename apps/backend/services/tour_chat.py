@@ -16,9 +16,9 @@ from apps.backend.ai.answering.conversation import (
     dialogue_turns, is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops,
     prior_user_questions, rewrite_followup, visible_answer,
 )
-from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
-from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.stage_time import stage_timer
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,

@@ -8,11 +8,11 @@ from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from apps.backend.core import llm as core_llm
+from apps.backend.integrations import llm as core_llm
 
 # Both legacy and current observability modules define the same collectors.
 with patch('prometheus_client.REGISTRY.register'):
-    ai_llm = importlib.import_module('apps.backend.ai.providers.llm')
+    ai_llm = importlib.import_module('apps.backend.integrations.providers.llm')
 PROVIDERS = (core_llm, ai_llm)
 
 
