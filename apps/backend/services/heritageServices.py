@@ -62,11 +62,12 @@ class HeritageService:
     async def _load_heritage(self, stmt) -> Heritage | None:
         return (await self.db.execute(stmt)).scalars().unique().first()
 
-    async def _get_by_slug(self, slug: str, *, published_only: bool = True) -> Heritage | None:
-        """Return a single published heritage by slug (with languages + scenes loaded)."""
+    async def get_by_slug(self, slug: str, *, include_drafts: bool = False) -> Heritage | None:
+        """Load a heritage; public reads exclude drafts unless an admin opts in."""
         stmt = (
             select(Heritage)
             .where(Heritage.slug == slug)
+            .where(True if include_drafts else Heritage.publish_state == "published")
             .options(
                 selectinload(Heritage.language1),
                 selectinload(Heritage.language2),
@@ -83,27 +84,15 @@ class HeritageService:
                 selectinload(Heritage.scenes).selectinload(Scene.scene_highlights),
             )
         )
-        if published_only:
-            stmt = stmt.where(Heritage.publish_state == "published")
         return await self._load_heritage(stmt)
 
-    async def get_by_slug(self, slug: str) -> Heritage | None:
-        return await self._get_by_slug(slug)
-
-    async def get_preview_content(self, slug: str) -> dict[str, Any] | None:
-        """Administrative read only; caller must require an active admin session."""
-        return self._content(await self._get_by_slug(slug, published_only=False))
-
-    async def get_content_by_slug(self, slug: str) -> dict[str, Any] | None:
+    async def get_content_by_slug(self, slug: str, *, include_drafts: bool = False) -> dict[str, Any] | None:
         """Return heritage + overview + full scenes for content page (single load).
 
         The overview (intro) scene is the one with ``sequence == -1``; all
         other scenes are returned under ``scenes``.
         """
-        return self._content(await self.get_by_slug(slug))
-
-    @staticmethod
-    def _content(heritage: Heritage | None) -> dict[str, Any] | None:
+        heritage = await self.get_by_slug(slug, include_drafts=include_drafts)
         if heritage is None:
             return None
 
@@ -122,8 +111,18 @@ class HeritageService:
             "voices": voices,
             "voice_length": len(voices),
             "overview": overview,
-            "scenes": scenes,
+            "scenes": sorted(scenes, key=lambda scene: scene.sequence),
+            "authoring": await self.authoring(heritage.scenes),
         }
+
+    async def authoring(self, scenes):
+        from apps.backend.services.scene_authoring import load_authoring
+        return await load_authoring(self.db, [scene.id for scene in scenes])
+
+    async def get_preview_content(self, slug: str) -> dict[str, Any] | None:
+        """Administrative preview shares the Studio loader, including authoring settings."""
+        return await self.get_content_by_slug(slug, include_drafts=True)
+
     async def list_for_preview(self, *, query: str = "", after_id: int = 0, limit: int = 50) -> dict[str, Any]:
         filters = []
         if query:

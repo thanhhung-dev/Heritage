@@ -19,13 +19,6 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
                                'https://vi.wikipedia.org/wiki/Tự_Đức', '')
         self.repository = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(evidence=[])))
         self.details = lambda: SimpleNamespace(truncated=False)
-        # These adapter tests isolate source assessment; test_chat_evidence_flow runs
-        # the real assessment orchestration with only external IO/model boundaries mocked.
-        async def assess(question, *, context, **kwargs):
-            coverage = "sufficient" if "[Passage WEB-" in context else "none"
-            return EvidenceAssessment(coverage, ("thông tin còn thiếu",))
-        self.assess = self.enterContext(patch(
-            'apps.backend.services.companion_chat.assess_evidence', AsyncMock(side_effect=assess)))
         from apps.backend.services.web_research import _CACHE
         self.enterContext(patch.dict(_CACHE, {}, clear=True))
         self.generate = Mock(return_value=json.dumps({'answer_type': 'answered',
@@ -50,7 +43,8 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_followup_is_resolved_before_both_rag_and_web(self):
         question = 'ông có vợ không, ông có con chưa, ông chết khi nào?'
         resolved = 'Vua Tự Đức có vợ, con không và mất khi nào?'
-        with patch('apps.backend.services.companion_chat.rewrite_followup', return_value=resolved), \
+        with patch('apps.backend.services.companion_chat.rewrite_followup',
+                   return_value=SimpleNamespace(decision='resolved', standalone_question=resolved)), \
              patch('apps.backend.services.companion_chat.research_heritage',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research:
             await self.answer(ChatRequest(message=question, conversation_context=[
@@ -58,35 +52,53 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
                 {'role': 'assistant', 'content': 'Ông là vua triều Nguyễn.'}]))
         self.assertEqual(self.repository.search_evidence.call_args.args[0], resolved)
         self.assertEqual(research.call_args.args[0], resolved)
-        self.assertEqual(self.generate.call_args.kwargs['question'], resolved)
+        self.assertEqual(self.generate.call_args.kwargs['question'], question)
+        self.assertEqual(self.generate.call_args.kwargs['resolved_question'], resolved)
 
-    async def test_partial_rag_is_passed_to_web_coverage_grader(self):
+    async def test_partial_rag_reaches_web_only_after_an_insufficient_answer(self):
         evidence = SimpleNamespace(id='42', text='Vua Tự Đức có vợ.', to_source=lambda: {'passage_id': '42'})
         self.repository.search_evidence.return_value = SimpleNamespace(evidence=[evidence])
+        self.generate.side_effect = [
+            json.dumps({'answer_type': 'insufficient_evidence', 'answer': 'Thiếu phần con.', 'source_ids': []}),
+            json.dumps({'answer_type': 'answered', 'answer': 'Vua Tự Đức không có con ruột.',
+                        'source_ids': ['42', 'WEB-test']}),
+        ]
         with patch('apps.backend.services.companion_chat.research_heritage',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research:
             await self.answer(ChatRequest(message='Vua Tự Đức có vợ và có con không?'))
         self.assertIn('có vợ', research.call_args.kwargs['context'])
-        self.assertIn('[Passage 42]', self.generate.call_args.kwargs['context'])
+        self.assertEqual(self.generate.call_count, 2)
         self.assertIn('[Passage WEB-test]', self.generate.call_args.kwargs['context'])
 
-    async def test_web_unavailable_is_reported_without_model_invention(self):
+    async def test_web_unavailable_uses_uncited_model_knowledge(self):
         for status in ('disabled', 'unavailable', 'not_found'):
             with self.subTest(status=status), patch('apps.backend.services.companion_chat.research_heritage',
                     AsyncMock(return_value=ResearchResult(status=status))):
                 result = await self.answer(ChatRequest(message='Tìm trên mạng vua Tự Đức mất khi nào?'))
-            self.assertEqual(result['answer_type'], 'insufficient_evidence')
+            self.assertEqual(result['answer_type'], 'conversation')
+            self.assertEqual(result['resolution_status'], 'unverified')
             self.assertEqual(result['sources'], [])
             self.assertNotIn('Bạn thử hỏi rõ hơn', result['answer'])
-        self.generate.assert_not_called()
+        self.assertEqual(self.generate.call_count, 3)
 
-    async def test_social_turn_skips_rag_and_web(self):
-        self.generate.return_value = json.dumps({'answer_type': 'conversation', 'answer': 'Chào bạn!', 'source_ids': []})
+    async def test_social_turn_skips_rag_web_and_generation(self):
         with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as research:
-            result = await self.answer(ChatRequest(message='Xin chào'))
+            result = await self.answer(ChatRequest(message='Chào bạn'))
         self.repository.search_evidence.assert_not_awaited()
         research.assert_not_awaited()
-        self.assertEqual(result['answer'], 'Chào bạn!')
+        self.generate.assert_not_called()
+        self.assertEqual(result['answer'], 'Mình là trợ lý AI HeritageGraph.')
+        self.assertEqual(result['answer_type'], 'conversation')
+
+    async def test_visitor_ops_skip_embedding_web_and_generation(self):
+        with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as research:
+            result = await self.answer(ChatRequest(message='Giá vé bao nhiêu?'))
+        self.repository.search_evidence.assert_not_awaited()
+        research.assert_not_awaited()
+        self.generate.assert_not_called()
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['sources'], [])
+        self.assertIn('thông báo chính thức', result['answer'])
 
     async def test_scoped_rag_filters_other_area_passages(self):
         self.repository.search_evidence.return_value = SimpleNamespace(evidence=[SimpleNamespace(
@@ -99,6 +111,8 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_general_web_research_does_not_require_a_tour(self):
         def generate(**kwargs):
+            if kwargs.get('web_grade_schema'):
+                return json.dumps({'grades': [{'source_id': self.web.id, 'coverage': 'sufficient'}]})
             return json.dumps({'coverage': 'sufficient' if 'WEB-test' in kwargs['context'] else 'none',
                                'queries': ['Vua Tự Đức con ruột']})
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
@@ -115,7 +129,10 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('source_ids', messages[0]['content'])
 
     async def test_explicit_search_intent_survives_followup_rewrite(self):
-        with patch('apps.backend.services.companion_chat.rewrite_followup', return_value='Vua Tự Đức có con không?'), \
+        from apps.backend.ai.answering.conversation import FollowupResolution
+        resolution = FollowupResolution(decision='resolved', standalone_question='Vua Tự Đức có con không?',
+            context_refs=[{'source': 'turn_0', 'quote': 'Vua Tự Đức'}], clarification_question='')
+        with patch('apps.backend.services.companion_chat.rewrite_followup', return_value=resolution), \
              patch('apps.backend.services.companion_chat.research_heritage',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research:
             await self.answer(ChatRequest(message='Tìm trên mạng thử', conversation_context=[
@@ -129,24 +146,26 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.repository.search_evidence.assert_not_awaited()
         self.assertEqual(result['sources'][0]['source_type'], 'web')
 
-    async def test_unretrieved_source_ids_cannot_be_published(self):
+    async def test_unretrieved_source_ids_are_not_published(self):
         self.generate.return_value = json.dumps({'answer_type': 'answered', 'answer': 'Khẳng định chưa xác minh.',
                                                  'source_ids': ['invented']})
         with patch('apps.backend.services.companion_chat.research_heritage',
-                   AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research, \
-             self.assertRaises(CompanionChatError) as caught:
-            await self.answer(ChatRequest(message='Vua Tự Đức có con không?'))
-        self.assertEqual(caught.exception.status, 503)
+                   AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as research:
+            result = await self.answer(ChatRequest(message='Vua Tự Đức có con không?'))
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['sources'], [])
+        self.assertNotIn('Khẳng định chưa xác minh', result['answer'])
         self.assertEqual(self.generate.call_count, 1)
         research.assert_awaited_once()
-        self.assertNotIn('Khẳng định chưa xác minh', caught.exception.detail)
 
     async def test_explicit_search_bypasses_sufficient_coverage(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Tìm trên web ngày mất của vua Tự Đức', '', (), area_id='',
-                context='Có tư liệu.', focus='', generate=lambda **kw: json.dumps({'coverage': 'sufficient', 'queries': []}),
+                context='Có tư liệu.', focus='', generate=lambda **kw: json.dumps(
+                    {'grades': [{'source_id': self.web.id, 'coverage': 'sufficient'}]}
+                    if kw.get('web_grade_schema') else {'coverage': 'sufficient', 'queries': []}),
                 generation_details=self.details)
         lookup.assert_awaited_once()
         self.assertEqual(result.status, 'available')
@@ -218,12 +237,24 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         from apps.backend.ai.answering.conversation import rewrite_followup, rewrite_messages
         history = [{'role': 'user', 'content': 'Vị vua này là ai?'},
                    {'role': 'assistant', 'content': 'Vua Tự Đức.'}]
-        generate = Mock(return_value='Vua Tự Đức có con không?')
+        generate = Mock(return_value=json.dumps({'decision': 'resolved',
+            'standalone_question': 'Vua Tự Đức có con không?',
+            'context_refs': [{'source': 'turn_1', 'quote': 'Tự Đức'}], 'clarification_question': ''}))
         rewrite_followup('Ông có con không?', history, generate)
         self.assertEqual(generate.call_args.kwargs['dialogue'], history)
         prompt = rewrite_messages('Ông có con không?', ['Vị vua này là ai?'], dialogue=history)
         self.assertIn('Vua Tự Đức', prompt[-1]['content'])
         self.assertIn('không phải bằng chứng lịch sử', prompt[0]['content'])
+
+    async def test_standalone_history_is_classified_without_changing_the_query(self):
+        question = 'Lăng Khải Định xây năm nào?'
+        with patch('apps.backend.services.companion_chat.rewrite_followup',
+                   return_value=SimpleNamespace(decision='keep', standalone_question=question)), \
+             patch('apps.backend.services.companion_chat.research_heritage',
+                   AsyncMock(return_value=ResearchResult(status='not_found'))):
+            await self.answer(ChatRequest(message=question, conversation_context=[
+                {'role': 'user', 'content': 'Chùa Thiên Mụ xây năm nào?'}]))
+        self.assertEqual(self.repository.search_evidence.call_args.args[0], question)
 
 
     async def test_empty_rag_searches_without_a_coverage_generation(self):

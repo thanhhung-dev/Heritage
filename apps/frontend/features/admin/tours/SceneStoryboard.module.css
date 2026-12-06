@@ -1,0 +1,113 @@
+.storyboardPanel {
+  background: #ffffff;
+  border: 1px solid #f0f0f0;
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panelHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #242526;
+}
+
+.panelSub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #928f86;
+}
+
+.dragHint {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8f7f3;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 12px;
+  color: #615f57;
+}
+
+.sceneList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sceneCard {
+  border: 1px solid #eceae2;
+  border-radius: 10px;
+  padding: 14px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sceneCard:hover {
+  border-color: rgba(0, 0, 0, 0.25);
+}
+
+.sceneCardActive {
+  border-color: #201f1c;
+  background: #fbfbf8;
+  box-shadow: 0 0 0 1px #201f1c;
+}
+
+.sceneCardPinned {
+  background: #f8f7f3;
+  border-style: dashed;
+}
+
+.sceneCardDrop {
+  border-top: 3px solid #fa500f;
+}
+
+.sceneCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sceneCode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #615f57;
+}
+
+.sceneName {
+  font-size: 14px;
+  font-weight: 600;
+  color: #242526;
+}
+
+.sceneMetaRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #615f57;
+}
+
+.sceneReorderActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}

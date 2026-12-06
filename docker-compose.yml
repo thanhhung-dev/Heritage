@@ -146,6 +146,13 @@ services:
       LLAMA_SERVER_URL: ${LLAMA_SERVER_URL_DOCKER:-http://llm:8080}
       OPENSEARCH_URL: ${OPENSEARCH_URL_DOCKER:-http://opensearch:9200}
       HEALTHCHECK_SKIP_MODEL: ${HEALTHCHECK_SKIP_MODEL:-0}
+      PASSAGE_RERANK_ENABLED: ${PASSAGE_RERANK_ENABLED:-true}
+      PASSAGE_RERANK_CANDIDATES: ${PASSAGE_RERANK_CANDIDATES:-10}
+      PASSAGE_RERANK_FILTER_SIMILARITY: ${PASSAGE_RERANK_FILTER_SIMILARITY:-false}
+      PASSAGE_RERANK_BATCH_SIZE: ${PASSAGE_RERANK_BATCH_SIZE:-4}
+      PASSAGE_RERANK_MAX_LENGTH: ${PASSAGE_RERANK_MAX_LENGTH:-256}
+      PASSAGE_RERANK_DEVICE: ${PASSAGE_RERANK_DEVICE:-cpu}
+      PASSAGE_RERANK_CACHE_DIR: /opt/models/reranker
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-heritagegraph}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-heritagegraph}
       DB_HOST: db
       DB_PORT: 5432
@@ -154,6 +161,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-heritage-dev-password}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    volumes:
+      - reranker_cache:/opt/models/reranker
     depends_on:
       llm:
         condition: service_healthy
@@ -173,6 +182,23 @@ services:
       timeout: 10s
       retries: 5
       start_period: 240s
+
+  reranker-prepare:
+    profiles: ["model-setup"]
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: heritage-backend:local
+    command: ["python", "-m", "apps.backend.ai.providers.reranker", "prepare"]
+    environment:
+      PASSAGE_RERANK_CACHE_DIR: /opt/models/reranker
+      PASSAGE_RERANK_DEVICE: cpu
+      PASSAGE_RERANK_BATCH_SIZE: ${PASSAGE_RERANK_BATCH_SIZE:-4}
+      PASSAGE_RERANK_MAX_LENGTH: ${PASSAGE_RERANK_MAX_LENGTH:-256}
+    volumes:
+      - reranker_cache:/opt/models/reranker
+    networks:
+      - heritage-network
 
   context-worker:
     build:
@@ -314,6 +340,7 @@ networks:
     driver: bridge
 
 volumes:
+  reranker_cache:
   cloudbeaver_data:
   postgres_data:
   opensearch_data:

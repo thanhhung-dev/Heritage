@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
@@ -143,6 +144,59 @@ LƯU Ý BẢO MẬT:
 © 2024 Heritage - Hệ thống quản lý di sản văn hóa Đà Nẵng - Huế
 Email này được gửi tự động, vui lòng không trả lời."""
     
+    def send_account_setup_email(
+        self,
+        to_email: str,
+        setup_link: str,
+        full_name: Optional[str] = None,
+    ) -> bool:
+        """Send an invitation email for first-time account password setup without logging tokens."""
+        if not self.enabled or not self.config:
+            log.warning("Email service not configured; skipping setup email delivery.")
+            return False
+
+        safe_name = html.escape(full_name.strip()) if full_name and full_name.strip() else ""
+        greeting_html = f"Xin chào {safe_name}," if safe_name else "Xin chào,"
+        greeting_text = f"Xin chào {full_name.strip()}," if full_name and full_name.strip() else "Xin chào,"
+        safe_link = html.escape(setup_link, quote=True)
+        subject = "Thiết lập mật khẩu tài khoản - Heritage"
+        html_body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1E293B; background: #F8FAFC; margin: 0; padding: 24px;">
+  <div style="max-width: 600px; margin: 0 auto; background: #FFF; border-radius: 12px; padding: 32px 24px; border: 1px solid #E2E8F0;">
+    <h1 style="margin: 0 0 16px; font-size: 20px; color: #0F172A;">Heritage Workspace</h1>
+    <p>{greeting_html}</p>
+    <p>Quản trị viên đã tạo tài khoản cho bạn trên Heritage. Nhấn vào nút bên dưới để thiết lập mật khẩu đăng nhập (liên kết có hiệu lực trong 24 giờ và chỉ sử dụng một lần):</p>
+    <p style="margin: 24px 0;"><a href="{safe_link}" style="display: inline-block; padding: 12px 24px; background: #E95B1C; color: #FFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Thiết lập mật khẩu</a></p>
+    <p style="font-size: 13px; color: #64748B;">Nếu bạn không nhận ra yêu cầu này, vui lòng bỏ qua email này.</p>
+  </div>
+</body>
+</html>"""
+        text_body = (
+            f"{greeting_text}\n\n"
+            "Quản trị viên đã tạo tài khoản cho bạn trên Heritage.\n"
+            f"Truy cập liên kết sau để thiết lập mật khẩu (hiệu lực 24 giờ, dùng một lần):\n{setup_link}\n"
+        )
+
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = f"{self.config.sender_name} <{self.config.sender_email}>"
+            msg["To"] = to_email
+            msg.attach(MIMEText(text_body, "plain", "utf-8"))
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
+            with smtplib.SMTP(self.config.smtp_host, self.config.smtp_port, timeout=10) as server:
+                if self.config.use_tls:
+                    server.starttls()
+                server.login(self.config.smtp_user, self.config.smtp_password)
+                server.send_message(msg)
+            log.info("Account setup email sent to: %s", to_email)
+            return True
+        except Exception as exc:
+            log.error("Failed to send setup email to %s: %s", to_email, exc)
+            return False
+
     def test_connection(self) -> bool:
         """Test SMTP connection."""
         if not self.enabled:
@@ -208,3 +262,15 @@ def send_reset_password_email(to_email: str, reset_link: str, username: Optional
         reset_link=reset_link,
         username=username,
     )
+
+
+def send_account_setup_email(to_email: str, setup_link: str, full_name: Optional[str] = None) -> bool:
+    """Send a first-time setup email via the initialized email service without logging raw tokens."""
+    try:
+        service = get_email_service()
+    except RuntimeError:
+        log.warning("Email service not initialized; skipping setup email.")
+        return False
+    if not service.enabled:
+        return False
+    return service.send_account_setup_email(to_email=to_email, setup_link=setup_link, full_name=full_name)

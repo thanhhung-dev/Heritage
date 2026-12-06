@@ -260,6 +260,7 @@ export function useConversationSession({
           guest.current ??= { version: 1, scope, generation: crypto.randomUUID(), messages: [], lastActivityAt: Date.now() };
           history = guest.current.messages;
         }
+        history = history.filter((message) => message.delivery !== "failed");
         const userMessage: Message = { id: crypto.randomUUID(), role: "user", content, createdAt: new Date().toISOString(), delivery: "pending" };
         const withUser = [...history, userMessage];
         showMessages(withUser);

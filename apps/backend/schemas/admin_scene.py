@@ -17,10 +17,12 @@ class SceneUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str | None = Field(default=None, min_length=1, max_length=250, pattern=r"^\S(?:.*\S)?$")
     description: str | None = Field(default=None, max_length=20000)
+    use_interior_model: bool | None = None
+    use_ambient_audio_alt: bool | None = None
 
     @model_validator(mode="after")
     def valid_patch(self):
-        if not self.model_fields_set or ("title" in self.model_fields_set and self.title is None):
+        if not self.model_fields_set or any(name in self.model_fields_set and getattr(self,name) is None for name in ('title','use_interior_model','use_ambient_audio_alt')):
             raise ValueError("Provide a non-null title or a description change")
         return self
 
@@ -32,6 +34,8 @@ class SceneOut(BaseModel):
     sequence: int
     title: str
     description: str | None
+    use_interior_model: bool = False
+    use_ambient_audio_alt: bool = False
 
 
 class SceneList(BaseModel):
@@ -50,3 +54,16 @@ class SceneOrder(BaseModel):
             if len(ids) != len(set(ids)):
                 raise ValueError("Scene IDs must be unique")
         return self
+
+
+class ReadinessIssue(BaseModel):
+    scene_id: int | None
+    field: str
+    code: str
+    message: str
+
+
+class TourReadiness(BaseModel):
+    ready: bool
+    issues: list[str]
+    details: list[ReadinessIssue]

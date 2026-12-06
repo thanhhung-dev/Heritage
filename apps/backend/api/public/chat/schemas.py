@@ -51,6 +51,7 @@ class TourReplyContext(BaseModel):
     mode: Literal["scene", "standard", "free", "walk"]
     highlight_id: int | None = Field(default=None, gt=0)
     highlight_title: str | None = Field(default=None, max_length=200)
+    highlight_description: str | None = Field(default=None, max_length=1000, exclude=True)
     passage_links: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)
     story_id: StoryId | None = None
 

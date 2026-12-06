@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import venv
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -227,6 +228,37 @@ else:
                     await run_global_query('timeout')
                 # Timeout must not leave a stale busy lock or an unusable worker slot.
                 self.assertEqual((await run_global_query('after timeout'))['answer'], 'after timeout')
+
+    async def test_repeat_question_does_not_spawn_another_worker(self):
+        from pipelines.graph.microsoft_graphrag import _ANSWERS
+        _ANSWERS.clear()
+        payload = json.dumps({
+            'answer': 'Tổng quan', 'snapshot_id': 'test', 'context_reports': [],
+            'sources': [], 'source_scope': 'community_context', 'grounding_verified': False,
+        }).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'index-ready.json').write_text('{}')
+            process = SimpleNamespace(
+                returncode=0, communicate=AsyncMock(return_value=(payload, b'')),
+            )
+            with patch.dict(os.environ, {
+                'GRAPHRAG_ENABLED': 'true', 'GRAPHRAG_ROOT': str(root),
+                'GRAPHRAG_PYTHON': sys.executable,
+            }), patch('apps.backend.services.graphrag.asyncio.create_subprocess_exec',
+                      AsyncMock(return_value=process)) as spawn:
+                first = await run_global_query('Tổng quan di sản?')
+                second = await run_global_query('Tổng quan di sản?')
+            self.assertEqual(first, second)
+            self.assertEqual(spawn.call_count, 1)
+            (root / 'index-ready.json').write_text('{"changed": true}')
+            with patch.dict(os.environ, {
+                'GRAPHRAG_ENABLED': 'true', 'GRAPHRAG_ROOT': str(root),
+                'GRAPHRAG_PYTHON': sys.executable,
+            }), patch('apps.backend.services.graphrag.asyncio.create_subprocess_exec',
+                      AsyncMock(return_value=process)) as respawn:
+                await run_global_query('Tổng quan di sản?')
+            self.assertEqual(respawn.call_count, 1)
 
 
 if __name__ == '__main__':

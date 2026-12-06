@@ -10,14 +10,17 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine
+from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from apps.backend.api import admin_highlights
 from apps.backend.api.public.chat.schemas import ChatRequest, TourReplyContext
+from apps.backend.core import security
 from apps.backend.core.security import create_access_token
 from apps.backend.models.interactive_highlight_passage import InteractiveHighlightPassage
+from apps.backend.models.revoked_token import RevokedToken
 from apps.backend.services.tour_chat import answer_in_area
 from apps.backend.services.tour_guide import resolve_tour_context
 
@@ -61,17 +64,23 @@ class SelectedBadgeTests(unittest.IsolatedAsyncioTestCase):
         repo.search_evidence.assert_not_awaited()
         generate.assert_not_called()
 
-    async def test_linked_but_over_budget_passage_never_reaches_the_model(self):
-        oversized = SimpleNamespace(id="linked", text="x" * 4800, active_area_id=AREA)
+    async def test_long_linked_passage_is_excerpted_before_generation(self):
+        fact = 'Bài văn Khiêm Cung Ký do vua Tự Đức tự tay soạn.'
+        oversized = SimpleNamespace(
+            id="linked", text="Cảnh quan sân vườn rộng rãi.\n" * 200 + fact, active_area_id=AREA,
+            to_source=lambda: {"passage_id": "linked", "active_area_id": AREA},
+        )
         repo = SimpleNamespace(search_evidence=AsyncMock(return_value=SimpleNamespace(
             evidence=[oversized], graph_context=[])))
-        generate = Mock()
+        generate = Mock(return_value=json.dumps({"answer_type": "answered", "answer": fact,
+                                                 "source_ids": ["linked"]}))
         result = await answer_in_area(self.request(), repo, generate,
                                       lambda: SimpleNamespace(truncated=False),
                                       reply_context=self.snapshot(links={"linked": LINK}))
-        self.assertEqual(result["answer_type"], "insufficient_evidence")
-        self.assertEqual(result["sources"], [])
-        generate.assert_not_called()
+        self.assertEqual(result["answer_type"], "answered")
+        self.assertEqual([item['passage_id'] for item in result['sources']], ['linked'])
+        self.assertIn(fact, generate.call_args.kwargs['context'])
+        self.assertLess(len(generate.call_args.kwargs['context']), 4800)
 
     async def test_selected_badge_only_cites_its_passage_not_a_same_named_neighbour(self):
         evidence = [SimpleNamespace(id=identity, text=TEXT, active_area_id=AREA,
@@ -106,9 +115,8 @@ class PassageFilterTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(row=row):
                 store = SimpleNamespace(search=AsyncMock(return_value=[row]))
                 repo = passages.PassageRepository(store, embedder=lambda _: [[1.0]])
-                with patch.object(passages, "graphrag_enabled", return_value=False):
-                    result = await repo.search_evidence("Bia Khiêm Cung Ký", active_area_id=AREA,
-                                                        passage_links={"linked": LINK})
+                result = await repo.search_evidence("Bia Khiêm Cung Ký", active_area_id=AREA,
+                                                    passage_links={"linked": LINK})
                 self.assertEqual(result.evidence, [])
                 self.assertEqual(store.search.call_args.kwargs["passage_ids"], ["linked"])
 
@@ -137,28 +145,22 @@ class PassageFilterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(ids_filter, branches[0]["bool"]["filter"])
                 self.assertIn(ids_filter, branches[1]["function_score"]["query"]["knn"]["embedding"]["filter"]["bool"]["filter"])
 
-    async def test_repository_rejects_stale_hash_and_unlinked_graph_sources(self):
+    async def test_badge_retrieval_does_not_consult_global_search(self):
         from apps.backend.services.passages import PassageRepository
         row = {"id": "linked", "text": TEXT, "active_area_id": AREA, **LINK}
         wrong = {**row, "id": "other"}
         stale = {**row, "text": "Altered while retaining the indexed content_hash"}
-        store = SimpleNamespace(search=AsyncMock(return_value=[wrong, stale]),
-                                get_passages=AsyncMock(return_value=[row, wrong]))
-        graph = {"active_area_id": AREA, "sources": [
-            {"passage_id": identity, **LINK} for identity in ("linked", "other")],
-            "graph_context": [{"title": "valid", "source_passage_ids": ["linked"]},
-                              {"title": "invalid", "source_passage_ids": ["other"]}]}
+        store = SimpleNamespace(search=AsyncMock(return_value=[wrong, stale, row]),
+                                get_passages=AsyncMock())
         repo = PassageRepository(store, embedder=lambda _: [[1.0]])
-        with patch.dict(os.environ, {"GRAPHRAG_ENABLED": "true"}), \
-                patch("apps.backend.services.passages.run_global_query", new_callable=AsyncMock, return_value=graph):
-            result = await repo.search_evidence("Bia này ghi gì?", active_area_id=AREA,
-                                                passage_links={"linked": LINK})
+        result = await repo.search_evidence("Bia này ghi gì?", active_area_id=AREA,
+                                            passage_links={"linked": LINK})
+        store.get_passages.assert_not_awaited()
         self.assertEqual([item.id for item in result.evidence], ["linked"])
-        self.assertEqual([item["title"] for item in result.graph_context], ["valid"])
+        self.assertEqual(result.graph_context, [])
         store.search.assert_awaited_once()
         self.assertEqual(store.search.call_args.kwargs["passage_ids"], ["linked"])
-        store.get_passages.assert_awaited_once()
-        self.assertEqual(store.get_passages.call_args.args[0], ["linked"])
+
 
 
 class LinkResolutionTests(unittest.TestCase):
@@ -212,6 +214,34 @@ class LinkResolutionTests(unittest.TestCase):
 
 class AdminLinkTests(unittest.TestCase):
     def test_auth_area_hash_and_unlink(self):
+        self.enterContext(patch.dict(os.environ, {
+            "JWT_SECRET_KEY": "test-only-admin-link-auth-secret", "JWT_ISSUER": "", "JWT_AUDIENCE": "",
+        }))
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
+            conn.execute(text("""CREATE TABLE account (
+                id INTEGER PRIMARY KEY, email TEXT, username TEXT, password_hash TEXT,
+                is_active BOOLEAN, locked_until TIMESTAMP, token_version INTEGER NOT NULL DEFAULT 0,
+                role_id INTEGER)"""))
+            conn.execute(text("INSERT INTO roles VALUES (1, 'USER'), (2, 'ADMIN')"))
+            conn.execute(text("""INSERT INTO account
+                (id, email, username, password_hash, is_active, role_id)
+                VALUES (:id, :email, :username, '', 1, :role_id)"""), [
+                    {"id": 1, "email": "admin@example.com", "username": "admin", "role_id": 2},
+                    {"id": 2, "email": "user@example.com", "username": "user", "role_id": 1},
+                ])
+            RevokedToken.__table__.create(conn)
+
+        async def auth_db():
+            with Session(engine) as session:
+                class AuthSession:
+                    async def execute(self, stmt, params=None):
+                        return session.execute(stmt, params or {})
+
+                yield AuthSession()
+
         class Database:
             def __init__(self):
                 self.links = {}
@@ -243,9 +273,10 @@ class AdminLinkTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(admin_highlights.router, prefix="/api")
         app.dependency_overrides[admin_highlights.get_db] = lambda: db
+        app.dependency_overrides[security.get_auth_db] = auth_db
         base = "/api/admin/interactive-highlights/61/passages"
         headers = {"Authorization": f"Bearer {create_access_token({'sub': '1', 'role': 'admin'})}"}
-        user = {"Authorization": f"Bearer {create_access_token({'sub': '2', 'role': 'user'})}"}
+        user = {"Authorization": f"Bearer {create_access_token({'sub': '2', 'role': 'admin'})}"}
         with patch.object(admin_highlights, "PassageStore", return_value=store), TestClient(app) as client:
             for method in ("get", "post", "delete"):
                 kwargs = {"json": {"passage_id": "PSG-a"}} if method == "post" else (

@@ -1,3 +1,6 @@
+import type { StudioEnvironmentConfig } from '@/types/studio';
+import { createHdriResource } from './hdri-resource';
+import { loadHdriTexture } from './hdri-loader';
 import * as THREE from "three";
 import { Sky } from "three/addons/objects/Sky.js";
 import type { HeritageSkyPreset } from "@/types/heritage";
@@ -86,6 +89,7 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 export function createEnvironment(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
+  onChange: () => void = () => {},
 ) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
@@ -123,6 +127,22 @@ export function createEnvironment(
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envTarget: THREE.WebGLRenderTarget | null = null;
+  let activeAdvanced:StudioEnvironmentConfig|null=null;
+  const hdri=createHdriResource(async(url,signal)=>{
+    const texture=await loadHdriTexture(url,signal);
+    try { signal.throwIfAborted(); return {texture,environment:pmrem.fromEquirectangular(texture)}; }
+    catch(error){texture.dispose();throw error;}
+  },resource=>{
+    scene.background=resource.texture;
+    scene.environment=resource.environment.texture;
+    scene.environmentIntensity=activeAdvanced?.ambient_intensity ?? 1;
+    clouds.apply(0,0,sky.material.uniforms.sunPosition.value);
+    onChange();
+  },resource=>{
+    if(scene.background===resource.texture)scene.background=skyTarget.texture;
+    if(scene.environment===resource.environment.texture)scene.environment=envTarget?.texture ?? null;
+    resource.environment.dispose();resource.texture.dispose();
+  });
   /** Bộ tham số đã nướng — tránh nướng lại khi hai cảnh dùng chung một bầu trời. */
   let bakedSignature: string | null = null;
 
@@ -164,7 +184,8 @@ export function createEnvironment(
     scene.environmentIntensity = ENVIRONMENT_INTENSITY;
   };
 
-  const apply = (preset: HeritageSkyPreset | null) => {
+  const apply = async (preset: HeritageSkyPreset | null, advanced:StudioEnvironmentConfig|null = null) => {
+    activeAdvanced=advanced;
     const turbidity = readNumber(preset?.turbidity) ?? DEFAULTS.turbidity;
     const rayleigh = readNumber(preset?.rayleigh) ?? DEFAULTS.rayleigh;
     const mieCoefficient =
@@ -176,8 +197,8 @@ export function createEnvironment(
     const cloudCoverage =
       readNumber(preset?.cloudCoverage) ?? DEFAULTS.cloudCoverage;
     const cloudDensity = readNumber(preset?.cloudDensity) ?? DEFAULTS.cloudDensity;
-    const elevation = readNumber(preset?.elevation) ?? DEFAULTS.elevation;
-    const azimuth = readNumber(preset?.azimuth) ?? DEFAULTS.azimuth;
+    const elevation = readNumber(advanced?.sun_elevation) ?? readNumber(preset?.elevation) ?? DEFAULTS.elevation;
+    const azimuth = readNumber(advanced?.sun_azimuth) ?? readNumber(preset?.azimuth) ?? DEFAULTS.azimuth;
 
     uniforms.turbidity.value = turbidity;
     uniforms.rayleigh.value = rayleigh;
@@ -192,7 +213,7 @@ export function createEnvironment(
     uniforms.sunPosition.value.setFromSphericalCoords(1, phi, theta);
     clouds.apply(cloudCoverage, cloudDensity, uniforms.sunPosition.value);
 
-    renderer.toneMappingExposure = readNumber(preset?.exposure) ?? DEFAULTS.exposure;
+    renderer.toneMappingExposure = readNumber(advanced?.exposure) ?? readNumber(preset?.exposure) ?? DEFAULTS.exposure;
 
     const lights = readRecord(preset?.light_settings);
     const hemi = readRecord(lights?.hemi);
@@ -200,7 +221,7 @@ export function createEnvironment(
     hemiLight.groundColor.set(
       readColor(hemi?.groundColor) ?? DEFAULTS.hemiGroundColor,
     );
-    hemiLight.intensity = readNumber(hemi?.intensity) ?? DEFAULTS.hemiIntensity;
+    hemiLight.intensity = readNumber(advanced?.ambient_intensity) ?? readNumber(hemi?.intensity) ?? DEFAULTS.hemiIntensity;
 
     const dir = readRecord(lights?.dir);
     dirLight.color.set(readColor(dir?.color) ?? DEFAULTS.dirColor);
@@ -219,8 +240,8 @@ export function createEnvironment(
     const fogColor = readColor(fog?.color);
     const fogDensity =
       readNumber(preset?.fogDensity) ?? readNumber(fog?.density);
-    scene.fog =
-      fogColor && fogDensity ? new THREE.FogExp2(fogColor, fogDensity) : null;
+    scene.fog = advanced ? (advanced.fog_enabled ? new THREE.Fog(advanced.fog_color,advanced.fog_near,advanced.fog_far) : null)
+      : fogColor && fogDensity ? new THREE.FogExp2(fogColor, fogDensity) : null;
 
     // Bầu trời chỉ phụ thuộc các uniform ở trên; đèn/phơi sáng/sương mù không ảnh
     // hưởng tới lần nướng. Trùng bộ tham số (s5/s6, s4/s7 dùng chung preset) thì
@@ -235,18 +256,30 @@ export function createEnvironment(
       elevation,
       azimuth,
     ].join("|");
-    if (signature === bakedSignature) return;
-    bakedSignature = signature;
-    bakeSky();
-    bakeEnvironment();
+    if (signature !== bakedSignature) {
+      bakedSignature = signature;
+      bakeSky();
+      bakeEnvironment();
+    }
+    scene.background=skyTarget.texture;
+    scene.environment=envTarget?.texture ?? null;
+    scene.environmentIntensity=ENVIRONMENT_INTENSITY;
+    const url=advanced?.sky_preset==='custom_hdri' ? advanced.hdri_url : null;
+    if(advanced?.sky_preset==='custom_hdri' && !url) {
+      await hdri.select(null);
+      throw new Error('Custom HDRI requires a saved .hdr asset URL.');
+    }
+    return hdri.select(url);
   };
 
-  apply(null);
+  void apply(null);
 
   return {
     apply,
     update: clouds.update,
     dispose() {
+      hdri.dispose();
+      if(scene.environment===envTarget?.texture)scene.environment=null;
       clouds.dispose();
       envTarget?.dispose();
       pmrem.dispose();

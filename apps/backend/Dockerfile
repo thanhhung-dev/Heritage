@@ -16,6 +16,9 @@ RUN pip install --no-cache-dir \
 
 FROM python:3.12.11-slim AS runtime
 
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless wget \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \

@@ -267,6 +267,25 @@ class PreviewApiTests(unittest.TestCase):
 
 
 class PreviewQueryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_retains_studio_authoring_and_sorted_scene_order(self):
+        scenes = [SimpleNamespace(id=30, sequence=2), SimpleNamespace(id=10, sequence=-1),
+                  SimpleNamespace(id=20, sequence=0)]
+        record = SimpleNamespace(voices=[], scenes=scenes)
+        authoring = {30: {"camera": {"duration": 4}}}
+        service = HeritageService(SimpleNamespace())
+        service.get_by_slug = AsyncMock(return_value=record)
+        service.authoring = AsyncMock(return_value=authoring)
+
+        preview = await service.get_preview_content("draft-only")
+        service.get_by_slug.assert_awaited_once_with("draft-only", include_drafts=True)
+        service.authoring.assert_awaited_once_with(scenes)
+        self.assertEqual([scene.sequence for scene in preview["scenes"]], [0, 2])
+        self.assertIs(preview["overview"], scenes[1])
+        self.assertIs(preview["authoring"], authoring)
+
+        await service.get_content_by_slug("draft-only")
+        service.get_by_slug.assert_awaited_with("draft-only", include_drafts=False)
+
     async def test_public_filter_is_retained_and_private_loader_is_separate(self):
         result = SimpleNamespace(scalars=lambda: SimpleNamespace(unique=lambda: SimpleNamespace(first=lambda: None)))
         db = SimpleNamespace(execute=AsyncMock(return_value=result))
@@ -407,4 +426,3 @@ class LocalPreviewBackendTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/admin/preview/heritages").json()["items"], [])
         self.assertEqual(self.client.post("/api/admin/preview/import", json={"example": True}).status_code, 422)
         self.assertEqual(self.client.get("/api/admin/preview/heritages?limit=101").status_code, 422)
-

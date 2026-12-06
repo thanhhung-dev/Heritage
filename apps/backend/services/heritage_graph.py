@@ -5,7 +5,7 @@ from functools import lru_cache
 
 import networkx as nx
 
-from apps.backend.services.tour_scope import AREAS, allowed_output, normalized
+from apps.backend.services.tour_scope import AREAS, allowed_output, allowed_tour_output, normalized, resolve_area
 
 # Interior names already used by the product. Hubs come from the tour registry,
 # so a new area is a graph node without editing this list.
@@ -174,3 +174,47 @@ def neighbor_follow_ups(asked: str, *, area_title: str | None = None, limit: int
         else:
             questions.append(f"{title} có gì đặc biệt?")
     return questions
+
+
+def grounded_follow_ups(
+    asked: str, answer: str, evidence, *, area_title: str,
+    focus_title: str = "", recent_suggestions=(),
+) -> list[str]:
+    """Suggest only graph neighbors named in this answer and its cited passages."""
+    if not evidence or not area_title:
+        return []
+    area = resolve_area(area_title)
+    cited_text = " ".join(item.text for item in evidence)
+
+    def mentioned(title: str, text: str) -> bool:
+        labels = area.names if normalized(title) == normalized(area.title) else (title,)
+        blob = f" {normalized(text)} "
+        return any(f" {normalized(label)} " in blob for label in labels)
+
+    first = in_entity_follow_up(asked, area_title=area.title, focus_title=focus_title)
+    if normalized(asked).endswith("co gi"):
+        first = None
+    if first:
+        titles = [heritage_graph().nodes[node]["title"] for node in _matched_nodes(asked)] or [area.title]
+        if focus_title:
+            titles.insert(0, focus_title)
+        if not any(mentioned(title, answer) and mentioned(title, cited_text) for title in titles):
+            first = None
+
+    candidates = [first] if first else []
+    for title, question in zip(related_entity_titles(asked, limit=8),
+                               neighbor_follow_ups(asked, area_title=area.title, limit=8)):
+        if mentioned(title, answer) and mentioned(title, cited_text):
+            candidates.append(question)
+
+    seen = {normalized(asked), *(normalized(item) for item in recent_suggestions)}
+    result = []
+    for question in candidates:
+        key = normalized(question)
+        if key in seen or not allowed_tour_output(question, "answered", area):
+            continue
+        seen.add(key)
+        result.append(question)
+        if len(result) == 2:
+            break
+    return result

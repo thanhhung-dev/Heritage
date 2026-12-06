@@ -6,6 +6,34 @@ import { createCameraController } from "../features/tour/three/camera-controller
 import { TEST_TOUR } from "../features/tour/tour-data";
 import { createSceneDraft, parseSceneDraft, sampleSceneDraft } from "../features/tour/dev/scene-draft";
 
+test("water can be previewed and saved locally before the API provides it", () => {
+  const scene = structuredClone(TEST_TOUR.payload.scenes[0]);
+  const original = structuredClone(scene);
+  const draft = createSceneDraft("test", "s1", scene);
+  assert.equal(draft.water, null);
+  draft.water = { position: [10, -4, 20], size: [300, 80], color: "#397f89" };
+  assert.deepEqual(parseSceneDraft(JSON.stringify(draft), "test", "s1", scene.id)?.water, draft.water);
+  assert.deepEqual(scene, original);
+  draft.water = null;
+  assert.equal(parseSceneDraft(JSON.stringify(draft), "test", "s1", scene.id)?.water, null);
+  assert.equal(createSceneDraft("test", "s2", scene).water, null);
+});
+
+test("water drafts are copied from API settings and reject invalid local data", () => {
+  const water = { position: [0, -2, 0] as [number, number, number], size: [300, 80] as [number, number], color: "#397f89" };
+  const scene = { ...TEST_TOUR.payload.scenes[0], water };
+  const draft = createSceneDraft("test", "s1", scene);
+  draft.water!.position[1] = -5;
+  assert.equal(scene.water.position[1], -2);
+  for (const patch of [{ position: [0, 1] }, { position: ["0", 1, 2] }, { size: [0, 10] },
+    { size: [10, -1] }, { size: [10, 20, 30] }, { position: [0, null, 0] }, { color: "red" }]) {
+    assert.equal(parseSceneDraft(JSON.stringify({ ...draft, water: { ...water, ...patch } }), "test", "s1", scene.id), null);
+  }
+  const { water: omitted, ...legacy } = draft;
+  assert.ok(omitted);
+  assert.ok(parseSceneDraft(JSON.stringify(legacy), "test", "s1", scene.id), "existing drafts remain readable");
+});
+
 test("editor permits close zoom after pose edits and restores normal tour constraints", () => {
   const document = new EventTarget();
   const element = Object.assign(new EventTarget(), {

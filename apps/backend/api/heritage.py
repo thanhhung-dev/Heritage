@@ -140,9 +140,14 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     )
 
 
-def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
+def _scene_detail_out(sc, policy: AssetUrlPolicy, authoring=None) -> SceneDetailOut:
     """Serialize a full Scene ORM row into SceneDetailOut (no per-scene needs)."""
+    from apps.backend.schemas.scene_authoring import CameraAnimation
+    authoring = authoring or {}
+    settings = authoring.get('camera') or {}
+    animation = {name: settings[name] for name in CameraAnimation.model_fields if name in settings}
     camera_out = CameraOut(
+        **animation,
         node_name=sc.camera_node_name,
         start_position=sc.cam_start_pos,
         start_target=sc.cam_start_target,
@@ -193,7 +198,7 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
                 for h in sorted(inter.highlights, key=lambda h: h.sort_order)
             ],
         )
-        for inter in sc.interactives
+        for inter in sc.interactives if not inter.mode.startswith('admin_')
     ]
 
     highlights_out = [SceneHighlightOut.model_validate(h) for h in sc.scene_highlights]
@@ -220,6 +225,7 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy) -> SceneDetailOut:
         use_ambient_audio_alt=getattr(sc, "use_ambient_audio_alt", False),
         use_interior_model=getattr(sc, "use_interior_model", False),
         sky=sky_out,
+        water=authoring.get('water'),
         camera=camera_out,
         voice_clips=voices_out,
         models=models_out,
@@ -234,12 +240,20 @@ def _content_out(data) -> HeritageContentOut:
     """Serialize the service payload into the single-load content response."""
     heritage_out = _heritage_out(data["heritage"], data["voices"], data["voice_length"])
     policy = asset_policy()
+    authoring = data.get('authoring', {})
     overview_out = (
-        _scene_detail_out(data["overview"], policy)
+        _scene_detail_out(data["overview"], policy, authoring.get(data['overview'].id))
         if data["overview"] is not None
         else None
     )
-    scenes_out = [_scene_detail_out(sc, policy) for sc in data["scenes"]]
+    scenes_out = [_scene_detail_out(sc, policy, authoring.get(sc.id)) for sc in data["scenes"]]
+    from apps.backend.schemas.studio_playback import StudioPlayback
+    for scene in ([overview_out] if overview_out else []) + scenes_out:
+        settings = authoring.get(scene.id)
+        if settings:
+            scene.studio = StudioPlayback.model_validate(settings)
+            if scene.studio.environment and scene.studio.environment.hdri_url:
+                scene.studio.environment.hdri_url = policy.resolve(scene.studio.environment.hdri_url) or ''
     try:
         area_id = resolve_area(heritage_out.slug).id
     except ValueError:

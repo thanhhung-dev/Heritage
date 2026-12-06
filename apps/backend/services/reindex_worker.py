@@ -27,6 +27,7 @@ from apps.backend.models.knowledge import KnowledgeDocument
 from apps.backend.models.rag_pipeline import ReindexJob, now
 from apps.backend.schemas.rag_pipeline import PipelineCreate
 from apps.backend.services.account_access import account_by, is_available, require_admin_role
+from apps.backend.services.review_gate import require_approved_revisions
 
 
 def read_document(storage, document):
@@ -73,7 +74,7 @@ async def run_next(factory=AsyncSessionLocal, *, storage=None, store=None, embed
             config = PipelineCreate.model_validate({key: job.config_snapshot[key]
                 for key in ("name", "chunking", "embedding", "retrieval")})
             if storage is None:
-                storage = R2Storage()
+                storage = R2Storage(bucket=os.environ.get('R2_KNOWLEDGE_BUCKET') or os.environ.get('R2_BUCKET'))
                 # A long-lived worker creates one SDK client per job. Close
                 # owned clients on success and on every failure path; injected
                 # clients remain the caller's responsibility.
@@ -89,6 +90,7 @@ async def run_next(factory=AsyncSessionLocal, *, storage=None, store=None, embed
                         or doc.bucket != storage.bucket or any(getattr(doc, key) != value
                             for key, value in snapshot.items())):
                     raise ValueError("Document scope or revision changed after scheduling")
+                await require_approved_revisions(db, [doc])
                 parent, _, name = doc.object_key.rpartition("/")
                 knowledge_prefix(parent + "/")
                 safe_name(name)

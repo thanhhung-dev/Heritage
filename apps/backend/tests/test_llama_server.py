@@ -49,9 +49,21 @@ class LlamaServerTests(unittest.TestCase):
                 "messages": [{"role": "user", "content": "Xin chào"}],
                 "temperature": 0.0,
                 "max_tokens": 123,
+                "chat_template_kwargs": {"enable_thinking": False},
             },
             timeout=45.0,
         )
+
+    def test_qwen3_empty_content_uses_reasoning_content(self) -> None:
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "choices": [{"message": {"content": "", "reasoning_content": "<think>draft</think>{\"answer_type\":\"conversation\"}"}}],
+            "model": "qwen3",
+        }
+        with patch("apps.backend.core.llm.httpx.post", return_value=response):
+            result = llm._llama_server_generate([{"role": "user", "content": "hi"}], max_tokens=8)
+        self.assertEqual(result, '{"answer_type":"conversation"}')
 
     def test_embedded_generation_captures_model_and_usage(self) -> None:
         model = Mock(model_path="qwen-local")
@@ -70,23 +82,25 @@ class LlamaServerTests(unittest.TestCase):
         with patch(
             "apps.backend.core.llm._llama_server_generate",
             return_value="portable",
-        ) as generate:
+        ) as generate, patch.object(llm, '_count_prompt_tokens', return_value=1000):
             result = llm.generate_response("Câu hỏi", "Nguồn", max_tokens=99)
 
         self.assertEqual(result, "portable")
         generate.assert_called_once_with(
             llm.chat_messages("Nguồn", "Câu hỏi"),
             max_tokens=99,
+            request_timeout=None,
         )
 
     def test_structured_conversation_also_works_with_embedded_backend(self) -> None:
         raw = json.dumps({"answer_type": "conversation", "answer": "Chào bạn", "source_ids": []})
-        model = Mock(model_path="qwen3-4b")
+        model = Mock(model_path="qwen3-4b", n_ctx=Mock(return_value=4096))
         model.create_chat_completion.return_value = {
             "choices": [{"message": {"content": raw}, "finish_reason": "stop"}],
             "usage": {"total_tokens": 19},
         }
-        with patch.object(llm, "get_model", return_value=(model, None, "llama_cpp")):
+        with (patch.object(llm, "get_model", return_value=(model, None, "llama_cpp")),
+              patch.object(llm, '_count_prompt_tokens', return_value=1000)):
             answer = llm.generate_response("Thiên Mụ ở đâu?", conversation=True, retrieval_status="not_found")
         self.assertEqual(answer, raw)
         model.create_chat_completion.assert_called_once()

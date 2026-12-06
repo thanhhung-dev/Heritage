@@ -1,3 +1,4 @@
+import type { StudioExploreAreaConfig } from '@/types/studio';
 import * as THREE from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ExploreArea } from "@/types/heritage";
@@ -12,7 +13,7 @@ import {
 } from "./walk-controls";
 import { camLog, camWarn } from "./camera-debug";
 
-export type ExploreMode = "standard" | "free" | "walk";
+export type ExploreMode = "standard" | "free" | "walk" | "orbit";
 
 const LOOK_AHEAD = 1;
 
@@ -29,6 +30,9 @@ export function createExploreController(
 ) {
   let entry: ReturnType<CameraController["snapshot"]> | null = null;
   let entryMaxPolarAngle = controls.maxPolarAngle;
+  let entryMinDistance = controls.minDistance;
+  let entryMaxDistance = controls.maxDistance;
+  let authored: StudioExploreAreaConfig | null = null;
   let entryRotate = controls.enableRotate;
   let entryPan = controls.enablePan;
   let entryZoom = controls.enableZoom;
@@ -38,6 +42,8 @@ export function createExploreController(
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const move = new THREE.Vector3();
+  const minimum = new THREE.Vector3();
+  const maximum = new THREE.Vector3();
   const yAxis = new THREE.Vector3(0, 1, 0);
 
   let activeMode: ExploreMode | null = null;
@@ -68,6 +74,17 @@ export function createExploreController(
   };
 
   return {
+    setSettings(next: StudioExploreAreaConfig | null) { authored = next?.enabled ? next : null; },
+    constrainOrbit() {
+      if (activeMode !== 'orbit' || authored?.mode !== 'guided_bounds' || !walkDeps) return false;
+      const position=walkDeps.camera.position;
+      const previous=move.copy(position);
+      position.clamp(minimum.set(authored.min_bounds.x,authored.min_bounds.y,authored.min_bounds.z),
+        maximum.set(authored.max_bounds.x,authored.max_bounds.y,authored.max_bounds.z));
+      if (position.equals(previous)) return false;
+      controls.target.add(previous.sub(position).negate());
+      return true;
+    },
     setArea(next: ExploreArea | null) {
       area = next;
       if (walk) walk.area = next;
@@ -95,6 +112,8 @@ export function createExploreController(
       if (!entry) {
         entry = cameraController.snapshot();
         entryMaxPolarAngle = controls.maxPolarAngle;
+        entryMinDistance = controls.minDistance;
+        entryMaxDistance = controls.maxDistance;
         entryRotate = controls.enableRotate;
         entryPan = controls.enablePan;
         entryZoom = controls.enableZoom;
@@ -133,6 +152,13 @@ export function createExploreController(
       }
 
       stopWalk();
+      if (mode === 'orbit' && authored && authored.mode !== 'walk') {
+        controls.minDistance=authored.min_distance;
+        controls.maxDistance=authored.max_distance;
+        controls.maxPolarAngle=THREE.MathUtils.degToRad(authored.max_polar_deg);
+        controls.enableRotate=true;controls.enableZoom=true;controls.enablePan=true;
+        return;
+      }
       // Dive Deeper (standard/free): giữ nguyên góc nhìn cố định, không cho kéo/zoom/pan camera.
       controls.enableRotate = false;
       controls.enablePan = false;
@@ -158,6 +184,8 @@ export function createExploreController(
       if (entry) {
         cameraController.restore(entry, duration);
         controls.maxPolarAngle = entryMaxPolarAngle;
+        controls.minDistance=entryMinDistance;
+        controls.maxDistance=entryMaxDistance;
         // Trả lại đúng bộ cờ của scene view (zoom/pan đã bị khoá ở đó).
         controls.enableRotate = entryRotate;
         controls.enablePan = entryPan;
@@ -207,7 +235,8 @@ export function createExploreController(
         if (move.lengthSq() > 0) {
           const amount = Math.min(move.length(), 1);
           move.normalize().multiplyScalar(WALK_SPEED * amount * delta);
-          collider.apply(threeCamera.position, move);
+          if (authored && !authored.collision_enabled) threeCamera.position.add(move);
+          else collider.apply(threeCamera.position, move);
           moved = true;
         }
       }

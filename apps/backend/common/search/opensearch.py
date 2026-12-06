@@ -151,13 +151,27 @@ class PassageStore:
             if result.get('errors'):
                 raise SearchError('Một số passage chưa được index; sửa lỗi và import lại để hoàn tất batch.')
 
+    async def prune_source(self, object_key, bucket, keep_ids):
+        """Remove stale source chunks only after replacement chunks are indexed."""
+        if not object_key or not bucket or not keep_ids:
+            raise ValueError('Source pruning requires a bucket, object key and replacement IDs.')
+        result = await self._request('POST', f'/{self.index}/_delete_by_query',
+            params={'refresh': 'true'}, json={'query': {'bool': {
+                'filter': [{'term': {'object_key': object_key}}, {'term': {'bucket': bucket}}],
+                'must_not': [{'ids': {'values': list(keep_ids)}}],
+            }}})
+        if result.get('failures') or result.get('version_conflicts'):
+            raise SearchError('Không xóa hết chunk cũ; cần kiểm tra và chạy lại reindex.')
+
     async def search(self, question, vector, limit=20, *, active_area_id=None, artifact_key=None,
-                     passage_ids=None):
+                     passage_ids=None, similarity_gate: bool = True):
         if passage_ids is not None and not passage_ids:
             return []
-        threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
-        if not math.isfinite(threshold) or not 0 <= threshold <= 1:
-            raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')
+        threshold = 0.0
+        if similarity_gate:
+            threshold = float(os.environ.get('PASSAGE_MIN_SIMILARITY', '0.55'))
+            if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+                raise ValueError('PASSAGE_MIN_SIMILARITY phải nằm trong [0, 1].')
         model_filter = {'term': {'embedding_model': EMBEDDING_ID}}
         filters = [model_filter]
         if active_area_id is not None:
@@ -182,7 +196,7 @@ class PassageStore:
                         # Faiss cosine score = (1 + cosine) / 2. Gate returned
                         # scores: 3.3's filtered exact radial fallback converts
                         # knn.min_score incorrectly for cosinesimil.
-                        'min_score': (1 + threshold) / 2,
+                        **({'min_score': (1 + threshold) / 2} if similarity_gate else {}),
                     }},
                 ]}},
             })
@@ -195,7 +209,7 @@ class PassageStore:
                 continue
             if passage_ids is not None and hit['_id'] not in passage_ids:
                 continue
-            if not _keep_hit(question, vector, source, threshold):
+            if similarity_gate and not _keep_hit(question, vector, source, threshold):
                 continue
             source.pop('embedding', None)
             rows.append({**source, 'id': hit['_id'], 'score': hit['_score']})

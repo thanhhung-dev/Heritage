@@ -27,6 +27,37 @@ AREA = "lang-tu-duc"
 MODULES = ("apps.backend.api.chat", "apps.backend.api.public.chat.router")
 
 
+class TourWebContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_initial_and_post_generation_web_search_use_verified_artifact(self):
+        from apps.backend.api.public.chat.schemas import TourReplyContext
+        from apps.backend.services.tour_chat import answer_in_area
+
+        snapshot = TourReplyContext(scene_id=100, scene_key='s0', scene_title='Bi Đình',
+            mode='standard', highlight_id=5, highlight_title='Bia Khiêm Cung Ký',
+            passage_links={'42': {}})
+        item = SimpleNamespace(id='42', text='Bia Khiêm Cung Ký thuộc Lăng Tự Đức.',
+                               active_area_id=AREA)
+        for evidence in ([], [item]):
+            with self.subTest(initial_evidence=bool(evidence)), patch.dict(
+                    os.environ, {'CHAT_REQUIRE_SOURCES': 'true'}):
+                repository = SimpleNamespace(search_evidence=AsyncMock(return_value=
+                    SimpleNamespace(evidence=evidence, graph_context=[])))
+                generate = Mock(return_value=json.dumps({'answer_type': 'insufficient_evidence',
+                    'answer': 'Chưa có bằng chứng.', 'source_ids': []}))
+                with patch('apps.backend.services.tour_chat.research_heritage',
+                           AsyncMock(return_value=ResearchResult(status='not_found'))) as research:
+                    result = await answer_in_area(
+                        ChatRequest(message='Bia này do ai soạn?', active_area_id=AREA,
+                            heritage_id=10, tour_context={'scene_id': 100, 'mode': 'standard', 'highlight_id': 5}),
+                        repository, generate, lambda: SimpleNamespace(truncated=False),
+                        reply_context=snapshot)
+                research.assert_awaited_once()
+                assessment = research.call_args.kwargs['assessment']
+                self.assertIn('Bia Khiêm Cung Ký', assessment.queries[0])
+                self.assertIn('Lăng Tự Đức', assessment.queries[0])
+                self.assertEqual(result['answer_type'], 'insufficient_evidence')
+
+
 class ScopeContractTests(unittest.TestCase):
     def setUp(self):
         # These assertions exercise the opt-in, source-required RAG contract.
@@ -53,6 +84,24 @@ class ScopeContractTests(unittest.TestCase):
         self.assertEqual(area.id, AREA)
         for name in ("khiem-lang", "lang-tu-duc", "Tu Duc Tomb"):
             self.assertEqual(resolve_area(name), area)
+
+    def test_selected_point_prompt_is_neutral_and_uses_description_only_as_ui_context(self):
+        messages = conversation_messages(
+            "[Passage 42] Tư liệu về khu lăng mộ.", "đây là cổ vật gì?",
+            active_area_id=AREA,
+            selected_point_title="Khiêm Lăng – Bí ẩn nơi an nghỉ cuối cùng",
+            viewing_context=json.dumps({
+                "scene_title": "Lăng mộ – Bí ẩn nơi an nghỉ",
+                "selected_point_title": "Khiêm Lăng – Bí ẩn nơi an nghỉ cuối cùng",
+                "selected_point_description": "Điểm tham quan về khu lăng mộ vua Tự Đức.",
+            }, ensure_ascii=False),
+        )
+        system = messages[0]["content"]
+        self.assertIn("Điểm đang chọn", system)
+        self.assertIn("selected_point_description", system)
+        self.assertIn("chỉ để hiểu ngữ cảnh", system)
+        self.assertIn("ưu tiên đối tượng được nêu rõ trong câu hỏi", system)
+        self.assertNotIn("Cổ vật đang chọn", system)
 
     def test_an_dinh_tour_has_its_own_scope(self):
         area = resolve_area("cung-an-dinh")
@@ -610,16 +659,14 @@ class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
                 {**row, "id": "mixed", "text": "Đại Nội và Khiêm Lăng"},
             ]), get_passages=AsyncMock())
             repo = module.PassageRepository(store, embedder=Mock(return_value=[[1.0]]))
-            with patch.dict(os.environ, {"GRAPHRAG_ENABLED": "true"}), patch.object(module, "run_global_query", AsyncMock(
-                    return_value={"active_area_id": "lang-minh-mang", "sources": []})) as graph:
-                result = await repo.search_evidence("Vua sống ở đây thế nào?", active_area_id=AREA)
-                self.assertEqual([item.id for item in result.evidence], ["42", "mixed"])
-                self.assertIn("Lăng Tự Đức", store.search.call_args.args[0])
-                self.assertEqual(graph.call_args.kwargs["active_area_id"], AREA)
-                store.get_passages.assert_not_called()
-                store.search.reset_mock()
-                await repo.search_evidence("Lăng Minh Mạng ở đâu?", active_area_id=AREA)
-                self.assertEqual(store.search.call_args.kwargs["active_area_id"], AREA)
+            result = await repo.search_evidence("Vua sống ở đây thế nào?", active_area_id=AREA)
+            self.assertEqual([item.id for item in result.evidence], ["42", "mixed"])
+            self.assertIn("Lăng Tự Đức", store.search.call_args.args[0])
+            store.get_passages.assert_not_called()
+            self.assertEqual(result.graph_context, [])
+            store.search.reset_mock()
+            await repo.search_evidence("Lăng Minh Mạng ở đâu?", active_area_id=AREA)
+            self.assertEqual(store.search.call_args.kwargs["active_area_id"], AREA)
 
     async def test_import_metadata_is_explicit_consistent_and_preserves_ids(self):
         for module_name in ("apps.backend.db.import_passages", "apps.backend.ai.ingestion.import_passages"):
@@ -636,25 +683,17 @@ class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await module.import_passages(payload, store=store, embedder=embed)
 
-    async def test_scoped_graph_carries_only_same_area_lineage_into_evidence(self):
+    async def test_chat_retrieval_does_not_load_graph_lineage(self):
         for module_name in ("apps.backend.services.passages", "apps.backend.ai.retrieval.passages"):
             with patch.object(REGISTRY, "register"):
                 module = importlib.import_module(module_name)
-            row = {"id": "42", "text": "Khiêm Lăng", "active_area_id": AREA,
-                   "content_hash": "h42", "object_key": "tu-duc.pdf", "bucket": "knowledge"}
-            store = SimpleNamespace(search=AsyncMock(return_value=[]), get_passages=AsyncMock(return_value=[row]))
-            graph = {"active_area_id": AREA, "sources": [{"passage_id": "42", **row}], "graph_context": [
-                {"title": "Khiêm Lăng", "source_passage_ids": ["42"]},
-                {"title": "Đại Nội", "source_passage_ids": ["42"]},
-                {"title": "Khiêm Lăng", "source_passage_ids": ["unverified"]},
-            ]}
+            store = SimpleNamespace(search=AsyncMock(return_value=[]), get_passages=AsyncMock())
             repo = module.PassageRepository(store, embedder=lambda _: [[1.0]])
-            with patch.dict(os.environ, {"GRAPHRAG_ENABLED": "true"}), patch.object(module, "run_global_query", AsyncMock(return_value=graph)):
-                result = await repo.search_evidence("Lịch sử ở đây?", active_area_id=AREA)
-            self.assertEqual([item.id for item in result.evidence], ["42"])
-            self.assertEqual(len(result.graph_context), 2)
-            self.assertEqual(result.evidence[0].retrieval_methods, ("microsoft_graphrag",))
-            store.get_passages.assert_awaited_once_with(["42"], active_area_id=AREA)
+            result = await repo.search_evidence("Lịch sử ở đây?", active_area_id=AREA)
+            store.get_passages.assert_not_awaited()
+            self.assertEqual(result.evidence, [])
+            self.assertEqual(result.graph_context, [])
+
 
 
 class AreaGraphTests(unittest.IsolatedAsyncioTestCase):
@@ -663,7 +702,9 @@ class AreaGraphTests(unittest.IsolatedAsyncioTestCase):
             root = Path(temporary) / "area"
             export_snapshot([{"id": "42", "text": "Khiêm Lăng", "content_hash": "h", "active_area_id": AREA}], root, active_area_id=AREA)
             (root / "index-ready.json").write_text("{}", encoding="utf-8")
+            from pipelines.graph.microsoft_graphrag import _ANSWERS
             for module_name in ("apps.backend.services.graphrag", "apps.backend.ai.retrieval.graphrag"):
+                _ANSWERS.clear()
                 with patch.object(REGISTRY, "register"):
                     module = importlib.import_module(module_name)
                 process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(json.dumps({
