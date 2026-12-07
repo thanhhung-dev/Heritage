@@ -15,6 +15,7 @@ from apps.backend.ai.answering.conversation import (
     retrieval_question, rewrite_followup, visible_answer,
 )
 from apps.backend.shared.common.config import chat_requires_sources
+from apps.backend.services.chat_intent import is_visit_advice, needs_current_visit_info
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
@@ -84,7 +85,7 @@ async def answer_as_companion(
     if not question:
         raise CompanionChatError(400, "message trống")
 
-    force_web = web_search_requested(question) or is_visitor_ops(question)
+    force_web = web_search_requested(question) or needs_current_visit_info(question)
     history = [item.model_dump() for item in request.conversation_context]
     area_id = request.active_area_id
     area = resolve_area(area_id) if area_id else None
@@ -144,7 +145,8 @@ async def answer_as_companion(
         recall = resolution.decision == "recall"
 
     visitor_ops = is_visitor_ops(question)
-    force_web = force_web or visitor_ops
+    advice = is_visit_advice(original_question) or is_visit_advice(question)
+    force_web = force_web or needs_current_visit_info(question) or advice
 
     plain_task = re.match(
         r"^(?:noi chuyen\b|dich (?:cau|doan|sang)\b|"
@@ -195,7 +197,7 @@ async def answer_as_companion(
         search_text = retrieval_question(
             question, area_title=area_title, scene_title=scene_title, artifact_title=focus,
         )
-        if request.use_rag and not visitor_ops:
+        if request.use_rag and (advice or not visitor_ops):
             if on_status:
                 on_status("searching")
             options = {"active_area_id": area_id} if area_id else {}

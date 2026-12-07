@@ -17,6 +17,7 @@ from apps.backend.ai.answering.conversation import (
     prior_user_questions, rewrite_followup, visible_answer,
 )
 from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.services.chat_intent import is_visit_advice, needs_current_visit_info
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.stage_time import stage_timer
@@ -132,7 +133,9 @@ async def _answer_in_area(
     if resolution and resolution.decision == "clarify":
         return response(resolution.clarification_question, "clarification")
     ops = is_visitor_ops(question)
-    force_web = web_search_requested(original_question) or ops
+    advice = is_visit_advice(original_question) or is_visit_advice(question)
+    force_web = (web_search_requested(original_question) or web_search_requested(question)
+                 or needs_current_visit_info(original_question) or needs_current_visit_info(question) or advice)
 
     scene_hint = request.scene_context
     if reply_context:
@@ -146,7 +149,7 @@ async def _answer_in_area(
 
     evidence = []
     graph_context = []
-    if not social and destination is None and not unmapped_marker and not recall:
+    if not social and destination is None and not unmapped_marker and not recall and (advice or not ops):
         search_question = question
         scene_title = scene_hint.get("title") if isinstance(scene_hint, dict) else None
         scene_reference = is_scene_deictic(question)

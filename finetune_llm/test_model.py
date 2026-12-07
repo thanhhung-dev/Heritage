@@ -1,155 +1,138 @@
+"""Run a fixed test set through vLLM and preserve inputs for offline comparison."""
 import argparse
+import csv
 import json
-import re
+import time
 from pathlib import Path
 
-import pandas as pd
-import tqdm
-
-from finetune import HERITAGE_SYSTEM, VALID_ANSWER_TYPES, build_user_message, parse_raw_passages
-
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-
-
-def strip_think(text: str) -> str:
-    return _THINK_RE.sub("", text or "").strip()
+if __package__:
+    from .finetune import HERITAGE_SYSTEM, TrainerClass, parse_raw_passages
+    from .quality import digest, evaluation_report, has_follow_up, parse_answer, user_parts
+else:
+    from finetune import HERITAGE_SYSTEM, TrainerClass, parse_raw_passages
+    from quality import digest, evaluation_report, has_follow_up, parse_answer, user_parts
 
 
 def parse_bot_json(raw_text: str) -> tuple[bool, str, str]:
-    cleaned = strip_think(raw_text)
+    # Do not strip reasoning/Markdown: the backend requires the raw output to be valid JSON.
     try:
-        payload = json.loads(cleaned)
-        if not isinstance(payload, dict):
-            return False, "", cleaned
-        answer_type = str(payload.get("answer_type", ""))
-        answer = payload.get("answer")
-        answer = answer.strip() if isinstance(answer, str) else ""
-        valid = (
-            answer_type in VALID_ANSWER_TYPES
-            and bool(answer)
-            and set(payload) == {"answer_type", "answer"}
-        )
-        return valid, answer_type, answer or cleaned
-    except json.JSONDecodeError:
-        return False, "", cleaned
+        payload = parse_answer(raw_text)
+        return True, payload['answer_type'], payload['answer'].strip()
+    except (ValueError, TypeError):
+        return False, '', raw_text
 
 
 def format_csv_context_as_passages(raw_context: str) -> tuple[str, list[str]]:
     passages = parse_raw_passages(raw_context)
-    if not passages:
-        return "(không có)", []
-    blocks = []
-    ids = []
-    for idx, p in enumerate(passages, start=1):
-        pid = str(idx)
-        ids.append(pid)
-        blocks.append(f"[Passage {pid}]\n{p}")
-    return "\n\n".join(blocks), ids
+    ids = [str(i) for i in range(1, len(passages) + 1)]
+    return '\n\n'.join(f'[Passage {pid}]\n{text}' for pid, text in zip(ids, passages)) or '(không có)', ids
 
 
 def load_eval_samples(input_path: Path, max_samples: int, include_app_suffix: bool) -> list[dict]:
-    samples: list[dict] = []
-    suffix = input_path.suffix.lower()
-
-    if suffix == ".jsonl":
-        with input_path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                if not line.strip():
-                    continue
-                row = json.loads(line)
-                messages = row.get("messages", [])
-                if len(messages) < 2 or messages[-1].get("role") != "assistant":
-                    continue
-                gt_valid, gt_type, gt_answer = parse_bot_json(messages[-1]["content"])
-                user_text = messages[-2].get("content", "")
-                samples.append({
-                    "messages": messages[:-1],
-                    "question": user_text,
-                    "ground_truth": gt_answer if gt_valid else messages[-1]["content"],
-                    "expected_type": gt_type,
-                })
-                if len(samples) >= max_samples:
-                    break
-        return samples
-
-    df = pd.read_csv(input_path, keep_default_na=False)
-    for _, row in df.head(max_samples).iterrows():
-        question = str(row.get("question", "")).strip()
-        source_str, gold_ids = format_csv_context_as_passages(row.get("context", ""))
-        gt_raw = str(row.get("answer", "")).strip()
-        gt_valid, gt_type, gt_answer = parse_bot_json(gt_raw)
-        messages = [
-            {"role": "system", "content": HERITAGE_SYSTEM},
-            {"role": "user", "content": build_user_message(source_str, question, include_app_suffix=include_app_suffix)},
-        ]
-        samples.append({
-            "messages": messages,
-            "question": question,
-            "ground_truth": gt_answer if gt_valid else gt_raw,
-            "expected_type": gt_type or ("answered" if gold_ids else "conversation"),
-        })
+    if max_samples <= 0:
+        raise ValueError('max_samples phải lớn hơn 0')
+    if input_path.suffix.lower() == '.jsonl':
+        with input_path.open(encoding='utf-8') as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
+    elif input_path.suffix.lower() == '.csv':
+        with input_path.open(encoding='utf-8-sig', newline='') as handle:
+            reader = csv.DictReader(handle)
+            if not {'question', 'context', 'answer'} <= set(reader.fieldnames or []):
+                raise ValueError('CSV cần question, context, answer')
+            helper = TrainerClass('', '', '', '', max_distractors=0, include_app_suffix=include_app_suffix)
+            records = [{'scenario': row.get('scenario') or 'converted',
+                        'messages': helper.csv_row_to_messages(row)} for row in reader]
+    else:
+        raise ValueError('Test file phải là .csv hoặc .jsonl')
+    samples, seen = [], set()
+    for record in records[:max_samples]:
+        messages = record.get('messages') if isinstance(record, dict) else None
+        if (not isinstance(messages, list) or len(messages) < 3
+                or any(not isinstance(m, dict) or not isinstance(m.get('content'), str) for m in messages)
+                or messages[-1].get('role') != 'assistant'):
+            raise ValueError('Mẫu eval cần messages và assistant cuối cùng')
+        reference = parse_answer(messages[-1]['content'])
+        if messages[0].get('role') != 'system' or not messages[0]['content'].startswith(HERITAGE_SYSTEM):
+            raise ValueError('Test set còn prompt cũ; cần review trước khi so sánh')
+        inputs = messages[:-1]
+        sample_id = digest(inputs)
+        if sample_id in seen:
+            raise ValueError('Test set có input trùng')
+        seen.add(sample_id)
+        context, question = user_parts(inputs)
+        samples.append({'sample_id': sample_id, 'input_sha256': sample_id, 'messages': inputs,
+            'question': question, 'context': context, 'ground_truth': reference['answer'],
+            'expected_type': reference['answer_type'], 'scenario': record.get('scenario') or 'unclassified'})
+    if not samples:
+        raise ValueError('Test set rỗng')
     return samples
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Test model đã merge theo đúng contract JSON + [Passage <id>] của Backend")
-    parser.add_argument("--model_path", type=str, default="/kaggle/working/merge_model")
-    parser.add_argument("--test_file", type=str, default="data/valid.jsonl", help="Hỗ trợ .jsonl hoặc .csv")
-    parser.add_argument("--output_csv", type=str, default="results.csv")
-    parser.add_argument("--max_samples", type=int, default=1000)
-    parser.add_argument("--max_model_len", type=int, default=2048)
-    parser.add_argument("--max_tokens", type=int, default=768)
-    parser.add_argument("--no_app_suffix", action="store_true")
-    args = parser.parse_args()
+def run_predictions(samples: list[dict], predict, *, model_path: str, generation_config: dict) -> list[dict]:
+    rows = []
+    for sample in samples:
+        started = time.perf_counter()
+        raw, finish_reason, token_count = predict(sample['messages'])
+        latency = time.perf_counter() - started
+        valid, kind, answer = parse_bot_json(raw)
+        rows.append({**sample, 'model_path': model_path, 'generation_config': generation_config,
+            'raw_json': raw, 'bot_answer': answer, 'valid_json': valid, 'answer_type': kind,
+            'has_follow_up': valid and has_follow_up(answer), 'latency_seconds': latency,
+            'generated_tokens': token_count, 'finish_reason': finish_reason})
+    return rows
 
+
+def main():
+    parser = argparse.ArgumentParser(description='Đánh giá base hoặc model đã merge trên cùng test set')
+    parser.add_argument('--model_path', default='/kaggle/working/merge_model')
+    parser.add_argument('--test_file', default='data/valid.jsonl')
+    parser.add_argument('--output_csv', default='results.csv')
+    parser.add_argument('--output_jsonl', default='results.jsonl')
+    parser.add_argument('--report', default='results.report.json')
+    parser.add_argument('--max_samples', type=int, default=1000)
+    parser.add_argument('--max_model_len', type=int, default=2048)
+    parser.add_argument('--max_tokens', type=int, default=768)
+    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--no_app_suffix', action='store_true')
+    args = parser.parse_args()
+    outputs = [Path(args.output_csv), Path(args.output_jsonl), Path(args.report)]
+    if len({p.resolve() for p in outputs}) != 3 or any(p.resolve() == Path(args.test_file).resolve() for p in outputs):
+        raise ValueError('Các output và test_file phải khác nhau')
+    samples = load_eval_samples(Path(args.test_file), args.max_samples, not args.no_app_suffix)
     from vllm import LLM, SamplingParams
 
-    llm = LLM(
-        model=args.model_path,
-        max_model_len=args.max_model_len,
-        gpu_memory_utilization=0.85,
-    )
+    llm = LLM(model=args.model_path, max_model_len=args.max_model_len, gpu_memory_utilization=0.85)
     tokenizer = llm.get_tokenizer()
-    sampling = SamplingParams(max_tokens=args.max_tokens, seed=42, temperature=0.0)
+    config = {'max_tokens': args.max_tokens, 'max_model_len': args.max_model_len,
+              'seed': args.seed, 'temperature': 0.0, 'enable_thinking': False}
+    sampling = SamplingParams(max_tokens=args.max_tokens, seed=args.seed, temperature=0.0)
 
-    samples = load_eval_samples(Path(args.test_file), args.max_samples, not args.no_app_suffix)
-    rows_out: list[dict] = []
-    json_ok_count = 0
-    type_match_count = 0
+    def predict(messages):
+        prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        tokenized = tokenizer(prompt, add_special_tokens=False)['input_ids']
+        if len(tokenized) + args.max_tokens > args.max_model_len:
+            raise ValueError('Prompt + ngân sách output vượt max_model_len; không cắt nguồn âm thầm')
+        output = llm.generate([prompt], sampling_params=sampling, use_tqdm=False)[0].outputs[0]
+        return output.text, output.finish_reason, len(output.token_ids)
 
-    for sample in tqdm.tqdm(samples, desc="Evaluating"):
-        prompt_text = tokenizer.apply_chat_template(
-            sample["messages"],
-            tokenize=False,
-            add_generation_prompt=True,
-            enable_thinking=False,
-        )
-        outputs = llm.generate([prompt_text], sampling_params=sampling, use_tqdm=False)
-        raw_output = outputs[0].outputs[0].text
-
-        valid_json, ans_type, spoken_answer = parse_bot_json(raw_output)
-        if valid_json:
-            json_ok_count += 1
-        if valid_json and ans_type == sample["expected_type"]:
-            type_match_count += 1
-
-        rows_out.append({
-            "question": sample["question"],
-            "bot_answer": spoken_answer,
-            "grouth_truth": sample["ground_truth"],
-            "raw_json": raw_output,
-            "valid_json": valid_json,
-            "answer_type": ans_type,
-        })
-
-    results_df = pd.DataFrame(rows_out)
-    results_df.to_csv(args.output_csv, index=False, encoding="utf-8-sig")
-
-    total = max(1, len(rows_out))
-    print(f"Đã lưu kết quả vào {args.output_csv} ({len(rows_out)} mẫu)")
-    print(f"- Tỷ lệ JSON đúng contract: {json_ok_count}/{len(rows_out)} ({json_ok_count / total:.1%})")
-    print(f"- Tỷ lệ đúng answer_type: {type_match_count}/{len(rows_out)} ({type_match_count / total:.1%})")
+    rows = run_predictions(samples, predict, model_path=args.model_path, generation_config=config)
+    for path in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with outputs[1].open('w', encoding='utf-8') as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + '\n')
+    columns = ['sample_id', 'scenario', 'question', 'context', 'ground_truth', 'expected_type',
+               'bot_answer', 'raw_json', 'valid_json', 'answer_type', 'latency_seconds', 'finish_reason']
+    with outputs[0].open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+    report = evaluation_report(rows)
+    report['model_path'] = args.model_path
+    report['generation_config'] = config
+    outputs[2].write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

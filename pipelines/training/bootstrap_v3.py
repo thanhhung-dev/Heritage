@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from apps.backend.ai.ingestion.wiki_corpus import INDEX_FILE, load_docs  # noqa: E402
+from apps.backend.ai.answering.prompt import HERITAGE_ADVISOR_SYSTEM  # noqa: E402
 from pipelines.training.bootstrap_deep_qa import (  # noqa: E402
     DEFAULT_TEACHER,
     NO_SOURCE_QUESTIONS,
@@ -125,7 +126,9 @@ def copy_reason(answer: str, source: str, max_run: int = MAX_VERBATIM_RUN) -> st
 
 # --- Teacher ----------------------------------------------------------------
 
-TEACHER_SYSTEM = """Bạn là nhà nghiên cứu văn hóa, đang viết đoạn trả lời cho khách tham quan.
+TEACHER_SYSTEM = HERITAGE_ADVISOR_SYSTEM + """
+
+Bạn đang viết đoạn trả lời cho khách tham quan.
 
 CÁCH VIẾT:
 - Đọc tư liệu, hiểu nội dung, rồi TỰ DIỄN ĐẠT LẠI bằng câu của mình.

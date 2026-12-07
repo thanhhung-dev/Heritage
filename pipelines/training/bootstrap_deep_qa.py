@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from apps.backend.ai.answering.conversation import CONVERSATION_SYSTEM  # noqa: E402
+from apps.backend.ai.answering.prompt import HERITAGE_ADVISOR_SYSTEM  # noqa: E402
 from apps.backend.ai.ingestion.wiki_corpus import (  # noqa: E402
     INDEX_FILE,
     chunk_document,
@@ -525,7 +526,9 @@ def make_ner_samples(rng: random.Random, docs: list[dict], per_doc: int = NER_PE
     return out
 
 
-TEACHER_SYSTEM = """Bạn viết lại các câu tư liệu thành lời một người am hiểu đang trả lời khách.
+TEACHER_SYSTEM = HERITAGE_ADVISOR_SYSTEM + """
+
+Bạn viết lại các câu tư liệu thành lời một người am hiểu đang trả lời khách.
 TUYỆT ĐỐI KHÔNG thêm thông tin, số, năm, tên người hay địa danh không có trong tư liệu.
 Không chào, không mời tham quan, không viết "Theo tài liệu", không trích nguồn, không gạch đầu dòng.
 Chỉ trả về đúng một đoạn văn."""

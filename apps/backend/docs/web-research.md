@@ -1,5 +1,22 @@
 # Web research scope
 
+Visit advice, including allocating 45 minutes to a visit, retrieves internal
+evidence and requests web research before generating the answer. Web research is
+requested even when internal evidence is available; advice does not wait for an
+`insufficient_evidence` answer to trigger it. Mixed advice/factual questions use
+the same path. Area boundaries, reviewed passage restrictions, `use_rag`, web
+availability and evidence validation still apply. A failed web lookup must not
+be presented as successful verification.
+
+Current visitor information (opening hours, ticket prices and visit rules) goes
+to web research before answer generation. A pure visitor-information question
+skips the heritage index; a mixed history/visitor-information question keeps
+internal retrieval and adds web evidence before generating the answer. Explicit
+requests to search the web also trigger research before answering. Other factual
+questions retain the RAG-first path and `insufficient_evidence` web fallback.
+Intent recognition uses local rules without another model call; unrecognized
+requests continue through the existing retrieval path.
+
 Tavily searches across the public web by default. The previous six-domain whitelist
 is no longer applied to search results or extracted pages.
 
