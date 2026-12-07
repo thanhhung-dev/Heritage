@@ -148,8 +148,8 @@ def area_system_policy(area: TourArea, *, selected_point_title: str | None = Non
         "Chủ đề không thuộc di sản này cũng là out_of_scope, dù nguồn có Passage của khu này. "
         "Nhân vật, quan hệ gia đình và sự kiện gắn với di sản vẫn thuộc phạm vi. "
         "Thiếu Passage không phải out_of_scope."
-        "\nChỉ trả answered khi Passage hỗ trợ trực tiếp ít nhất một phần điều đang hỏi, "
-        "và trích source_ids tương ứng. Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời. "
+        "\nChỉ trả answered khi Passage hỗ trợ trực tiếp ít nhất một phần điều đang hỏi. "
+        "Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời. "
         "Nếu không có bằng chứng cho điều đang hỏi thì insufficient_evidence. "
         "Không tự bổ sung dữ kiện ngoài Passage."
     )

@@ -526,6 +526,10 @@ async def _assess_sources(
                                          left.sufficient_ids + right.sufficient_ids)
         log.warning('web_evidence_assessment_failed error_type=PromptBudgetError')
         return _SourceAssessment(available=False)
+    except TimeoutError:
+        log.warning("web_evidence_assessment_failed error_type=TimeoutError fallback=keep_candidates count=%d",
+                    len(evidence))
+        return _SourceAssessment(retained=tuple(evidence), available=True)
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
         return _SourceAssessment(available=False)

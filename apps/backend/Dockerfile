@@ -1,4 +1,4 @@
-FROM python:3.12.11-slim AS builder
+FROM python:3.12.11-slim-bookworm AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir \
     && pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
 
-FROM python:3.12.11-slim AS runtime
+FROM python:3.12.11-slim-bookworm AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless wget \
     && rm -rf /var/lib/apt/lists/*

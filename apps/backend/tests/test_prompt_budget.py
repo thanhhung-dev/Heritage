@@ -84,11 +84,15 @@ class PromptBudgetTests(unittest.TestCase):
 
 
 class ProviderPromptBudgetTests(unittest.TestCase):
-    def test_server_generation_measures_prompt_and_restores_citations_end_to_end(self):
+    def setUp(self):
+        token = llm.generation_details.set(None)
+        self.addCleanup(llm.generation_details.reset, token)
+
+    def test_server_generation_measures_prompt_and_retains_prompt_references_end_to_end(self):
         calls = []
         fact = 'Giá vé tham quan là 150.000 đồng.'
         context = '[Passage scenery]\n' + 'Cảnh quan xanh mát.\n' * 500 + '\n[Passage ticket]\n' + fact
-        reply = json.dumps({'answer_type': 'answered', 'answer': fact, 'source_ids': ['2']})
+        reply = json.dumps({'answer_type': 'answered', 'answer': fact})
 
         def post(url, *, json: dict, timeout):
             calls.append((url, json))
@@ -106,11 +110,12 @@ class ProviderPromptBudgetTests(unittest.TestCase):
               patch.object(llm, 'get_model', return_value=(None, None, 'llama_server')),
               patch.object(llm, 'llama_http_post', side_effect=post)):
             answer = llm.generate_response('Giá vé bao nhiêu?', context, max_tokens=280, conversation=True)
-        self.assertEqual(json.loads(answer)['source_ids'], ['ticket'])
+        self.assertEqual(answer, reply)
+        self.assertIn('ticket', llm.get_generation_details().prompt_passage_ids)
         self.assertGreater(len(calls), 3)
         self.assertEqual(sum(url.endswith('/v1/chat/completions') for url, _ in calls), 1)
 
-    def test_provider_reserves_output_and_only_allows_citations_in_fitted_context(self):
+    def test_provider_reserves_output_and_retains_only_fitted_sources(self):
         context = '[Passage scenery]\n' + 'Cây xanh. ' * 700 + '\n[Passage ticket]\nGiá vé 150.000 đồng.'
         fitted = '[Passage ticket]\nGiá vé 150.000 đồng.'
 
@@ -122,14 +127,15 @@ class ProviderPromptBudgetTests(unittest.TestCase):
             copied[-1]['content'] = copied[-1]['content'].replace(source, selected)
             return copied, selected, 900
 
-        reply = json.dumps({'answer_type': 'answered', 'answer': 'Giá vé 150.000 đồng.', 'source_ids': ['2']})
+        reply = json.dumps({'answer_type': 'answered', 'answer': 'Giá vé 150.000 đồng.'})
         with (patch.object(llm, 'get_model', return_value=(None, None, 'llama_server')),
               patch.object(llm, 'fit_evidence_messages', side_effect=fit),
               patch.object(llm, '_llama_server_generate', return_value=reply) as generate):
             result = llm.generate_response('Giá vé bao nhiêu?', context, max_tokens=280, conversation=True)
-        self.assertEqual(json.loads(result)['source_ids'], ['ticket'])
+        self.assertEqual(result, reply)
+        self.assertEqual(llm.get_generation_details().prompt_passage_ids, ('ticket',))
         schema = generate.call_args.kwargs['response_format']['schema']
-        self.assertEqual(schema['properties']['source_ids']['items']['enum'], ['2'])
+        self.assertEqual(set(schema['properties']), {'answer_type', 'answer'})
         self.assertNotIn('Cây xanh.', generate.call_args.args[0][-1]['content'])
 
     def test_server_uses_its_chat_template_and_tokenizer(self):

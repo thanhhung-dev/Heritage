@@ -163,6 +163,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - reranker_cache:/opt/models/reranker
+      - hf_cache:/root/.cache/huggingface
     depends_on:
       llm:
         condition: service_healthy
@@ -181,7 +182,7 @@ services:
       interval: 15s
       timeout: 10s
       retries: 5
-      start_period: 240s
+      start_period: 600s
 
   reranker-prepare:
     profiles: ["model-setup"]
@@ -197,6 +198,7 @@ services:
       PASSAGE_RERANK_MAX_LENGTH: ${PASSAGE_RERANK_MAX_LENGTH:-256}
     volumes:
       - reranker_cache:/opt/models/reranker
+      - hf_cache:/root/.cache/huggingface
     networks:
       - heritage-network
 
@@ -341,6 +343,7 @@ networks:
 
 volumes:
   reranker_cache:
+  hf_cache:
   cloudbeaver_data:
   postgres_data:
   opensearch_data:

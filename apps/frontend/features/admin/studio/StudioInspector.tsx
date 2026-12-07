@@ -60,10 +60,10 @@ function Vec3Editor({
 }
 
 const SKY_PRESETS: { id: StudioEnvironmentConfig['sky_preset']; label: string; desc: string }[] = [
-  { id: 'morning_hue', label: 'Sáng sớm Huế', desc: 'Ánh nắng nhẹ · 38°' },
-  { id: 'golden_hour', label: 'Golden Hour', desc: 'Hoàng hôn ấm · 18°' },
-  { id: 'overcast_mist', label: 'Sương mù dịu', desc: 'Ánh sáng tán xạ' },
-  { id: 'night_lantern', label: 'Đêm đèn lồng', desc: 'Đèn lồng cung đình' },
+  { id: 'morning_hue', label: 'Morning Hue', desc: 'Soft sunlight · 38°' },
+  { id: 'golden_hour', label: 'Golden Hour', desc: 'Warm sunset · 18°' },
+  { id: 'overcast_mist', label: 'Soft Mist', desc: 'Diffused overcast light' },
+  { id: 'night_lantern', label: 'Lantern Night', desc: 'Imperial lantern glow' },
 ];
 
 export default function StudioInspector({
@@ -85,11 +85,11 @@ export default function StudioInspector({
       <aside className={styles['inspector']}>
         <div className={styles['inspector-head']}>
           <h2 className={styles['inspector-title']}>Camera A → B</h2>
-          <span className={styles['live-pill']}>Xem trực tiếp</span>
+          <span className={styles['live-pill']}>Live</span>
         </div>
 
         <div className={styles['section-box']}>
-          <div className={styles['section-label']}>A · Góc đầu (Start pose)</div>
+          <div className={styles['section-label']}>A · Start pose</div>
           <Vec3Editor
             label="Position (m)"
             value={camera.start_pos}
@@ -106,12 +106,12 @@ export default function StudioInspector({
             onClick={onCaptureStart}
             disabled={!onCaptureStart}
           >
-            ◎ Lấy góc đầu A từ camera hiện tại
+            ◎ Capture Start Pose A from viewport
           </button>
         </div>
 
         <div className={styles['section-box']}>
-          <div className={styles['section-label']}>B · Góc cuối (End pose)</div>
+          <div className={styles['section-label']}>B · End pose</div>
           <Vec3Editor
             label="Position (m)"
             value={camera.end_pos}
@@ -125,10 +125,10 @@ export default function StudioInspector({
         </div>
 
         <div className={styles['section-box']}>
-          <div className={styles['section-label']}>Chuyển động &amp; Ống kính</div>
+          <div className={styles['section-label']}>Motion &amp; Lens</div>
           <div className={styles['vec3-grid']}>
             <div className={styles['field']}>
-              <label>Thời lượng (s)</label>
+              <label>Duration (s)</label>
               <input
                 type="number"
                 min={1}
@@ -219,7 +219,7 @@ export default function StudioInspector({
         </div>
         {hasOverlapError && (
           <div className={styles['warn-banner']}>
-            ! Cần sửa 1 lỗi: Thời điểm keyframe phải tăng dần theo thời gian.
+            ! Fix 1 issue: Keyframe timestamps must strictly increase over time.
           </div>
         )}
 
@@ -240,7 +240,7 @@ export default function StudioInspector({
                     })
                   }
                 >
-                  Xóa
+                  Delete
                 </button>
               )}
             </div>
@@ -306,8 +306,8 @@ export default function StudioInspector({
     return (
       <aside className={styles['inspector']}>
         <div className={styles['inspector-head']}>
-          <h2 className={styles['inspector-title']}>Môi trường &amp; Bầu trời</h2>
-          <span className={styles['live-pill']}>Xem trực tiếp</span>
+          <h2 className={styles['inspector-title']}>Environment &amp; Sky</h2>
+          <span className={styles['live-pill']}>Live</span>
         </div>
 
         <div className={styles['section-box']}>
@@ -351,9 +351,9 @@ export default function StudioInspector({
         </div>
 
         <div className={styles['section-box']}>
-          <div className={styles['section-label']}>Ánh sáng &amp; Mặt trời</div>
+          <div className={styles['section-label']}>Lighting &amp; Sun</div>
           <div className={styles['field']}>
-            <label>Độ cao mặt trời (Elevation): {environment.sun_elevation}°</label>
+            <label>Sun elevation: {environment.sun_elevation}°</label>
             <input
               type="range"
               min={0}
@@ -365,7 +365,7 @@ export default function StudioInspector({
             />
           </div>
           <div className={styles['field']}>
-            <label>Góc phương vị (Azimuth): {environment.sun_azimuth}°</label>
+            <label>Sun azimuth: {environment.sun_azimuth}°</label>
             <input
               type="range"
               min={0}
@@ -405,7 +405,7 @@ export default function StudioInspector({
               />
             </div>
             <div className={styles['field']}>
-              <label>Sương mù</label>
+              <label>Fog</label>
               <select
                 className={styles['select']}
                 value={environment.fog_enabled ? 'on' : 'off'}
@@ -413,30 +413,30 @@ export default function StudioInspector({
                   onChangeEnvironment({ ...environment, fog_enabled: event.target.value === 'on' })
                 }
               >
-                <option value="on">Bật</option>
-                <option value="off">Tắt</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
               </select>
             </div>
           </div>
         </div>
-        <section className={styles['section-box']} aria-label="Khí quyển và mây">
-          <h3 className={styles['section-label']}>Khí quyển &amp; Mây</h3>
+        <section className={styles['section-box']} aria-label="Atmosphere and clouds">
+          <h3 className={styles['section-label']}>Atmosphere &amp; Clouds</h3>
           {([
             { key:'turbidity', label:'Turbidity', max:20, step:.1, fallback:10 },
             { key:'rayleigh', label:'Rayleigh', max:4, step:.1, fallback:2 },
-            { key:'cloud_coverage', label:'Độ phủ mây', max:1, step:.01, fallback:0 },
-            { key:'cloud_density', label:'Mật độ mây', max:1, step:.01, fallback:0 },
-          ] as const).map(field => <label className={styles['field']} key={field.key}>{field.label} · {environment[field.key] ?? 'Kế thừa từ bầu trời đã lưu'}
+            { key:'cloud_coverage', label:'Cloud coverage', max:1, step:.01, fallback:0 },
+            { key:'cloud_density', label:'Cloud density', max:1, step:.01, fallback:0 },
+          ] as const).map(field => <label className={styles['field']} key={field.key}>{field.label} · {environment[field.key] ?? 'Inherited from saved sky'}
             <input aria-label={field.label} type="range" min={0} max={field.max} step={field.step} value={environment[field.key] ?? field.fallback}
               onChange={event => onChangeEnvironment({ ...environment, [field.key]:Number(event.target.value) })} />
           </label>)}
-          <button type="button" className={styles['btn']} onClick={() => onChangeEnvironment({ ...environment, turbidity:null, rayleigh:null, cloud_coverage:null, cloud_density:null })}>Kế thừa khí quyển đã lưu</button>
+          <button type="button" className={styles['btn']} onClick={() => onChangeEnvironment({ ...environment, turbidity:null, rayleigh:null, cloud_coverage:null, cloud_density:null })}>Inherit saved atmosphere</button>
         </section>
         {environment.fog_enabled && <section className={styles['section-box']}>
-          <h3 className={styles['section-label']}>Sương mù theo khoảng cách</h3>
-          <label className={styles['field']}>Màu sương mù<input aria-label="Màu sương mù" type="color" value={environment.fog_color} onChange={event => onChangeEnvironment({ ...environment, fog_color:event.target.value })} /></label>
-          <StudioNumberField label="Sương mù bắt đầu (m)" min={0} value={environment.fog_near} onChange={fog_near => onChangeEnvironment({ ...environment, fog_near })} />
-          <StudioNumberField label="Sương mù kết thúc (m)" min={.01} value={environment.fog_far} onChange={fog_far => onChangeEnvironment({ ...environment, fog_far })} />
+          <h3 className={styles['section-label']}>Distance Fog</h3>
+          <label className={styles['field']}>Fog color<input aria-label="Fog color" type="color" value={environment.fog_color} onChange={event => onChangeEnvironment({ ...environment, fog_color:event.target.value })} /></label>
+          <StudioNumberField label="Fog near (m)" min={0} value={environment.fog_near} onChange={fog_near => onChangeEnvironment({ ...environment, fog_near })} />
+          <StudioNumberField label="Fog far (m)" min={.01} value={environment.fog_far} onChange={fog_far => onChangeEnvironment({ ...environment, fog_far })} />
         </section>}
       </aside>
     );
@@ -447,31 +447,31 @@ export default function StudioInspector({
     <aside className={styles['inspector']}>
       <div className={styles['inspector-head']}>
         <h2 className={styles['inspector-title']}>Explore Area</h2>
-        <span className={styles['live-pill']}>{exploreArea.enabled ? 'Đang bật' : 'Đã tắt'}</span>
+        <span className={styles['live-pill']}>{exploreArea.enabled ? 'Enabled' : 'Disabled'}</span>
       </div>
 
       <div className={styles['section-box']}>
-        <div className={styles['section-label']}>Chế độ tự do khám phá</div>
+        <div className={styles['section-label']}>Free Exploration</div>
         <div className={styles['field']}>
-          <label>Trạng thái</label>
+          <label>Status</label>
           <select
             className={styles['select']}
             value={exploreArea.enabled ? 'on' : 'off'}
-            aria-label="Trạng thái vùng khám phá"
+            aria-label="Explore area status"
             onChange={event =>
               onChangeExploreArea({ ...exploreArea, enabled: event.target.value === 'on' })
             }
           >
-            <option value="on">Cho phép người xem tự di chuyển</option>
-            <option value="off">Khóa theo góc quay kịch bản</option>
+            <option value="on">Allow visitors to move freely</option>
+            <option value="off">Lock to scripted camera path</option>
           </select>
         </div>
         <div className={styles['field']}>
-          <label>Chế độ điều hướng</label>
+          <label>Navigation mode</label>
           <select
             className={styles['select']}
             value={exploreArea.mode}
-            aria-label="Chế độ điều hướng khám phá"
+            aria-label="Explore navigation mode"
             onChange={event =>
               onChangeExploreArea({
                 ...exploreArea,
@@ -479,26 +479,26 @@ export default function StudioInspector({
               })
             }
           >
-            <option value="orbit">Orbit quanh công trình</option>
-            <option value="walk">Đi bộ góc nhìn thứ nhất (Walk)</option>
-            <option value="guided_bounds">Giới hạn vùng tham quan</option>
+            <option value="orbit">Orbit around monument</option>
+            <option value="walk">First-person Walk</option>
+            <option value="guided_bounds">Guided bounds</option>
           </select>
         </div>
       </div>
 
       <div className={styles['section-box']}>
-        <div className={styles['section-label']}>Vùng giới hạn (Bounding Box · m)</div>
+        <div className={styles['section-label']}>Bounding Box (m)</div>
         <div className={styles['asset-card-actions']}>
-          <button type="button" className={styles['btn']} disabled={!onFitExplore} onClick={onFitExplore}>Căn vùng theo model</button>
-          <button type="button" className={styles['btn']} disabled={!onCaptureExplore} onClick={onCaptureExplore}>Lấy điểm bắt đầu hiện tại</button>
+          <button type="button" className={styles['btn']} disabled={!onFitExplore} onClick={onFitExplore}>Fit bounds to model</button>
+          <button type="button" className={styles['btn']} disabled={!onCaptureExplore} onClick={onCaptureExplore}>Capture current spawn</button>
         </div>
-        {(['center', 'size'] as const).map(field => <div key={field}><p className={styles['section-label']}>{field === 'center' ? 'Tâm vùng (m)' : 'Kích thước W / H / D (m)'}</p>
-          <div className={styles['vec3-grid']}>{(['x','y','z'] as const).map(axis => <StudioNumberField key={axis} label={`${field === 'center' ? 'Tâm' : 'Kích thước'} ${axis.toUpperCase()}`}
+        {(['center', 'size'] as const).map(field => <div key={field}><p className={styles['section-label']}>{field === 'center' ? 'Center (m)' : 'Size W / H / D (m)'}</p>
+          <div className={styles['vec3-grid']}>{(['x','y','z'] as const).map(axis => <StudioNumberField key={axis} label={`${field === 'center' ? 'Center' : 'Size'} ${axis.toUpperCase()}`}
             min={field === 'size' ? .01 : -1_000_000} value={geometry[field][axis]} onChange={value => {
               const next = { ...geometry[field], [axis]:value };
               try { onChangeExploreArea(setStudioBounds(exploreArea, field === 'center' ? next : geometry.center, field === 'size' ? next : geometry.size)); } catch { /* Numeric limits preserve the existing valid area. */ }
             }} />)}</div></div>)}
-        <StudioNumberField label="Xoay vùng quanh Y (độ)" min={-360} max={360} value={exploreArea.rotation_y_deg ?? 0} onChange={rotation_y_deg => onChangeExploreArea({ ...exploreArea, rotation_y_deg })} />
+        <StudioNumberField label="Rotate bounds Y (deg)" min={-360} max={360} value={exploreArea.rotation_y_deg ?? 0} onChange={rotation_y_deg => onChangeExploreArea({ ...exploreArea, rotation_y_deg })} />
         <Vec3Editor label="Explore spawn position" value={exploreArea.spawn_pos} onChange={spawn_pos=>onChangeExploreArea({...exploreArea,spawn_pos})} />
         <Vec3Editor label="Explore spawn target" value={exploreArea.spawn_target} onChange={spawn_target=>onChangeExploreArea({...exploreArea,spawn_target})} />
         <label><input type="checkbox" checked={exploreArea.collision_enabled} onChange={event=>onChangeExploreArea({...exploreArea,collision_enabled:event.target.checked})} /> Walk collision</label>
@@ -515,7 +515,7 @@ export default function StudioInspector({
       </div>
 
       <div className={styles['section-box']}>
-        <div className={styles['section-label']}>Khoảng cách &amp; Va chạm</div>
+        <div className={styles['section-label']}>Distance &amp; Collisions</div>
         <div className={styles['vec3-grid']}>
           <div className={styles['field']}>
             <label>Min dist (m)</label>
@@ -553,9 +553,9 @@ export default function StudioInspector({
         </div>
       </div>
       <section className={styles['section-box']}>
-        <h3 className={styles['section-label']}>Giới thiệu khi khám phá</h3>
-        <label className={styles['field']}>Tiêu đề<input aria-label="Tiêu đề khám phá" className={styles['input']} maxLength={250} value={exploreArea.title ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, title:event.target.value })} /></label>
-        <label className={styles['field']}>Mô tả<textarea aria-label="Mô tả khám phá" className={styles['textarea']} rows={4} maxLength={20000} value={exploreArea.description ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, description:event.target.value })} /></label>
+        <h3 className={styles['section-label']}>Explore Introduction</h3>
+        <label className={styles['field']}>Title<input aria-label="Explore title" className={styles['input']} maxLength={250} value={exploreArea.title ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, title:event.target.value })} /></label>
+        <label className={styles['field']}>Description<textarea aria-label="Explore description" className={styles['textarea']} rows={4} maxLength={20000} value={exploreArea.description ?? ''} onChange={event => onChangeExploreArea({ ...exploreArea, description:event.target.value })} /></label>
       </section>
     </aside>
   );

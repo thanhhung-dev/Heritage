@@ -13,8 +13,7 @@ class ChatContextRegressionTests(unittest.TestCase):
     def test_each_evidence_id_remains_attached_to_its_text(self):
         context = "[Passage 42]\nBia Khiêm Cung Ký tại Bi Đình.\n\n[Passage 91]\nTư liệu thứ hai."
         prompt = conversation_messages(context, "Đây là bia Khiêm Cung Ký à?")
-        for source_id in conversation_json_schema(context)["properties"]["source_ids"]["items"]["enum"]:
-            self.assertIn(f"[Passage {source_id}]", prompt[-1]["content"])
+        self.assertEqual(set(conversation_json_schema()["properties"]), {"answer_type", "answer"})
         self.assertIn(context, prompt[-1]["content"])
 
     def test_followup_retains_both_roles_and_subject_beyond_old_summary_limit(self):
@@ -27,7 +26,7 @@ class ChatContextRegressionTests(unittest.TestCase):
                 prompt = conversation_messages("[Passage 42]\nTư liệu", question, dialogue=history)
                 self.assertEqual(prompt[1:3], history)
                 self.assertIn(question, prompt[-1]["content"])
-                self.assertIn("không phải bằng chứng lịch sử", prompt[0]["content"])
+                self.assertIn("không dùng làm bằng chứng lịch sử", prompt[0]["content"])
 
     def test_recall_preserves_dialogue_but_does_not_turn_it_into_evidence(self):
         history = [{"role": "user", "content": "Tôi vừa hỏi về bia."}]
