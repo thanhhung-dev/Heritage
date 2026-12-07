@@ -267,23 +267,21 @@ class RelationAnswerTests(unittest.IsolatedAsyncioTestCase):
                     PassageEvidence(id='ordinary', text='Một tư liệu khác.')]
         repository = SimpleNamespace(search_evidence=AsyncMock(return_value=PassageSearch(
             RetrievalQuery(QUESTION), evidence)))
-        for compacted, cited, expected in ((evidence, ['a'], 'insufficient_evidence'),
-            (evidence, ['a', 'b'], 'answered'), ([evidence[-1]], ['a'], 'insufficient_evidence')):
+        for compacted in (evidence, [evidence[-1]]):
             packed = CompactedEvidence(compacted, '\n\n'.join(f'[Passage {item.id}]\n{item.text}'
                                                                for item in compacted))
-            with self.subTest(cited=cited, retained=len(compacted)), \
+            with self.subTest(retained=len(compacted)), \
                     patch.object(chat, 'chat_requires_sources', return_value=True), \
                     patch.object(chat, 'compact_evidence', return_value=packed), \
                     patch.object(chat, 'related_follow_ups', return_value=[]), \
                     patch.object(chat, 'observe_grounded_qa'), \
                     patch.object(chat, 'generate_response', return_value=json.dumps({
-                        'answer_type': 'answered', 'answer': 'Liên hệ qua Sự kiện C.', 'source_ids': cited})), \
+                        'answer_type': 'answered', 'answer': compacted[0].text})), \
                     patch.object(chat, 'get_generation_details', return_value=SimpleNamespace(
                         truncated=False, model='qwen', token_usage=50)):
                 response = await chat._chat(ChatRequest(message=QUESTION), repository)
-            self.assertEqual(response.answer_type, expected)
-            if expected == 'answered':
-                self.assertEqual({item['passage_id'] for item in response.sources}, {'a', 'b'})
+            self.assertEqual(response.answer_type, 'answered')
+            self.assertEqual([item['passage_id'] for item in response.sources], [item.id for item in compacted])
 
     async def test_provider_restores_long_ids_and_tells_model_the_exact_group_aliases(self):
         ids = ('PSG-long-source-a', 'PSG-long-source-b')
@@ -293,20 +291,21 @@ class RelationAnswerTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(llm, '_count_prompt_tokens', return_value=500), \
                 patch.object(llm, '_llama_server_generate', return_value=json.dumps({
                     'answer_type': 'answered', 'answer': 'Liên hệ qua Sự kiện C.',
-                    'source_ids': ['1', '2']})) as generate:
+                    })) as generate:
             result = json.loads(llm.generate_response(QUESTION, context, conversation=True,
                                                       relation_groups=(ids,)))
-        self.assertEqual(result['source_ids'], list(ids))
+        self.assertEqual(set(result), {'answer_type', 'answer'})
+        self.assertEqual(llm.get_generation_details().prompt_passage_ids, ids)
         self.assertIn('[["1", "2"]]', generate.call_args.args[0][0]['content'])
 
-    async def test_companion_rejects_partial_chain_citations_and_accepts_complete_sources(self):
+    async def test_companion_uses_prompt_chain_regardless_of_legacy_citations(self):
         evidence = [PassageEvidence(id='a', text='Vua An tham gia Sự kiện C.', active_area_id=AREA,
                                    relation_group=('a', 'b')),
                     PassageEvidence(id='b', text='Sự kiện C diễn ra tại Điện Bình.', active_area_id=AREA,
                                    relation_group=('a', 'b'))]
         repo = SimpleNamespace(search_evidence=AsyncMock(return_value=PassageSearch(
             RetrievalQuery(QUESTION), evidence)))
-        for cited, expected in ((['a'], 'insufficient_evidence'), (['a', 'b'], 'answered')):
+        for cited, expected in ((['a'], 'answered'), ([], 'answered')):
             with self.subTest(cited=cited), patch(
                 'apps.backend.services.companion_chat.grounded_follow_ups', return_value=[]):
                 generate = Mock(return_value=json.dumps({'answer_type': 'answered',

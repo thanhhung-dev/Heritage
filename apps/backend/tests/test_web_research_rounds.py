@@ -90,6 +90,15 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, 'unavailable')
         self.assertEqual(result.evidence, ())
 
+    async def test_grading_timeout_retains_lookup_candidates(self):
+        candidate = source('a')
+        with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(
+                (candidate,), 'available'))) as lookup:
+            result = await self.research(Mock(side_effect=TimeoutError))
+        lookup.assert_awaited_once()
+        self.assertEqual(result.status, 'available')
+        self.assertEqual(result.evidence, (candidate,))
+
     async def test_two_empty_rounds_do_not_loop(self):
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(status='not_found'))) as lookup:
             result = await self.research(self.generate({}))

@@ -182,12 +182,6 @@ def _find_paths(items: list[dict], sources: dict[str, dict], question: str,
     return paths
 
 
-def complete_relation_citations(cited: set[str], evidence) -> bool:
-    """A cited chain member requires citations to all of that chain's sources."""
-    return all(not (cited & set(getattr(item, 'relation_group', ())))
-               or set(item.relation_group) <= cited for item in evidence)
-
-
 def evidence_relation_groups(evidence) -> tuple[tuple[str, ...], ...]:
     """Internal metadata; graph source bundles never depend on question keywords."""
     return tuple(dict.fromkeys(tuple(item.relation_group) for item in evidence

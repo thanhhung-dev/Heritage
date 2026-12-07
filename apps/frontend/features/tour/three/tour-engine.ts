@@ -2,6 +2,7 @@ import { createAuthoredCameraPath } from './authored-camera-path';
 import type { StudioEnvironmentConfig, StudioExploreAreaConfig, StudioCameraConfig } from '@/types/studio';
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type {
   ExploreArea,
   HeritageCamera,
@@ -677,6 +678,39 @@ export function createTourEngine(
     attachEditorObject(object: THREE.Object3D) {
       scene.add(object); invalidate();
       return () => { scene.remove(object); invalidate(); };
+    },
+    attachTransformGizmo(target: THREE.Object3D, onChange: (position: THREE.Vector3) => void) {
+      const transform = new TransformControls(camera, renderer.domElement);
+      transform.setMode("translate");
+      transform.setSize(0.9);
+      transform.attach(target);
+      const helper = transform.getHelper();
+      scene.add(helper);
+      invalidate();
+
+      const onDraggingChanged = (event: { value: unknown }) => {
+        controls.enabled = !event.value;
+      };
+      const onObjectChange = () => {
+        onChange(target.position);
+        invalidate();
+      };
+      const onChangeRender = () => invalidate();
+
+      transform.addEventListener("dragging-changed", onDraggingChanged);
+      transform.addEventListener("objectChange", onObjectChange);
+      transform.addEventListener("change", onChangeRender);
+
+      return () => {
+        transform.removeEventListener("dragging-changed", onDraggingChanged);
+        transform.removeEventListener("objectChange", onObjectChange);
+        transform.removeEventListener("change", onChangeRender);
+        transform.detach();
+        scene.remove(helper);
+        transform.dispose();
+        controls.enabled = true;
+        invalidate();
+      };
     },
     getWorldBounds() {
       return glbRoot ? new THREE.Box3().setFromObject(glbRoot) : null;

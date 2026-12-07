@@ -17,20 +17,20 @@ export default function StudioShotDialog({ open, close, sceneId, signature, sour
     try {
       const state = await studioClient.createShot(sceneId, signature, { ...source, title: values.title.trim(), description: values.description ?? '' });
       close(); created(state.scene.id);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Không tạo được phân cảnh.'); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to create scene.'); }
     finally { setBusy(false); onBusyChange(false); }
   }
-  return <Modal title="Thêm phân cảnh cùng model" open={open} destroyOnHidden onCancel={() => { if (!busy) close(); }} onOk={() => form.submit()}
-    okText="Tạo phân cảnh" cancelText="Hủy" confirmLoading={busy} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled:busy }}>
-    <Alert type="info" showIcon title="Một model, nhiều góc kể chuyện" description="Dùng lại model và cấu hình camera của phân cảnh đã lưu. File R2 không bị nhân đôi. Audio và hotspot được biên tập riêng cho cảnh mới." />
+  return <Modal title="Add scene sharing this model" open={open} destroyOnHidden onCancel={() => { if (!busy) close(); }} onOk={() => form.submit()}
+    okText="Create scene" cancelText="Cancel" confirmLoading={busy} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled:busy }}>
+    <Alert type="info" showIcon title="One model, multiple story angles" description="Reuses the model and camera setup from the saved scene without duplicating R2 files. Audio and hotspots are authored separately for the new scene." />
     <Form form={form} layout="vertical" onFinish={values => void submit(values)} disabled={busy} preserve={false}>
-      <Form.Item label="Tên phân cảnh mới" name="title" rules={[{ required:true, whitespace:true, message:'Nhập tên phân cảnh.' }, { max:250 }]}>
-        <Input aria-label="Tên phân cảnh mới" maxLength={250} autoComplete="off" />
+      <Form.Item label="New scene title" name="title" rules={[{ required:true, whitespace:true, message:'Enter a scene title.' }, { max:250 }]}>
+        <Input aria-label="New scene title" maxLength={250} autoComplete="off" />
       </Form.Item>
-      <Form.Item label="Câu chuyện của phân cảnh mới" name="description" rules={[{ max:20000 }]}>
-        <Input.TextArea aria-label="Câu chuyện của phân cảnh mới" rows={5} maxLength={20000} showCount />
+      <Form.Item label="New scene story" name="description" rules={[{ max:20000 }]}>
+        <Input.TextArea aria-label="New scene story" rows={5} maxLength={20000} showCount />
       </Form.Item>
     </Form>
-    {error && <Alert type="error" showIcon title="Chưa tạo được phân cảnh" description={error} />}
+    {error && <Alert type="error" showIcon title="Unable to create scene" description={error} />}
   </Modal>;
 }

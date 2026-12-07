@@ -121,7 +121,7 @@ class CompanionKnowledgeFallbackPromptTests(unittest.TestCase):
             messages = conversation_messages('', 'Lăng là gì?', 'knowledge_fallback')
         system = messages[0]['content']
         self.assertIn('kiến thức tổng quát', system)
-        self.assertIn('source_ids=[]', system)
+        self.assertNotIn("source_ids", system)
         self.assertIn('giá vé', system)
         self.assertIn('quan hệ lịch sử', system)
         self.assertIn('Không lặp lại câu báo thiếu nguồn', system)

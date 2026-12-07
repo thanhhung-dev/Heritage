@@ -10,7 +10,7 @@ import unicodedata
 import httpx
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, dialogue_turns, evidence_cite_id, grounded_source_ids,
+    ConversationAnswer, dialogue_turns, evidence_cite_id, prompt_evidence,
     is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops, prior_user_questions,
     retrieval_question, rewrite_followup, visible_answer,
 )
@@ -20,7 +20,7 @@ from apps.backend.services.evidence_context import (
     compact_evidence, evidence_relevant, is_overview_question,
 )
 from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
-from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups, is_relation_question
+from apps.backend.services.graph_index import evidence_relation_groups, is_relation_question
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import guide_stories
 from apps.backend.services.stage_time import stage_timer
@@ -133,7 +133,8 @@ async def answer_as_companion(
             log.warning("companion_resolution_failed reason=llm_unavailable error_type=%s", type(error).__name__)
             raise CompanionChatError(503, "Model trả lời hiện chưa sẵn sàng. Bạn thử gửi lại sau ít giây nhé.") from None
         except Exception as error:
-            log.warning("companion_resolution_failed reason=invalid_resolution error_type=%s", type(error).__name__)
+            log.warning("companion_resolution_failed reason=invalid_resolution error_type=%s detail=%s",
+                        type(error).__name__, str(error)[:200])
             raise CompanionChatError(503, "AI hiện chưa xác định được ngữ cảnh. Bạn thử gửi lại nhé.") from None
         if resolution.decision == "clarify":
             return {"answer": resolution.clarification_question, "answer_type": "clarification", "sources": [],
@@ -144,14 +145,6 @@ async def answer_as_companion(
 
     visitor_ops = is_visitor_ops(question)
     force_web = force_web or visitor_ops
-
-    def cited_sources(answer):
-        ids = {evidence_cite_id(item) for item in evidence}
-        cited = grounded_source_ids(answer.source_ids, ids)
-        if (answer.answer_type != "answered" or not cited or not set(answer.source_ids) <= ids
-                or not complete_relation_citations(set(cited), evidence)):
-            return []
-        return [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
 
     plain_task = re.match(
         r"^(?:noi chuyen\b|dich (?:cau|doan|sang)\b|"
@@ -282,6 +275,8 @@ async def answer_as_companion(
         else:
             research_status = "not_needed"
 
+    answer_evidence = []
+
     def infer():
         answer_context = '' if knowledge_fallback else context
         answer_history = [] if answer_context and not recall else history
@@ -299,15 +294,11 @@ async def answer_as_companion(
         return raw, generation_details()
 
     def parse(raw, details):
+        nonlocal answer_evidence
+        answer_evidence = prompt_evidence(evidence, details)
         if getattr(details, "truncated", False) is True:
             raise ValueError("Truncated answer")
-        payload = json.loads(raw)
-        if isinstance(payload, dict):
-            # Only citations backed by retrieved evidence can leave this service.
-            if not evidence or knowledge_fallback:
-                payload["source_ids"] = []
-            payload["follow_up_questions"] = []
-        return ConversationAnswer.model_validate(payload)
+        return ConversationAnswer.model_validate_json(raw)
 
     def unverified_answer(answer):
         kind = answer.answer_type if answer.answer_type in {'insufficient_evidence', 'out_of_scope'} else 'conversation'
@@ -316,13 +307,13 @@ async def answer_as_companion(
                 'resolution_status': ('not_found' if kind == 'insufficient_evidence' else
                                       'resolved' if kind == 'out_of_scope' else 'unverified')}
 
-    async def missing_answer(*, invalid_citations: bool = False):
+    async def missing_answer():
         nonlocal knowledge_fallback
         # Model memory cannot repair an incomplete chain of historical evidence.
         if any(getattr(item, 'relation_group', ()) for item in evidence):
             return unconfirmed_answer('Mình chưa xác nhận được đầy đủ các mắt xích của quan hệ này. '
                                       'Bạn muốn tìm hiểu riêng nhân vật hay sự kiện nào trước?')
-        if invalid_citations or chat_requires_sources():
+        if chat_requires_sources():
             return unconfirmed_answer('Mình chưa thể xác nhận chi tiết này từ tư liệu vừa tra được. '
                                       'Bạn muốn mình tập trung kiểm tra một ý cụ thể?')
         knowledge_fallback = True
@@ -375,37 +366,25 @@ async def answer_as_companion(
         return await missing_answer()
 
 
-    cited = grounded_source_ids(answer.source_ids, {evidence_cite_id(item) for item in evidence})
-    if not complete_relation_citations(set(cited), evidence):
-        log.warning('companion_answer_contract_failed reason=incomplete_relation_citations')
-        return await missing_answer(invalid_citations=True)
-    sources = [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
-    if evidence and not sources:
-        log.warning("companion_answer_contract_failed answer_type=%s cited_count=%d evidence_count=%d",
-                    answer.answer_type, len(answer.source_ids), len(evidence))
-        if retrieve:
-            return await missing_answer(invalid_citations=True)
-        return {"answer": visible_answer(answer.answer), "answer_type": "conversation", "sources": [],
-                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
-                "resolution_status": "unverified"}
+    sources = [item.to_source() for item in answer_evidence]
     spoken = visible_answer(answer.answer) if sources else answer.answer
-    cited_internal = [item for item in evidence if evidence_cite_id(item) in cited
-                      and item.to_source().get("source_type") != "web"]
+    internal = [item for item in answer_evidence if item.to_source().get("source_type") != "web"]
+    evidence_ids = [evidence_cite_id(item) for item in answer_evidence]
     questions = grounded_follow_ups(
-        question, spoken, cited_internal, area_title=area.title if area else "",
+        question, spoken, internal, area_title=area.title if area else "",
         focus_title=(reply_context.highlight_title or "") if reply_context else "",
         recent_suggestions=request.recent_suggestions,
     ) if sources and area else []
     if (fingerprint is not None and public_story and answer_cache is not None
-            and research_status == "not_needed" and cited_sources(answer)
-            and set(public_story.source_ids) <= set(answer.source_ids)
-            and len(answer.source_ids) <= 8 and all(len(sid) <= 200 for sid in answer.source_ids)):
+            and research_status == "not_needed" and sources
+            and set(public_story.source_ids) == set(evidence_ids)
+            and len(evidence_ids) <= 8 and all(len(sid) <= 200 for sid in evidence_ids)):
         public_questions = grounded_follow_ups(
-            question, spoken, cited_internal, area_title=area.title,
+            question, spoken, internal, area_title=area.title,
             focus_title=(reply_context.highlight_title or "") if reply_context else "",
         ) if request.recent_suggestions else questions
         await answer_cache.save(fingerprint, CachedAnswer(
-            version=1, answer=spoken, source_ids=answer.source_ids, sources=sources,
+            version=1, answer=spoken, source_ids=evidence_ids, sources=sources,
             follow_up_questions=public_questions,
         ))
     if any(source.get("source_type") == "web" for source in sources):

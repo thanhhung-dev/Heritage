@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import httpx
@@ -19,7 +19,6 @@ from apps.backend.ai.answering.conversation import (
     FollowupResolution,
     conversation_json_schema,
     conversation_messages,
-    resolve_cited_source_ids,
     rewrite_messages,
 )
 from apps.backend.core.observability import DEPENDENCY_HEALTH, rag_observation
@@ -52,27 +51,6 @@ def alias_passage_headers(context: str) -> tuple[str, dict[str, str]]:
     return aliased, {alias: original for original, alias in originals.items()}
 
 
-def restore_citation_ids(answer: str, aliases: dict[str, str]) -> str:
-    """Validate every model citation before restoring public IDs, never filtering."""
-    try:
-        payload = json.loads(answer)
-    except json.JSONDecodeError:
-        # Keep incomplete JSON intact so the existing truncation/error path handles it.
-        return answer
-    if not isinstance(payload, dict) or "source_ids" not in payload:
-        return answer
-    cited = payload["source_ids"]
-    if not isinstance(cited, list) or any(not isinstance(sid, str) for sid in cited):
-        raise ValueError("Invalid citation aliases")
-    resolved = resolve_cited_source_ids(cited, set(aliases))
-    if any(sid not in aliases for sid in resolved):
-        raise ValueError("Unknown citation alias")
-    if not resolved:
-        return answer
-    payload["source_ids"] = [aliases[sid] for sid in resolved]
-    return json.dumps(payload, ensure_ascii=False)
-
-
 MAX_TOKENS = 768
 @dataclass(frozen=True)
 class GenerationResult:
@@ -86,6 +64,8 @@ class GenerationDetails:
     model: str = "unknown"
     token_usage: int | None = None
     finish_reason: str | None = None
+
+    prompt_passage_ids: tuple[str, ...] | None = None
 
     @property
     def truncated(self) -> bool:
@@ -321,14 +301,14 @@ def generate_response_with_details(
 ) -> GenerationResult:
     generation_details.set(GenerationDetails())
     model, _tokenizer, backend = get_model()
-    citation_aliases: dict[str, str] | None = None
+    passage_aliases: dict[str, str] | None = None
     answer_conversation = conversation and not (
         rewrite or research_grade or web_grade_schema is not None or follow_up_schema is not None)
     if answer_conversation:
-        context, citation_aliases = alias_passage_headers(context)
+        context, passage_aliases = alias_passage_headers(context)
     elif research_grade and follow_up_schema is None and web_grade_schema is None:
         context, _ = alias_passage_headers(context)
-    reverse_aliases = {value: key for key, value in (citation_aliases or {}).items()}
+    reverse_aliases = {value: key for key, value in (passage_aliases or {}).items()}
     fitted_groups = tuple(tuple(reverse_aliases.get(identity, identity) for identity in group)
                           for group in relation_groups)
 
@@ -360,7 +340,7 @@ def generate_response_with_details(
             if active_groups:
                 messages[0]['content'] += (
                     '\nCác nhóm nguồn chứng minh chuỗi quan hệ: ' + json.dumps(active_groups)
-                    + '. Nếu dùng một mắt xích, source_ids phải chứa đủ id của nhóm tương ứng.'
+                    + '. Chỉ nêu quan hệ được những đoạn này chứng minh.'
                 )
             return messages
         return chat_messages(source, question)
@@ -393,9 +373,7 @@ def generate_response_with_details(
         relation_groups=fitted_groups,
     )
     if answer_conversation:
-        schema = conversation_json_schema(fitted_context)
-        present = set(re.findall(r'^\[Passage ([^\]]+)\]', fitted_context, flags=re.MULTILINE))
-        citation_aliases = {key: value for key, value in (citation_aliases or {}).items() if key in present}
+        schema = conversation_json_schema()
     options = {"response_format": {"type": "json_object", "schema": schema}} if schema else {}
 
     with rag_observation('question.rewrite' if rewrite else 'generation', as_type='generation', input=messages) as observation:
@@ -426,8 +404,10 @@ def generate_response_with_details(
                 'answer_chars': len(answer),
             },
         )
-        if citation_aliases is not None:
-            answer = restore_citation_ids(answer, citation_aliases)
+        if passage_aliases is not None:
+            headers = re.findall(r"^\[Passage ([^\]\n]+)\]", fitted_context, flags=re.MULTILINE)
+            prompt_ids = tuple(passage_aliases[alias] for alias in headers if alias in passage_aliases)
+            generation_details.set(replace(details, prompt_passage_ids=prompt_ids))
         return GenerationResult(
             answer=answer,
             truncated=details.truncated,

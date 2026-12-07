@@ -466,14 +466,14 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [])
 
-    async def test_invalid_answer_citation_abstains_without_sources(self):
+    async def test_answer_uses_prompt_sources_without_model_citations(self):
         result = await answer_as_companion(self.request,
             lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
                 'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
             self.details, reply_context=self.snapshot, repository=self.repository)
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
-        self.assertEqual(result['sources'], [])
-        self.assertNotIn(self.answer, result['answer'])
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual([s['passage_id'] for s in result['sources']], ['42'])
+        self.assertIn(self.answer, result['answer'])
 
 
 class CompanionAdapterTests(unittest.IsolatedAsyncioTestCase):

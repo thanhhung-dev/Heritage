@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, append_graph_follow_up_hint, evidence_cite_id, grounded_source_ids,
+    ConversationAnswer, append_graph_follow_up_hint, prompt_evidence,
     dialogue_turns, is_social_turn, related_follow_ups, rewrite_followup,
     visible_answer,
 )
@@ -32,7 +32,7 @@ from apps.backend.services.chat_context import question_with_context
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens, compact_evidence,
 )
-from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups
+from apps.backend.services.graph_index import evidence_relation_groups
 from apps.backend.services.web_research import WEB_LABEL, ResearchResult, research_heritage, search_assessment, web_search_requested
 
 log = logging.getLogger(__name__)
@@ -354,13 +354,12 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         log.exception("LLM generation lỗi")
         raise HTTPException(status_code=503, detail="Model trả lời hiện không khả dụng.") from None
 
-    cited = grounded_source_ids(parsed.source_ids, {evidence_cite_id(item) for item in answer_pack.evidence})
-    if not cited or not complete_relation_citations(set(cited), answer_pack.evidence):
+    selected = prompt_evidence(answer_pack.evidence, details)
+    if parsed.answer_type != "answered" or not selected:
         return ChatResponse(
             answer=missing, sources=[], resolution_status="not_found",
             answer_type="insufficient_evidence",
         )
-    selected = [item for item in answer_pack.evidence if evidence_cite_id(item) in cited]
     observe_grounded_qa(
         os.environ.get("OBSERVABILITY_CONTENT_CAPTURE", "metadata"),
         model=details.model, corpus_version="opensearch",
@@ -380,7 +379,7 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         resolution_status="resolved",
         answer_type="answered",
         follow_up_questions=related_follow_ups(
-            parsed.follow_up_questions, asked,
+            [], asked,
             graph_context=result.graph_context, evidence=selected,
         ),
     )

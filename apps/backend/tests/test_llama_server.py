@@ -11,6 +11,10 @@ from apps.backend.core import llm
 
 
 class LlamaServerTests(unittest.TestCase):
+    def setUp(self):
+        token = llm.generation_details.set(None)
+        self.addCleanup(llm.generation_details.reset, token)
+
     @patch.dict("os.environ", {}, clear=True)
     def test_llama_server_is_the_portable_default_backend(self) -> None:
         llm.get_model.cache_clear()
@@ -92,8 +96,9 @@ class LlamaServerTests(unittest.TestCase):
             request_timeout=None,
         )
 
+    @patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"})
     def test_structured_conversation_also_works_with_embedded_backend(self) -> None:
-        raw = json.dumps({"answer_type": "conversation", "answer": "Chào bạn", "source_ids": []})
+        raw = json.dumps({"answer_type": "conversation", "answer": "Chào bạn"})
         model = Mock(model_path="qwen3-4b", n_ctx=Mock(return_value=4096))
         model.create_chat_completion.return_value = {
             "choices": [{"message": {"content": raw}, "finish_reason": "stop"}],
@@ -106,7 +111,7 @@ class LlamaServerTests(unittest.TestCase):
         model.create_chat_completion.assert_called_once()
         options = model.create_chat_completion.call_args.kwargs
         self.assertEqual(options["response_format"]["type"], "json_object")
-        self.assertEqual(set(options["response_format"]["schema"]["required"]), {"answer_type", "answer", "source_ids"})
+        self.assertEqual(set(options["response_format"]["schema"]["required"]), {"answer_type", "answer"})
         self.assertIn("Câu hỏi: Thiên Mụ ở đâu?", options["messages"][-1]["content"])
         self.assertEqual(llm.get_generation_details().token_usage, 19)
 
