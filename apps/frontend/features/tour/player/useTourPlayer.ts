@@ -124,9 +124,10 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     // Bay từ góc hiện tại tới góc mở đầu; chỉ instant_move mới đặt ngay.
     // Metadata audio đến sau sẽ bật timeline mà không hủy chuyến bay này.
     if (scenePlayback && currentScene) {
-      // Timeline preset của cảnh TRƯỚC phải tắt trước: nó ghi pose mỗi frame nên
-      // nếu để chạy trong lúc chờ nạp path thì camera sẽ nhảy về quỹ đạo cũ.
+      // Timeline và path của cảnh TRƯỚC phải tắt trước: chúng ghi pose mỗi frame nên
+      // nếu để chạy trong lúc chờ nạp model/path mới thì camera sẽ nhảy về quỹ đạo cũ.
       engine?.stopCameraTimeline();
+      engine?.stopCameraPath();
       const camera = currentScene.camera;
       const changingScene = cameraEntry.current?.engine === engine && cameraEntry.current?.sceneKey !== currentSceneKey;
       if (engine && (cameraEntry.current?.engine !== engine || cameraEntry.current.sceneKey !== currentSceneKey)) {
@@ -263,7 +264,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
 
   const hasAudio = narration.hasAudio;
   useEffect(() => {
-    if (previewClock.current || !hasAudio || !currentScene || !scenePlayback) return;
+    if (previewClock.current || !hasAudio || !currentScene || !scenePlayback || isSceneTransitioning) return;
     if (currentScene.camera.instant_move) return;
     // Cảnh có quỹ đạo camera riêng: clip tự bám `playbackClock` nên KHÔNG được
     // bật thêm timeline preset — hai nguồn cùng ghi pose mỗi frame là giật.
@@ -274,7 +275,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     if (engine?.startCameraTimeline(currentScene.camera, narration.duration)) {
       timelineSceneKey.current = currentSceneKey;
     }
-  }, [engine, hasAudio, narration.duration, currentScene, scenePlayback, currentSceneKey]);
+  }, [engine, hasAudio, narration.duration, currentScene, scenePlayback, currentSceneKey, isSceneTransitioning]);
 
   const applyInteractiveCamera = useCallback((duration = 1.2) => {
     if (interactive?.cam_pos && interactive.cam_target && currentScene) {

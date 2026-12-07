@@ -51,10 +51,7 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
   const scratchUp = new THREE.Vector3();
   const scratchOffset = new THREE.Vector3();
   const scratchDirection = new THREE.Vector3();
-  const scratchUpStripped = new THREE.Vector3();
-  const scratchToCamera = new THREE.Vector3();
   const upY = new THREE.Vector3(0, 1, 0);
-  const hoverUp = new THREE.Vector3();
   let drivingPose = false;
   let dolly: {
     fromPosition: THREE.Vector3; fromTarget: THREE.Vector3; fromUp: THREE.Vector3; fromFov: number;
@@ -211,13 +208,9 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
     // hover tiếp theo lại nhân thêm `approach` ⇒ cộng dồn zoom tới mức chui vào model.
     const anchor = hoverStart ? hoverStart.position : camera.position;
     const distance = anchor.distanceTo(target.point);
-    scratchDirection.copy(camera.position).sub(target.point).setY(0);
-    if (scratchDirection.lengthSq() < 1e-8) scratchDirection.copy(camera.getWorldDirection(scratchToCamera)).setY(0);
-    if (scratchDirection.lengthSq() < 1e-8) scratchDirection.set(0, 0, 1);
-    scratchDirection.normalize();
-    const rise = THREE.MathUtils.clamp(0.3, 0, 0.45);
-    hoverUp.copy(upY);
-    scratchUpStripped.copy(scratchDirection).addScaledVector(hoverUp, Math.tan(rise)).normalize();
+    // Giữ cả độ cao trong hướng tiếp cận: hover chỉ tiến tới badge, không dựng
+    // lại góc nhìn từ phía trên khi camera đang ở ngang hoặc thấp hơn badge.
+    scratchDirection.copy(camera.position).sub(target.point).normalize();
     const approach = Math.max(target.approach, 0.05);
     // Sàn hiệu dụng: sàn khai báo của badge + sàn "không để mặt phẳng cắt gần xén mất
     // badge". Badge là quad billboard nằm đúng ở khoảng cách này, nên chỉ cần gần hơn
@@ -231,14 +224,14 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
       );
       reach = floor;
     }
-    const position = new THREE.Vector3().copy(target.point).addScaledVector(scratchUpStripped, reach);
+    const position = new THREE.Vector3().copy(target.point).addScaledVector(scratchDirection, reach);
     dollyActive = true;
     camLog(
       "dolly",
-      `bay TỚI ${fmtVec(position)} · badge=${fmtVec(target.point)} · neo=${fmtVec(anchor)} · dist đích=${reach.toFixed(2)} · rise=${rise} · dist hiện tại=${camera.position.distanceTo(target.point).toFixed(2)}`,
+      `bay TỚI ${fmtVec(position)} · badge=${fmtVec(target.point)} · neo=${fmtVec(anchor)} · dist đích=${reach.toFixed(2)} · dist hiện tại=${camera.position.distanceTo(target.point).toFixed(2)}`,
     );
     startHoverFlight(
-      { position, target: target.point.clone(), up: hoverUp.clone(), fov: camera.fov },
+      { position, target: target.point.clone(), up: camera.up.clone(), fov: camera.fov },
       0.9,
     );
   };
