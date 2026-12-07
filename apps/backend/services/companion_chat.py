@@ -20,7 +20,7 @@ from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
 )
-from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.graph_index import evidence_relation_groups, is_relation_question
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import guide_stories
