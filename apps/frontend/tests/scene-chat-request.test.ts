@@ -16,6 +16,14 @@ test("chat API URL does not duplicate an existing /api prefix", () => {
     chatApiUrl("https://api.example/", "/chat"),
     "https://api.example/api/chat",
   );
+  assert.equal(
+    chatApiUrl("/api/proxy", "/chat/suggestions"),
+    "/api/proxy/chat/suggestions",
+  );
+  assert.equal(
+    chatApiUrl("/api/proxy/", "/chat/suggestions"),
+    "/api/proxy/chat/suggestions",
+  );
 });
 
 test("scene chat sends structured heritage and scene context", async () => {

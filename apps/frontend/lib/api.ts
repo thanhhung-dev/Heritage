@@ -20,6 +20,11 @@ export class ApiError extends Error {
   }
 }
 
+function resolveApiRoot(base: string): string {
+  const normalized = base.replace(/\/+$/, "");
+  return /\/api(?:\/proxy)?$/i.test(normalized) ? normalized : `${normalized}/api`;
+}
+
 /**
  * Build a clean API URL without duplicating `/api` prefix.
  * Supports both single-argument `buildApiUrl("/chat")` using default API_BASE_URL,
@@ -27,10 +32,8 @@ export class ApiError extends Error {
  */
 export function buildApiUrl(baseUrlOrRoute: string, route?: string): string {
   if (route === undefined) {
-    const routeOnly = baseUrlOrRoute;
-    const base = API_BASE_URL.replace(/\/+$/, "");
-    const apiRoot = /\/api$/i.test(base) ? base : `${base}/api`;
-    const normalizedRoute = routeOnly.startsWith("/") ? routeOnly : `/${routeOnly}`;
+    const apiRoot = resolveApiRoot(API_BASE_URL);
+    const normalizedRoute = baseUrlOrRoute.startsWith("/") ? baseUrlOrRoute : `/${baseUrlOrRoute}`;
     return `${apiRoot}${normalizedRoute}`;
   }
 
@@ -38,17 +41,17 @@ export function buildApiUrl(baseUrlOrRoute: string, route?: string): string {
   let targetRoute: string;
 
   if (/^https?:\/\//i.test(baseUrlOrRoute)) {
-    base = baseUrlOrRoute.replace(/\/+$/, "");
+    base = baseUrlOrRoute;
     targetRoute = route;
   } else if (/^https?:\/\//i.test(route)) {
-    base = route.replace(/\/+$/, "");
+    base = route;
     targetRoute = baseUrlOrRoute;
   } else {
-    base = baseUrlOrRoute.replace(/\/+$/, "");
+    base = baseUrlOrRoute;
     targetRoute = route;
   }
 
-  const apiRoot = /\/api$/i.test(base) ? base : `${base}/api`;
+  const apiRoot = resolveApiRoot(base);
   const normalizedRoute = targetRoute.startsWith("/") ? targetRoute : `/${targetRoute}`;
   return `${apiRoot}${normalizedRoute}`;
 }

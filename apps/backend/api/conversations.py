@@ -22,7 +22,8 @@ from apps.backend.schemas.chat import (
     CurrentConversationResponse, TourChatMessageCreate,
 )
 from apps.backend.services.conversations import ChatServiceError, ConversationService
-from apps.backend.services import chat_fallback, context_store
+from apps.backend.integrations import context_store
+from apps.backend.services import chat_fallback
 from apps.backend.services.tour_guide import resolve_tour_context
 
 log = logging.getLogger(__name__)
