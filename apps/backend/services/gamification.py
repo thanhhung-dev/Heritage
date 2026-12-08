@@ -1,7 +1,7 @@
 """Service layer for Profile gamification — badges and milestones.
 
 Schema: badge_definition/user_badge, milestone_level_definition/
-milestone_task_definition/user_milestone_task (apps.backend.models.user).
+milestone_task_definition/user_milestone_task (apps.backend.data.models.user).
 
 award_badge() and complete_milestone_task() are placeholder hooks only:
 nothing in the application currently calls them automatically based on user
@@ -18,7 +18,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.models.user import (
+from apps.backend.data.models.user import (
     BadgeDefinition,
     MilestoneLevelDefinition,
     MilestoneTaskDefinition,

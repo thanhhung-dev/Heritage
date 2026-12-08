@@ -10,7 +10,7 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from apps.backend.common.utils.text import strip_accents
+from apps.backend.shared.common.utils.text import strip_accents
 from apps.backend.services.tour_passages import matches_reviewed_passage
 
 _CACHE: dict[str, tuple[tuple[int, int], list[dict]]] = {}
@@ -180,12 +180,6 @@ def _find_paths(items: list[dict], sources: dict[str, dict], question: str,
                     following.append((neighbor, chain, visited | {neighbor}))
         frontier = following
     return paths
-
-
-def complete_relation_citations(cited: set[str], evidence) -> bool:
-    """A cited chain member requires citations to all of that chain's sources."""
-    return all(not (cited & set(getattr(item, 'relation_group', ())))
-               or set(item.relation_group) <= cited for item in evidence)
 
 
 def evidence_relation_groups(evidence) -> tuple[tuple[str, ...], ...]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from apps.backend.services.answer_cache import CachedSuggestions, RedisAnswerStore
+from apps.backend.integrations.answer_cache import CachedSuggestions, RedisAnswerStore
 from apps.backend.services.tour_follow_ups import propose_follow_ups
 from apps.backend.services.tour_scope import resolve_area
 

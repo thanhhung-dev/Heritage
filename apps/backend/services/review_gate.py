@@ -1,7 +1,7 @@
 """Revision-level approval guards for scheduling and background processing."""
 from fastapi import HTTPException
 from sqlalchemy import inspect, select
-from apps.backend.models.admin_review import DocumentReview
+from apps.backend.data.models.admin_review import DocumentReview
 
 
 async def require_approved_revisions(db, documents):

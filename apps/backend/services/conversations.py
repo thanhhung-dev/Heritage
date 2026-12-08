@@ -15,18 +15,18 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from apps.backend.common.config import chat_timeout_seconds
-from apps.backend.models.admin import AdminAccount
-from apps.backend.models.chat import ChatMessage, Conversation, MessageCitation
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.scene import Scene
+from apps.backend.shared.common.config import chat_timeout_seconds
+from apps.backend.data.models.admin import AdminAccount
+from apps.backend.data.models.chat import ChatMessage, Conversation, MessageCitation
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.scene import Scene
 from apps.backend.schemas.chat import (
     ChatAnswer as GroundedAnswer, ChatContextMessage, ChatMessageCreate, ChatMessageResponse, ChatOutcome,
     ChatResponse, ConversationDetailResponse, MAX_CONTEXT_MESSAGES,
     ConversationResponse, MessageCitationResponse, TourChatMessageCreate,
 )
 from apps.backend.services.chat_context import bounded_history
-from apps.backend.services.context_store import enqueue_quietly, forget_quietly, history_if_fresh, mark_down
+from apps.backend.integrations.context_store import enqueue_quietly, forget_quietly, history_if_fresh, mark_down
 
 
 class ChatServiceError(Exception):

@@ -2,7 +2,7 @@
 import hashlib
 import os
 from fastapi import HTTPException
-from apps.backend.core.r2 import R2Storage
+from apps.backend.integrations.r2 import R2Storage
 
 
 def canonical_prefix(value: str) -> str:

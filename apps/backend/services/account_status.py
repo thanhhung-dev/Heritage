@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import case, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.models.admin import AdminAccount
+from apps.backend.data.models.admin import AdminAccount
 from apps.backend.schemas.account_status import AccountStatusOut
 from apps.backend.services.account_access import account_by
 

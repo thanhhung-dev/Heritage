@@ -261,7 +261,7 @@ class ResidualFallbackAndNoRetrievalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["answer_type"], "insufficient_evidence")
 
     async def test_assess_evidence_timeout_aborts_in_flight_llama_http_client(self) -> None:
-        from apps.backend.core import llm
+        from apps.backend.integrations import llm
 
         started = threading.Event()
         closed_observed = threading.Event()

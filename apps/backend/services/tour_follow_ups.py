@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from apps.backend.core.llm import llama_abort_scope
+from apps.backend.integrations.llm import llama_abort_scope
 from apps.backend.services.evidence_context import compact_follow_up_sources
 from apps.backend.services.tour_scope import (
     TourArea, allowed_tour_output, normalized, referenced_areas,

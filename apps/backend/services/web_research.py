@@ -24,8 +24,8 @@ from apps.backend.ai.answering.conversation import (
     is_social_turn,
     retrieval_question,
 )
-from apps.backend.core.llm import llama_abort_scope
-from apps.backend.core.prompt_budget import PromptBudgetError
+from apps.backend.integrations.llm import llama_abort_scope
+from apps.backend.ai.answering.prompt_budget import PromptBudgetError
 from apps.backend.services.evidence_context import compact_evidence
 from apps.backend.services.tour_scope import normalized, referenced_areas
 
@@ -526,6 +526,10 @@ async def _assess_sources(
                                          left.sufficient_ids + right.sufficient_ids)
         log.warning('web_evidence_assessment_failed error_type=PromptBudgetError')
         return _SourceAssessment(available=False)
+    except TimeoutError:
+        log.warning("web_evidence_assessment_failed error_type=TimeoutError fallback=keep_candidates count=%d",
+                    len(evidence))
+        return _SourceAssessment(retained=tuple(evidence), available=True)
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
         return _SourceAssessment(available=False)

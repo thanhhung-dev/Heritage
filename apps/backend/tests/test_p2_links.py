@@ -17,10 +17,10 @@ from sqlalchemy.pool import StaticPool
 
 from apps.backend.api import admin_highlights
 from apps.backend.api.public.chat.schemas import ChatRequest, TourReplyContext
-from apps.backend.core import security
-from apps.backend.core.security import create_access_token
-from apps.backend.models.interactive_highlight_passage import InteractiveHighlightPassage
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.shared import security
+from apps.backend.shared.security import create_access_token
+from apps.backend.data.models.interactive_highlight_passage import InteractiveHighlightPassage
+from apps.backend.data.models.revoked_token import RevokedToken
 from apps.backend.services.tour_chat import answer_in_area
 from apps.backend.services.tour_guide import resolve_tour_context
 
@@ -121,7 +121,7 @@ class PassageFilterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(store.search.call_args.kwargs["passage_ids"], ["linked"])
 
     async def test_hybrid_filters_ids_in_both_branches_and_rechecks_returned_hits(self):
-        for name in ("apps.backend.core.search", "apps.backend.common.search.opensearch"):
+        for name in ("apps.backend.integrations.search", "apps.backend.integrations.common.search.opensearch"):
             with self.subTest(name=name):
                 from importlib import import_module
                 requests = []

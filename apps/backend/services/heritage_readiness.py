@@ -1,9 +1,9 @@
 """Publication checks inspect persisted viewer data without changing it."""
 from sqlalchemy import select
 
-from apps.backend.core.assets import asset_policy
-from apps.backend.models.model_asset import ModelAsset
-from apps.backend.models.scene import Scene
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.data.models.model_asset import ModelAsset
+from apps.backend.data.models.scene import Scene
 from apps.backend.schemas.scene_config import CameraConfig, safe_asset_reference
 from apps.backend.schemas.scene_authoring import SceneWater
 from apps.backend.services.scene_authoring import load_authoring

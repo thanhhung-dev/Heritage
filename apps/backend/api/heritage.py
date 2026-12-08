@@ -83,9 +83,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import MutableHeaders
 
-from apps.backend.core.assets import AssetUrlPolicy, asset_policy
-from apps.backend.core.security import get_auth_db, require_admin
-from apps.backend.db.base import AsyncSessionLocal
+from apps.backend.integrations.assets import AssetUrlPolicy, asset_policy
+from apps.backend.data.db.base import AsyncSessionLocal
 from apps.backend.schemas.heritage import (
     CameraOut, ErrorDetail, ErrorResponse, HeritageContentOut, HeritageOut,
     InteractiveHighlightOut, InteractiveOut, MediaItemOut, ModelAssetOut,

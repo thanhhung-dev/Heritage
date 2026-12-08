@@ -2,7 +2,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
-from apps.backend.core.r2 import safe_name
+from apps.backend.integrations.r2 import safe_name
 from apps.backend.schemas.admin_common import AdminWrite
 
 FORMATS = {

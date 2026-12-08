@@ -9,14 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.search import PassageStore, SearchError
-from apps.backend.core.security import require_admin
-from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.interactive import Interactive
-from apps.backend.models.interactive_highlight import InteractiveHighlight
-from apps.backend.models.interactive_highlight_passage import InteractiveHighlightPassage
-from apps.backend.models.scene import Scene
+from apps.backend.integrations.search import PassageStore, SearchError
+from apps.backend.shared.security import require_admin
+from apps.backend.data.db.base import AsyncSessionLocal
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.interactive import Interactive
+from apps.backend.data.models.interactive_highlight import InteractiveHighlight
+from apps.backend.data.models.interactive_highlight_passage import InteractiveHighlightPassage
+from apps.backend.data.models.scene import Scene
 from apps.backend.services.tour_passages import matches_reviewed_passage
 from apps.backend.services.tour_scope import resolve_area
 

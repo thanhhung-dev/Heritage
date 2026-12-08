@@ -7,8 +7,8 @@ import math
 import os
 from pathlib import Path
 
-from apps.backend.common.observability import rag_observation
-from apps.backend.common.config import PROJECT_ROOT
+from apps.backend.shared.common.observability import rag_observation
+from apps.backend.shared.common.config import PROJECT_ROOT
 from apps.backend.services.tour_scope import resolve_area
 from apps.backend.services.stage_time import stage_timer
 from pipelines.graph.microsoft_graphrag import cached_global_answer, remember_global_answer, validate_area_snapshot

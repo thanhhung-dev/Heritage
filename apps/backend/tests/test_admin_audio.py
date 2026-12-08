@@ -2,9 +2,9 @@ import asyncio
 import unittest
 from sqlalchemy import Integer, MetaData
 from apps.backend.api.admin import audio
-from apps.backend.models.voice import Voice
-from apps.backend.models.heritage_voice import HeritageVoice
-from apps.backend.models.voice_clip import VoiceClip
+from apps.backend.data.models.voice import Voice
+from apps.backend.data.models.heritage_voice import HeritageVoice
+from apps.backend.data.models.voice_clip import VoiceClip
 from apps.backend.tests import test_admin_heritages as fixtures
 
 class AudioTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class AudioTests(unittest.TestCase):
         async def tables():
             metadata = MetaData()
             for name in ('heritage', 'scene'):
-                from apps.backend.db.base import Base
+                from apps.backend.data.db.base import Base
                 Base.metadata.tables[name].to_metadata(metadata)
             for model in (Voice, HeritageVoice, VoiceClip):
                 table = model.__table__.to_metadata(metadata)

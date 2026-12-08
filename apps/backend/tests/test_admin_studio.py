@@ -3,12 +3,12 @@ import unittest
 from sqlalchemy import MetaData, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from apps.backend.api.admin import studio
-from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
-from apps.backend.models.media_item import MediaItem
-from apps.backend.models.scene_highlight import SceneHighlight
-from apps.backend.models.admin_asset import AdminAssetUpload
-from apps.backend.models.interactive import Interactive
-from apps.backend.models.interactive_highlight import InteractiveHighlight
+from apps.backend.data.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.data.models.media_item import MediaItem
+from apps.backend.data.models.scene_highlight import SceneHighlight
+from apps.backend.data.models.admin_asset import AdminAssetUpload
+from apps.backend.data.models.interactive import Interactive
+from apps.backend.data.models.interactive_highlight import InteractiveHighlight
 from apps.backend.tests import test_admin_audio as fixtures
 
 class StudioTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class StudioTests(unittest.TestCase):
     def setUp(self):
         fixtures.AudioTests.setUp(self)
         async def tables():
-            from apps.backend.db.base import Base
+            from apps.backend.data.db.base import Base
             metadata = MetaData()
             for name in ('scene','heritage','sky_preset'):
                 Base.metadata.tables[name].to_metadata(metadata)

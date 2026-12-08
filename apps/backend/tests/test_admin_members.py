@@ -1,7 +1,7 @@
 """Members contracts with real auth, Argon2 and an isolated SQLite database."""
 import unittest
 from apps.backend.api.admin import members
-from apps.backend.core import security
+from apps.backend.shared import security
 from apps.backend.tests import test_admin_auth as fixtures
 
 

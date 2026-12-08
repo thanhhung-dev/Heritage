@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from dotenv import load_dotenv
-from apps.backend.core.r2 import R2Storage, FILE_TYPES, knowledge_prefix
+from apps.backend.integrations.r2 import R2Storage, FILE_TYPES, knowledge_prefix
 
 load_dotenv(".env")
 

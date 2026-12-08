@@ -1,10 +1,10 @@
 import hashlib
 import json
 from sqlalchemy import select
-from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
-from apps.backend.models.interactive import Interactive
-from apps.backend.models.interactive_highlight import InteractiveHighlight
-from apps.backend.models.heritage import Heritage
+from apps.backend.data.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.data.models.interactive import Interactive
+from apps.backend.data.models.interactive_highlight import InteractiveHighlight
+from apps.backend.data.models.heritage import Heritage
 from apps.backend.services.scene_config import SceneConfigService, CAMERA_COLUMNS
 from apps.backend.services.admin_audio import AudioService
 from apps.backend.services.admin_common import require_tables
@@ -24,9 +24,9 @@ class StudioService(SceneConfigService):
         self.actor_id = actor_id
 
     async def storyboard(self, scene_id):
-        from apps.backend.models.scene import Scene
-        from apps.backend.models.model_asset import ModelAsset
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.data.models.scene import Scene
+        from apps.backend.data.models.model_asset import ModelAsset
+        from apps.backend.integrations.assets import asset_policy
         await require_tables(self.db, 'admin_scene_workspace')
         source = await self.locate(scene_id)
         heritage = await self.db.get(Heritage, source.heritage_id)
@@ -54,8 +54,8 @@ class StudioService(SceneConfigService):
         from copy import deepcopy
         from sqlalchemy import func
         from fastapi import HTTPException
-        from apps.backend.models.scene import Scene
-        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.data.models.scene import Scene
+        from apps.backend.data.models.model_asset import ModelAsset
         from apps.backend.services.admin_audit import record_event
         from apps.backend.schemas.admin_studio import StudioState
         await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
@@ -96,8 +96,8 @@ class StudioService(SceneConfigService):
 
     async def register_model(self,scene_id,data):
         from fastapi import HTTPException
-        from apps.backend.models.admin_asset import AdminAssetUpload
-        from apps.backend.models.model_asset import ModelAsset
+        from apps.backend.data.models.admin_asset import AdminAssetUpload
+        from apps.backend.data.models.model_asset import ModelAsset
         from apps.backend.services.admin_audit import record_event
         from apps.backend.schemas.heritage import ModelAssetOut
         await require_tables(self.db,'admin_asset_upload','admin_audit_event')
@@ -120,7 +120,7 @@ class StudioService(SceneConfigService):
 
     async def attach_upload(self, scene_id, data, store):
         from fastapi import HTTPException
-        from apps.backend.models.admin_asset import AdminAssetUpload
+        from apps.backend.data.models.admin_asset import AdminAssetUpload
         from apps.backend.schemas.admin_studio import StudioModelReference
         await require_tables(self.db, 'admin_asset_upload')
         await self.locate(scene_id)
@@ -134,8 +134,8 @@ class StudioService(SceneConfigService):
 
     async def register_media(self,scene_id,data):
         from fastapi import HTTPException
-        from apps.backend.models.admin_asset import AdminAssetUpload
-        from apps.backend.models.media_item import MediaItem
+        from apps.backend.data.models.admin_asset import AdminAssetUpload
+        from apps.backend.data.models.media_item import MediaItem
         from apps.backend.schemas.heritage import MediaItemOut
         from apps.backend.services.admin_audit import record_event
         await require_tables(self.db,'admin_asset_upload','admin_audit_event')
@@ -155,7 +155,7 @@ class StudioService(SceneConfigService):
 
     async def remove_media(self,scene_id,media_id):
         from fastapi import HTTPException
-        from apps.backend.models.media_item import MediaItem
+        from apps.backend.data.models.media_item import MediaItem
         from apps.backend.services.admin_audit import record_event
         await require_tables(self.db,'admin_audit_event')
         await self.locate(scene_id,lock=True)
@@ -184,7 +184,7 @@ class StudioService(SceneConfigService):
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
     async def preflight(self, scene_id):
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.integrations.assets import asset_policy
         from apps.backend.schemas.studio_playback import StudioCamera, Environment, Explore
         from pydantic import ValidationError
         state = await self.state(scene_id)
@@ -223,8 +223,8 @@ class StudioService(SceneConfigService):
     async def attach_r2_model(self, scene_id, data, store):
         from fastapi import HTTPException
         from fastapi.concurrency import run_in_threadpool
-        from apps.backend.models.model_asset import ModelAsset
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.data.models.model_asset import ModelAsset
+        from apps.backend.integrations.assets import asset_policy
         from apps.backend.services.admin_audit import record_event
         await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
         await self.locate(scene_id)
@@ -282,7 +282,7 @@ class StudioService(SceneConfigService):
 
     async def inherit_model(self, scene_id, data):
         from fastapi import HTTPException
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.integrations.assets import asset_policy
         from apps.backend.services.admin_audit import record_event
         from apps.backend.schemas.admin_studio import StudioState
         await require_tables(self.db, 'admin_scene_workspace', 'admin_audit_event')
@@ -343,7 +343,7 @@ class StudioService(SceneConfigService):
             if isinstance(rotation, list) and len(rotation) == 4 and explore.get('rotation_y_deg') is None:
                 x, y, z, w = rotation
                 explore['rotation_y_deg'] = math.degrees(math.atan2(2 * (w*y+x*z), 1-2*(x*x+y*y)))
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.integrations.assets import asset_policy
         policy = asset_policy()
         hotspots = []
         for row in highlights:
@@ -368,7 +368,7 @@ class StudioService(SceneConfigService):
 
     async def save_hotspots(self, scene, data, settings):
         from fastapi import HTTPException
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.integrations.assets import asset_policy
         interactives, current = await self.components(scene.id)
         rows = {row.id: row for row in current}
         existing = [item.id for item in data if item.id > 0]
@@ -410,8 +410,8 @@ class StudioService(SceneConfigService):
 
     async def save_environment(self, scene, data, settings):
         from uuid import uuid4
-        from apps.backend.models.sky_preset import SkyPreset
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.data.models.sky_preset import SkyPreset
+        from apps.backend.integrations.assets import asset_policy
         from fastapi import HTTPException
         if data.hdri_url and asset_policy().resolve(data.hdri_url) is None:
             raise HTTPException(422, 'Environment asset host is not allowed.')
@@ -471,7 +471,7 @@ class StudioService(SceneConfigService):
             raise HTTPException(409,'Studio configuration changed. Reload before saving.')
         if data.camera.mode == 'path':
             assets = await self.assets(scene_id)
-            from apps.backend.core.assets import asset_policy
+            from apps.backend.integrations.assets import asset_policy
             if not data.camera_path_url or not any(asset.format == 'glb' and data.camera_path_url in {
                 asset.file_url,asset_policy().resolve(asset.file_url)} for asset in assets):
                 raise HTTPException(422,'Select a registered GLB camera path belonging to this scene.')
@@ -487,7 +487,7 @@ class StudioService(SceneConfigService):
             for field, value in narrative.items():
                 setattr(scene, field, value)
         if data.camera.mode != 'path' and scene.camera_path_url:
-            from apps.backend.core.assets import asset_policy
+            from apps.backend.integrations.assets import asset_policy
             previous_path = {scene.camera_path_url, asset_policy().resolve(scene.camera_path_url)}
             for asset in await self.assets(scene_id):
                 if asset.file_url in previous_path:
@@ -553,9 +553,9 @@ class StudioService(SceneConfigService):
             metadata={'title': draft.title, 'description': draft.description})
 
     async def tour_workspace(self, heritage_id):
-        from apps.backend.models.scene import Scene
-        from apps.backend.models.model_asset import ModelAsset
-        from apps.backend.core.assets import asset_policy
+        from apps.backend.data.models.scene import Scene
+        from apps.backend.data.models.model_asset import ModelAsset
+        from apps.backend.integrations.assets import asset_policy
         from apps.backend.schemas.admin_scene import SceneOut
         from apps.backend.schemas.heritage import ModelAssetOut
         from apps.backend.services.heritage_readiness import publication_readiness, scene_model_source

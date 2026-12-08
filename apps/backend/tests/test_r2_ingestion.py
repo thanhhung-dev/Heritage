@@ -121,7 +121,7 @@ class R2IngestionTests(unittest.TestCase):
         self.assertEqual(doc['raw_text'], text)
         for passage in package['passages']:
             self.assertEqual(passage['text'], text[passage['char_start']:passage['char_end']])
-        for name in ('apps.backend.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
+        for name in ('apps.backend.data.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
             with self.subTest(importer=name):
                 store = AsyncMock()
                 count = asyncio.run(importlib.import_module(name).import_passages(

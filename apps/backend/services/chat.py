@@ -10,7 +10,7 @@ import uuid
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.models.chat import ChatFeedback, ChatMessage, ChatSession
+from apps.backend.data.models.chat import ChatFeedback, ChatMessage, ChatSession
 
 
 class ChatSessionService:

@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
-from apps.backend.core.assets import asset_policy
-from apps.backend.core.r2 import R2Storage
-from apps.backend.models.heritage_voice import HeritageVoice
-from apps.backend.models.scene import Scene
-from apps.backend.models.voice import Voice
-from apps.backend.models.voice_clip import VoiceClip
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.data.models.heritage_voice import HeritageVoice
+from apps.backend.data.models.scene import Scene
+from apps.backend.data.models.voice import Voice
+from apps.backend.data.models.voice_clip import VoiceClip
 from apps.backend.schemas.admin_audio import SceneAudioOut, VoiceChoice, VoiceClipOut
 from apps.backend.services.admin_assets import heritage_public_base
 from apps.backend.services.admin_audit import record_event

@@ -1,7 +1,7 @@
 """Batch-load optional workspace settings without requiring a new migration."""
 from sqlalchemy import inspect, select
 
-from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.data.models.admin_scene_workspace import AdminSceneWorkspace
 
 
 async def load_authoring(db, scene_ids):

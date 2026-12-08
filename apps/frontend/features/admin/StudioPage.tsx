@@ -35,18 +35,18 @@ interface StudioDraftState { bundle: StudioSceneBundle; scene: TourSceneItem }
 
 type StudioModule = StudioInspectorTab | 'story' | 'water' | 'hotspots' | 'audio' | 'preview';
 const modules: { id: StudioModule; label: string }[] = [
-  { id: 'story', label: 'Câu chuyện' },
+  { id: 'story', label: 'Story' },
   { id: 'camera_ab', label: 'Camera A → B' }, { id: 'camera_path', label: 'Camera Path' },
-  { id: 'environment', label: 'Môi trường' }, { id: 'water', label: 'Mặt nước' },
-  { id: 'explore', label: 'Vùng khám phá' }, { id: 'hotspots', label: 'Hotspot' },
-  { id: 'audio', label: 'Audio & Transcript' }, { id: 'preview', label: 'Bản đã lưu' },
+  { id: 'environment', label: 'Environment' }, { id: 'water', label: 'Water' },
+  { id: 'explore', label: 'Explore Area' }, { id: 'hotspots', label: 'Hotspots' },
+  { id: 'audio', label: 'Audio & Transcript' }, { id: 'preview', label: 'Saved Preview' },
 ];
 
 export default function StudioPage() {
   const params = useParams<{ sceneId: string }>();
   const sceneId = Number(params.sceneId);
   if (!Number.isSafeInteger(sceneId) || sceneId <= 0) return <section className={styles['panel-workspace']}>
-    <h1>Không tìm thấy phân cảnh</h1><p>ID phân cảnh không hợp lệ.</p><Link href="/admin/heritages">Về danh sách di sản</Link></section>;
+    <h1>Scene not found</h1><p>Invalid scene ID.</p><Link href="/admin/heritages">Back to Heritages</Link></section>;
   return <StudioWorkspace key={sceneId} sceneId={sceneId} />;
 }
 
@@ -71,6 +71,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [conflict, setConflict] = useState(false);
   const [endpoint, setEndpoint] = useState<CameraEndpoint>('start');
   const [activeKeyframe, setActiveKeyframe] = useState<string>();
+  const [selectedHotspotId, setSelectedHotspotId] = useState<number>();
   const [modelOpen, setModelOpen] = useState(false);
   const [modelPurpose, setModelPurpose] = useState<StudioModelPurpose>('world');
   const [pendingUpload, setPendingUpload] = useState<{ id: string; name: string; purpose: StudioModelPurpose }>();
@@ -120,15 +121,16 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (!active) return;
       setScene(loaded.scene); setHeritage(loaded.heritage); setBundle(loaded.bundle);
       setSiblings([loaded.scene]); setSceneListError('');
+      setSelectedHotspotId(loaded.bundle.hotspots[0]?.id);
       savedBundle.current = structuredClone(loaded.bundle);
       savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
       setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);
       // Navigation metadata must never block the model/editor already loaded above.
       void listTourScenes(loaded.heritage.id).then(scenes => {
         if (active) setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
-      }).catch(() => { if (active) setSceneListError('Chưa tải được các phân cảnh khác. Bạn vẫn có thể chỉnh phân cảnh hiện tại.'); });
+      }).catch(() => { if (active) setSceneListError('Could not load other scenes. You can still edit the current scene.'); });
     })().catch(error => {
-      if (active) { setLoadError(error instanceof Error ? error.message : 'Không tải được Studio.'); setLoading(false); }
+      if (active) { setLoadError(error instanceof Error ? error.message : 'Unable to load 3D Studio.'); setLoading(false); }
     });
     return () => { active = false; };
   }, [sceneId, loadVersion]);
@@ -138,7 +140,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     function navigate(event: MouseEvent) {
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
       if (!link || link.target === '_blank' || link.origin !== location.origin || link.href === location.href || event.defaultPrevented) return;
-      if (busy || (dirty && !window.confirm('Phân cảnh còn thay đổi chưa lưu. Bạn muốn rời Studio và bỏ thay đổi?'))) {
+      if (busy || (dirty && !window.confirm('This scene has unsaved changes. Leave Studio and discard changes?'))) {
         event.preventDefault(); event.stopPropagation();
       }
     }
@@ -162,7 +164,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     setDirty(JSON.stringify(next) !== JSON.stringify(savedDraft.current)); refreshHistory(value => value + 1);
   }
   function reload() {
-    if (busy || (dirty && !window.confirm('Tải lại sẽ bỏ các thay đổi chưa lưu. Tiếp tục?'))) return;
+    if (busy || (dirty && !window.confirm('Reloading will discard unsaved changes. Continue?'))) return;
     viewport.current?.stop(); setLoadVersion(value => value + 1);
   }
   function captureKeyframe(id?: string) {
@@ -172,7 +174,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     try {
       const camera = id ? captureStudioKeyframe(bundle.camera, id, pose) : appendStudioKeyframe(bundle.camera, pose);
       setActiveKeyframe(id ?? camera.keyframes.at(-1)?.id); update({ camera });
-    } catch (error) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không lấy được góc quay.'); }
+    } catch (error) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to capture camera pose.'); }
   }
   async function save() {
     if (!bundle || !scene || busy || conflict) return;
@@ -188,19 +190,19 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       if (!mounted.current) return;
       setBundle(loaded.bundle); setScene(loaded.scene); savedBundle.current = structuredClone(loaded.bundle);
       savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
-      setDirty(false); setMessage('Đã lưu phân cảnh vào database.');
+      setDirty(false); setMessage('Scene saved to database.');
     } catch (error) {
       if (!mounted.current) return;
       setSaveError(true);
       const stale = error instanceof AdminApiError && error.status === 409;
       setConflict(stale || persisted);
-      setMessage(persisted ? 'Lệnh lưu đã thành công nhưng chưa tải lại được dữ liệu. Bản đang chỉnh vẫn được giữ; tải lại để xác nhận trước khi lưu tiếp.'
-        : stale ? 'Dữ liệu đã được thay đổi ở nơi khác. Bản đang chỉnh được giữ lại; tải lại sau khi đối chiếu để tránh ghi đè.'
-        : error instanceof Error ? error.message : 'Không lưu được. Các thay đổi vẫn được giữ trong editor.');
+      setMessage(persisted ? 'Save succeeded, but reloading the latest data failed. Your draft is preserved; reload to confirm before saving again.'
+        : stale ? 'This scene was modified elsewhere. Your draft is preserved; reload after comparing to avoid overwriting.'
+        : error instanceof Error ? error.message : 'Unable to save. Your changes are still preserved in the editor.');
     } finally { if (mounted.current) setSaving(false); }
   }
   async function attachUploaded(receipt: { id: string; name: string; purpose: StudioModelPurpose }, signal?: AbortSignal) {
-    if (!bundle?.studio_signature) throw Error('Tải lại phân cảnh để có phiên bản mới nhất.');
+    if (!bundle?.studio_signature) throw Error('Reload the scene to get the latest revision.');
     await studioClient.attachUpload(sceneId, bundle.studio_signature, receipt.id, receipt.purpose, signal);
     if (mounted.current && !signal?.aborted) { setPendingUpload(undefined); setLoadVersion(value => value + 1); }
   }
@@ -208,24 +210,24 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     if (!pendingUpload || busy || dirty) return;
     setAssetBusy(true); setSaveError(false);
     try { await attachUploaded(pendingUpload); }
-    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không gán được model.'); } }
+    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to attach model.'); } }
     finally { if (mounted.current) setAssetBusy(false); }
   }
   async function uploadModel(file: File, purpose: StudioModelPurpose = 'world') {
     if (!file.name.toLowerCase().endsWith('.glb') || !file.size || file.size > 512 * 1024**2) {
-      setSaveError(true); setMessage('Chọn GLB hoàn chỉnh, lớn hơn 0 B và không quá 512 MiB.'); return;
+      setSaveError(true); setMessage('Select a valid GLB file larger than 0 B and up to 512 MiB.'); return;
     }
-    if (dirty || busy || pendingUpload) { setSaveError(true); setMessage('Lưu thay đổi hoặc hoàn tất gán file trước khi tải model mới.'); return; }
+    if (dirty || busy || pendingUpload) { setSaveError(true); setMessage('Save changes or finish attaching the pending file before uploading a new model.'); return; }
     uploader.current?.abort();
     const controller = new AbortController(); uploader.current = controller;
     setAssetBusy(true); setSaveError(false);
     try {
-      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Đang tải ${file.name}: ${percent}%`); });
+      const uploaded = await uploadHeritageAsset(file, 'model', controller.signal, percent => { if (mounted.current) setMessage(`Uploading ${file.name}: ${percent}%`); });
       const receipt = { id: uploaded.upload_id, name: file.name, purpose };
-      if (mounted.current) { setPendingUpload(receipt); setMessage('Đã tải lên R2. Đang kiểm tra và gán vào phân cảnh…'); }
+      if (mounted.current) { setPendingUpload(receipt); setMessage('Uploaded to R2. Verifying and attaching to scene…'); }
       await attachUploaded(receipt, controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted && mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Tải model thất bại.'); }
+      if (!controller.signal.aborted && mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Model upload failed.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
   }
   async function uploadEnvironment(file: File) {
@@ -234,25 +236,25 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     setAssetBusy(true); setSaveError(false);
     try {
       const asset = await uploadHeritageAsset(file, 'environment', controller.signal, percent => {
-        if (mounted.current) setMessage(`Đang tải HDRI: ${percent}%`);
+        if (mounted.current) setMessage(`Uploading HDRI: ${percent}%`);
       });
       if (mounted.current && !controller.signal.aborted) {
         update({ environment: { ...bundle.environment, hdri_url: asset.public_url, sky_preset: 'custom_hdri' } });
-        setMessage('Đã tải HDRI. Lưu phân cảnh để áp dụng cho tour.');
+        setMessage('HDRI uploaded. Save the scene to apply it to the tour.');
       }
     } catch (error) {
-      if (mounted.current && !controller.signal.aborted) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không tải được HDRI.'); }
+      if (mounted.current && !controller.signal.aborted) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to upload HDRI.'); }
     } finally { if (mounted.current) setAssetBusy(false); }
   }
   async function inheritModel() {
     if (!bundle?.studio_signature || busy || dirty) return;
     setAssetBusy(true); setSaveError(false);
     try { await studioClient.inheritModel(sceneId, bundle.studio_signature); if (mounted.current) setLoadVersion(value => value + 1); }
-    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Không đổi được nguồn model.'); } }
+    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to switch model source.'); } }
     finally { if (mounted.current) setAssetBusy(false); }
   }
   async function reorderStory(item: StudioStoryScene, direction: -1 | 1, board: StudioStoryboard) {
-    if (busy || dirty) throw Error('Lưu phân cảnh trước khi sắp xếp câu chuyện.');
+    if (busy || dirty) throw Error('Save the scene before reordering story scenes.');
     const order = moveStudioStoryScene(board, item.id, direction);
     if (!order) return;
     setAssetBusy(true);
@@ -260,13 +262,13 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     finally { if (mounted.current) setAssetBusy(false); }
   }
 
-  if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Đang mở 3D Studio</h1><p>Đang tải phân cảnh và cấu hình đã lưu…</p></section>;
+  if (loading) return <section className={styles['workspace-state']} role="status"><span className={styles['loading-mark']} /><h1>Opening 3D Studio</h1><p>Loading scene and saved configuration…</p></section>;
   if (loadError || !bundle || !scene || !heritage) return <section className={styles['workspace-state']} role="alert">
-    <span className={styles['state-eyebrow']}>3D STUDIO</span><h1>Chưa mở được phân cảnh</h1><p>{loadError || 'Không có dữ liệu phân cảnh.'}</p>
-    <div className={styles['asset-card-actions']}><button type="button" className={styles['btn']} onClick={() => setLoadVersion(value => value + 1)}>Thử lại</button><Link className={styles['btn']} href="/admin/heritages">Về danh sách di sản</Link></div></section>;
+    <span className={styles['state-eyebrow']}>3D STUDIO</span><h1>Unable to open scene</h1><p>{loadError || 'Scene data is unavailable.'}</p>
+    <div className={styles['asset-card-actions']}><button type="button" className={styles['btn']} onClick={() => setLoadVersion(value => value + 1)}>Retry</button><Link className={styles['btn']} href="/admin/heritages">Back to Heritages</Link></div></section>;
 
   const settingsTab = activeModule === 'camera_path' || activeModule === 'environment' || activeModule === 'explore';
-  const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story';
+  const editing3D = settingsTab || activeModule === 'camera_ab' || activeModule === 'water' || activeModule === 'story' || activeModule === 'hotspots';
   const cameraIssues = studioDraftIssues(bundle, scene.camera_path_url);
   const narration = bundle.audioTracks.find(track => track.audio_url)?.audio_url ?? null;
   const modelUrl = resolveStudioWorld({ models:bundle.models, exterior:heritage.exterior_model_url, interior:heritage.interior_model_url,
@@ -274,48 +276,53 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
 
   return <div className={styles['studio']}>
     <header className={styles['topbar']}>
-      <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Chi tiết Tour</Link>
+      <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Tour Details</Link>
         <div><div className={styles['breadcrumb']}>{heritage.title} / {scene.code} / 3D Studio</div><h1 className={styles['title']}>{bundle.narrative?.title || scene.title}</h1></div></div>
-      <div className={styles['topbar-right']}><span className={dirty ? styles['dirty-badge'] : styles['saved-badge']}>{dirty ? '● Chưa lưu thay đổi' : '✓ Đã đồng bộ'}</span>
-        <button type="button" className={styles['btn']} disabled={busy || !history.current.canUndo} onClick={() => restoreHistory('undo')}>↶ Hoàn tác</button>
-        <button type="button" className={styles['btn']} disabled={busy || !history.current.canRedo} onClick={() => restoreHistory('redo')}>↷ Làm lại</button>
-        <button type="button" className={styles['btn']} disabled={busy} onClick={reload}>Tải lại</button>
-        <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy || !dirty || conflict || cameraIssues.length > 0} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu phân cảnh'}</button></div>
+      <div className={styles['topbar-right']}><span className={dirty ? styles['dirty-badge'] : styles['saved-badge']}>{dirty ? '● Unsaved changes' : '✓ Synced'}</span>
+        <button type="button" className={styles['btn']} disabled={busy || !history.current.canUndo} onClick={() => restoreHistory('undo')}>↶ Undo</button>
+        <button type="button" className={styles['btn']} disabled={busy || !history.current.canRedo} onClick={() => restoreHistory('redo')}>↷ Redo</button>
+        <button type="button" className={styles['btn']} disabled={busy} onClick={reload}>Reload</button>
+        <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={busy || !dirty || conflict || cameraIssues.length > 0} onClick={() => void save()}>{saving ? 'Saving…' : 'Save scene'}</button></div>
     </header>
-    <div className={styles['publication-note']}>Đang chỉnh cấu hình tour · Với di sản đã xuất bản, thay đổi có hiệu lực khi lưu.</div>
+    <div className={styles['publication-note']}>Editing tour configuration · For published heritages, changes take effect immediately on save.</div>
     {message && <div role={saveError ? 'alert' : 'status'} className={`${styles['studio-message']} ${saveError ? styles['studio-message-error'] : ''}`}>{message}
-      {conflict && <button type="button" className={styles['btn']} onClick={reload}>Tải lại dữ liệu</button>}</div>}
-    {cameraIssues.length > 0 && <div className={styles['publication-note']} role="status">Chưa thể lưu: {cameraIssues[0]}</div>}
-    <nav className={styles['module-tabs']} aria-label="Công cụ 3D Studio"><div className={styles['tab-strip']}>{modules.map(item => <button key={item.id} type="button"
+      {conflict && <button type="button" className={styles['btn']} onClick={reload}>Reload data</button>}</div>}
+    {cameraIssues.length > 0 && <div className={styles['publication-note']} role="status">Cannot save yet: {cameraIssues[0]}</div>}
+    <nav className={styles['module-tabs']} aria-label="3D Studio tools"><div className={styles['tab-strip']}>{modules.map(item => <button key={item.id} type="button"
       className={`${styles['tab-btn']} ${activeModule === item.id ? styles['tab-btn-active'] : ''}`} aria-pressed={activeModule === item.id} disabled={busy}
       onClick={() => { viewport.current?.stop(); setActiveModule(item.id); }}>{item.label}</button>)}</div></nav>
     {editing3D ? <div className={styles['studio-body']}>
-      <aside className={styles['asset-tree']} aria-label="Phân cảnh và tài nguyên">
-        <div className={styles['tree-heading']}><span>PHÂN CẢNH</span><span>{siblings.length}</span></div>
-        <select aria-label="Chuyển phân cảnh" className={styles['scene-switcher']} value={sceneId} disabled={busy}
-          onChange={event => { if (!dirty || window.confirm('Đổi phân cảnh và bỏ các thay đổi chưa lưu?')) router.push(`/admin/studio/${event.target.value}`); }}>
+      <aside className={styles['asset-tree']} aria-label="Scenes and assets">
+        <div className={styles['tree-heading']}><span>SCENES</span><span>{siblings.length}</span></div>
+        <select aria-label="Switch scene" className={styles['scene-switcher']} value={sceneId} disabled={busy}
+          onChange={event => { if (!dirty || window.confirm('Switch scene and discard unsaved changes?')) router.push(`/admin/studio/${event.target.value}`); }}>
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
         {sceneListError && <p className={styles['editor-note']} role="status">{sceneListError}</p>}
         <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
           onAdd={() => setShotOpen(true)}
           onOrder={reorderStory}
-          onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Đổi phân cảnh và bỏ thay đổi chưa lưu?'))) router.push(`/admin/studio/${id}`); }} />
+          onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Switch scene and discard unsaved changes?'))) router.push(`/admin/studio/${id}`); }} />
         <StudioAssetsPanel models={bundle.models} exterior={heritage.exterior_model_url} interior={heritage.interior_model_url} pathUrl={scene.camera_path_url}
           busy={busy} dirty={dirty} pendingUpload={pendingUpload?.name} onBrowse={purpose => { setModelPurpose(purpose); setModelOpen(true); }}
           onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onRetry={() => void retryUpload()}
-          onDismissUpload={() => { setPendingUpload(undefined); setMessage('File đã tải được giữ trên R2. Bạn có thể chọn lại trong trình duyệt tài nguyên.'); setSaveError(false); }}
+          onDismissUpload={() => { setPendingUpload(undefined); setMessage('Uploaded file is kept on R2. You can select it later from the asset browser.'); setSaveError(false); }}
           onRemovePath={() => { setScene({ ...scene, camera_path_url:null }); update({ camera:{ ...bundle.camera, mode:'ab' } }); }} />
         <StudioPreflightPanel sceneId={sceneId} revision={bundle.studio_signature} dirty={dirty} onOpen={field => {
           if (field === 'model') { if (!busy && !dirty) { setModelPurpose('world'); setModelOpen(true); } }
           else setActiveModule(field === 'camera' ? (bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path') : field);
         }} />
-        <p className={styles['editor-note']}>Di chuyển camera → lấy góc → phát preview → lưu.<br />Ctrl/⌘ S: lưu · Ctrl/⌘ Z: hoàn tác · K: lấy góc đang chọn.</p>
+        <p className={styles['editor-note']}>Orbit camera → capture pose → preview → save.<br />Ctrl/⌘ S: save · Ctrl/⌘ Z: undo · K: capture selected pose.</p>
       </aside>
       <StudioViewport ref={viewport} sceneId={sceneId} modelUrl={modelUrl} sky={bundle.sky ?? null} camera={bundle.camera} pathUrl={scene.camera_path_url}
         selectedKeyframeId={activeKeyframe}
+        hotspotMode={activeModule === 'hotspots'}
+        hotspots={bundle.hotspots}
+        selectedHotspotId={selectedHotspotId ?? bundle.hotspots[0]?.id}
+        onSelectHotspot={setSelectedHotspotId}
+        onMoveHotspot={(id, pin_pos) => update({ hotspots: bundle.hotspots.map(h => (h.id === id ? { ...h, pin_pos } : h)) })}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
-        onSetupModel={() => { if (!dirty && !busy) { setModelPurpose('world'); setModelOpen(true); } else { setSaveError(true); setMessage('Lưu thay đổi trước khi gán model.'); } }}
+        onSetupModel={() => { if (!dirty && !busy) { setModelPurpose('world'); setModelOpen(true); } else { setSaveError(true); setMessage('Save changes before assigning a model.'); } }}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
         {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
@@ -329,6 +336,11 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             hasPath={Boolean(scene.camera_path_url)} activeId={activeKeyframe} onCapture={captureKeyframe}
             onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
+          : activeModule === 'hotspots' ? <HotspotPanel inspectorMode sceneId={sceneId} hotspots={bundle.hotspots}
+            selectedId={selectedHotspotId ?? bundle.hotspots[0]?.id} onSelect={setSelectedHotspotId} ready={modelReady}
+            onCaptureCamera={() => { const pose = viewport.current?.readPose(); return pose ? { position: pose.position, target: pose.target } : null; }}
+            onFocusCamera={(pos, target) => viewport.current?.focusPose(pos, target)}
+            onChange={hotspots => update({ hotspots })} />
           : settingsTab ? <StudioInspector activeTab={activeModule} camera={bundle.camera} environment={bundle.environment} exploreArea={bundle.exploreArea}
             onFitExplore={modelReady ? () => {
               const bounds = viewport.current?.worldBounds(); if (!bounds) return;
@@ -345,7 +357,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
-      : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Tải lại phụ đề</button></section>
+      : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
         : <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
