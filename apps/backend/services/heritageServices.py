@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -63,7 +63,7 @@ class HeritageService:
         return (await self.db.execute(stmt)).scalars().unique().first()
 
     async def get_by_slug(self, slug: str, *, include_drafts: bool = False) -> Heritage | None:
-        """Return a single published heritage by slug (with languages + scenes loaded)."""
+        """Load a heritage; public reads exclude drafts unless an admin opts in."""
         stmt = (
             select(Heritage)
             .where(Heritage.slug == slug)
@@ -118,3 +118,20 @@ class HeritageService:
     async def authoring(self, scenes):
         from apps.backend.services.scene_authoring import load_authoring
         return await load_authoring(self.db, [scene.id for scene in scenes])
+
+    async def get_preview_content(self, slug: str) -> dict[str, Any] | None:
+        """Administrative preview shares the Studio loader, including authoring settings."""
+        return await self.get_content_by_slug(slug, include_drafts=True)
+
+    async def list_for_preview(self, *, query: str = "", after_id: int = 0, limit: int = 50) -> dict[str, Any]:
+        filters = []
+        if query:
+            filters.append(or_(Heritage.title.icontains(query, autoescape=True),
+                               Heritage.slug.icontains(query, autoescape=True),
+                               Heritage.region.icontains(query, autoescape=True)))
+        total = await self.db.scalar(select(func.count(Heritage.id)).where(*filters))
+        rows = list((await self.db.scalars(select(Heritage).where(*filters, Heritage.id > after_id)
+                    .order_by(Heritage.id).limit(limit + 1))).all())
+        more = len(rows) > limit
+        rows = rows[:limit]
+        return {"items": rows, "total": total or 0, "next_after_id": rows[-1].id if rows and more else None}
