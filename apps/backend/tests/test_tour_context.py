@@ -33,7 +33,8 @@ class TourContextTests(unittest.TestCase):
         heritage = Table("heritage", metadata, Column("id", Integer, primary_key=True),
                          Column("slug", Text), Column("publish_state", Text))
         scene = Table("scene", metadata, Column("id", Integer, primary_key=True),
-                      Column("heritage_id", Integer), Column("sequence", Integer), Column("title", Text))
+                      Column("heritage_id", Integer), Column("sequence", Integer), Column("title", Text),
+                      Column("description", Text))
         interactive = Table("interactive", metadata, Column("id", Integer, primary_key=True),
                             Column("scene_id", Integer), Column("mode", Text))
         highlight = Table("interactive_highlight", metadata, Column("id", Integer, primary_key=True),
@@ -83,6 +84,20 @@ class TourContextTests(unittest.TestCase):
             ordinary = asyncio.run(resolve_tour_context(request(scene_id=32), db))
             self.assertEqual(ordinary.mode, "scene")
             self.assertIsNone(ordinary.highlight_id)
+            navigation = ChatRequest(
+                message="Cảnh khác", active_area_id="lang-tu-duc", heritage_id=7,
+                tour_context={"scene_id": 31}, scene_navigation={"action": "suggest"},
+            )
+            catalog = asyncio.run(resolve_tour_context(navigation, db)).navigation_scenes
+            self.assertEqual([item.scene_id for item in catalog], [31, 32])
+            self.assertEqual(catalog[1].scene_key, "s4")
+            self.assertIn("Điểm của cảnh khác", catalog[1].highlights[0])
+            with engine.begin() as connection:
+                connection.execute(heritage.update().where(heritage.c.id == 7).values(publish_state="draft"))
+            with self.assertRaises(ValueError):
+                asyncio.run(resolve_tour_context(navigation, db))
+            with engine.begin() as connection:
+                connection.execute(heritage.update().where(heritage.c.id == 7).values(publish_state="published"))
             for context in ({"scene_id": 33}, {"mode": "walk", "highlight_id": 62},
                             {"mode": "free"}, {"scene_id": 32, "mode": "walk"},
                             {"story_id": "invented-story"}):

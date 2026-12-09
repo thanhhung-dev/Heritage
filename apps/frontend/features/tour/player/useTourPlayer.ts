@@ -18,8 +18,8 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   allowLookAround?: boolean;
   interactiveRoute?: boolean;
 } = {}) {
-  const { engine, payload, currentSceneKey, currentScene, scenePlayback,
-    selectedHighlight, setSelectedHighlight, reportNarration } = useHeritageTour();
+  const { engine, hasModel, payload, currentSceneKey, currentScene, scenePlayback,
+    selectedHighlight, setSelectedHighlight, reportNarration, reportSceneReadiness } = useHeritageTour();
   const interactive = scenePlayback ? currentScene?.interactive[0] ?? null : null;
   const [isMuted, setIsMuted] = useState(false);
   const { playTransition, stopTransition, playExploreReveal, stopExploreReveal } = useTourAudio(
@@ -36,6 +36,10 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     || readyScene.engine !== engine || readyScene.playback !== scenePlayback;
   const [ccOn, setCcOn] = useState(true);
   const [sceneError, setSceneError] = useState<string | null>(null);
+  useEffect(() => {
+    reportSceneReadiness(currentSceneKey, !!currentScene && (!hasModel || !isSceneTransitioning), sceneError);
+    return () => reportSceneReadiness(currentSceneKey, false, null);
+  }, [currentSceneKey, currentScene, hasModel, isSceneTransitioning, sceneError, reportSceneReadiness]);
   const [zoomed, setZoomed] = useState(false);
   const highlightEntry = useRef<ReturnType<TourEngine["getCameraPose"]> | null>(null);
   const previewClock = useRef(false);

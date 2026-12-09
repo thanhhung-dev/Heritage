@@ -136,11 +136,16 @@ async def chat_stream(req: ChatRequest, request: Request, repository: PassageRep
                     _chat(req, repository, on_status=report,
                           answer_cache=getattr(request.app.state, "answer_cache", None)), timeout=timeout,
                 ))
+                last_sent = time.monotonic()
                 while not task.done() or not queue.empty():
                     try:
                         stage = await asyncio.wait_for(queue.get(), timeout=0.1)
                     except TimeoutError:
+                        if time.monotonic() - last_sent >= 10.0:
+                            last_sent = time.monotonic()
+                            yield ": keepalive\n\n"
                         continue
+                    last_sent = time.monotonic()
                     yield encode({"type": "status", "stage": stage})
                 result = await task
                 yield encode({"type": "result", "data": result.model_dump()})

@@ -28,6 +28,7 @@ from apps.backend.services.evidence_context import (
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.graph_index import evidence_relation_groups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
+from apps.backend.services.tour_navigation import prepare_navigation
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
     question_outside_area, resolve_area, scoped_missing, scoped_refusal,
@@ -66,6 +67,21 @@ async def _answer_in_area(
     on_status: Callable[[str], None] | None = None,
     answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
+    effective, invitation = await prepare_navigation(request, reply_context, generate, generation_details)
+    if invitation is not None:
+        return invitation
+    if effective is not request:
+        # The visitor asks about the retained topic, not an unrelated selected
+        # marker. Keep the public viewing snapshot while removing that filter.
+        result = await _answer_in_area(
+            effective, repository, generate, generation_details,
+            reply_context=reply_context.model_copy(update={
+                "highlight_id": None, "highlight_title": None, "highlight_description": None,
+                "passage_links": {}, "story_id": None,
+            }), on_status=on_status, answer_cache=answer_cache,
+        )
+        result["reply_context"] = reply_context.model_copy(update={"story_id": None}).model_dump()
+        return result
     if not chat_requires_sources():
         try:
             return await answer_as_companion(request, generate, generation_details,

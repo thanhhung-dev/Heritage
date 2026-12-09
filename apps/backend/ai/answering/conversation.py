@@ -123,7 +123,9 @@ Trả JSON theo schema, chọn decision:
 - resolved: dùng hội thoại (hoặc kết hợp UI đang xem) để thay tham chiếu bằng tên cụ thể hoặc nối thuộc tính bỏ lửng.
   standalone_question phải nêu tên, giữ đúng điều đang hỏi; không để lại đại từ chưa giải.
   context_refs chỉ trích tên/thuộc tính đã dùng, source phải đúng khóa cho sẵn (turn_N hoặc ui_area_title/ui_scene_title/ui_highlight_title), quote trích đúng cụm từ trong dòng đó.
+  Nếu câu cuối là phản hồi xác nhận/đồng ý với đề nghị hoặc câu hỏi gợi ý ở lượt trợ lý liền trước, chọn resolved và viết lại thành câu hỏi đầy đủ theo đúng chủ đề trợ lý vừa đề nghị (gắn thêm tên đối tượng từ hội thoại hoặc UI nếu có).
 - recall: người dùng yêu cầu nhắc lại/tóm tắt/dịch/xử lý nội dung cuộc hội thoại.
+- social: câu cuối chỉ là lời chào, cảm ơn, tạm biệt hoặc xã giao đơn thuần không hỏi thông tin và không phải lời đồng ý tiếp nối gợi ý ở lượt trợ lý trước.
 - clarify: chỉ khi không xác định được đối tượng/thuộc tính, hoặc có nhiều khả năng ngang nhau.
 Một đối tượng phù hợp duy nhất trong hội thoại thì dùng tên đó, không hỏi lại.
 Không biết đáp án không phải thiếu ngữ cảnh. Trường không dùng: "" hoặc [].
@@ -144,6 +146,9 @@ Cùng hội thoại, câu cuối: Tháp C cao bao nhiêu mét?
 turn_0 (user): Kể tên hai bảo tàng.; turn_1 (assistant): Có Bảo tàng A và Bảo tàng B.
 Câu cuối: Nó mở cửa năm nào?
 {"decision":"clarify","standalone_question":"","context_refs":[],"clarification_question":"Bạn hỏi Bảo tàng A hay Bảo tàng B?"}
+turn_0 (user): Lăng Tự Đức có gì?; turn_1 (assistant): Lăng Tự Đức nổi bật với hồ Lưu Khiêm. Bạn muốn biết thêm về các điểm nhấn nổi bật trong tour không?
+Câu cuối: muốn
+{"decision":"resolved","standalone_question":"Các điểm nhấn nổi bật trong tour Lăng Tự Đức là gì?","context_refs":[{"source":"turn_1","quote":"các điểm nhấn nổi bật trong tour"},{"source":"turn_0","quote":"Lăng Tự Đức"}],"clarification_question":""}
 /no_think"""
 
 
@@ -157,7 +162,7 @@ class ContextReference(BaseModel):
 class FollowupResolution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    decision: Literal["keep", "resolved", "clarify", "recall"]
+    decision: Literal["keep", "resolved", "clarify", "recall", "social"]
     standalone_question: str = Field(max_length=8000)
     context_refs: list[ContextReference] = Field(max_length=4)
     clarification_question: str = Field(max_length=300)
@@ -286,7 +291,13 @@ def rewrite_followup(
         if source_key not in references and f"ui_{source_key}" in references:
             source_key = f"ui_{source_key}"
         if source_key not in references or not _quote_matches(ref.quote, references[source_key]):
-            raise ValueError("Unknown context reference")
+            matched_key = next(
+                (key for key, value in references.items() if _quote_matches(ref.quote, value)),
+                None,
+            )
+            if matched_key is None:
+                raise ValueError("Unknown context reference")
+            source_key = matched_key
         normalized_refs.append(ContextReference(source=source_key, quote=ref.quote))
     resolution.context_refs = normalized_refs
     if resolution.decision != "resolved":

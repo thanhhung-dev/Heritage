@@ -6,6 +6,7 @@ import { ChatInputBar } from "@/features/chat/components/ChatInputBar";
 import { ChatMessageList } from "@/features/chat/components/ChatMessageList";
 import { ChatToggleButton } from "@/features/chat/components/ChatToggleButton";
 import type { ChatOverlayMessage, ChatOverlayWidgetState } from "@/features/chat/types/chatOverlay";
+import type { SceneDestination } from "@/features/chat/types";
 import type { ChatProgressStage } from "@/services/chatService";
 import styles from "@/features/chat/chat-overlay.module.css";
 import { useOverlayDrag } from "@/features/chat/useOverlayDrag";
@@ -31,6 +32,9 @@ interface ChatOverlayWidgetProps {
   onInputChange: (value: string) => void;
   onSend: (text?: string) => void;
   onNewConversation: () => void;
+  onSelectScene?: (messageId: string, destination: SceneDestination) => void;
+  onAnswerHere?: () => void;
+  navigationNotice?: string;
 }
 
 function HeritageSparkleLogo() {
@@ -168,12 +172,18 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
               <ChatMessageList messages={props.messages} sending={props.sending} progress={props.progress} onSend={props.onSend}
                 hasOlder={props.hasOlder} loadingOlder={props.loadingOlder} onLoadOlder={props.onLoadOlder}
                 fallbackSuggestions={props.disabled ? undefined : props.suggestions}
+                onSelectScene={props.onSelectScene} onAnswerHere={props.onAnswerHere}
                 hideWelcome />
             </div>
           )}
           {props.error && <p className={styles.error} role="alert">{props.error}</p>}
           {props.onRetryRestore && <button type="button" className={styles.inlineFollowUpLink} onClick={props.onRetryRestore}>Tải lại hội thoại</button>}
           {props.warning && <p className={styles.error} role="status">{props.warning}</p>}
+          {props.navigationNotice && <div className={styles.navigationNotice} role="status">
+            <p>{props.navigationNotice}</p>
+            <button type="button" className={styles.inlineFollowUpLink} disabled={props.disabled || props.sending}
+              onClick={props.onAnswerHere}>Giải thích ngay tại đây</button>
+          </div>}
           <ChatInputBar value={props.input} sending={props.sending} disabled={props.disabled}
             contextLabel={props.sceneLabel}
             suggestions={props.suggestions}

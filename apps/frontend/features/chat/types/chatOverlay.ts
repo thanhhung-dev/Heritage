@@ -1,4 +1,4 @@
-import type { Source, TourReplyContext } from "../types";
+import type { Source, TourReplyContext, SceneNavigationOffer } from "../types";
 
 export interface ChatOverlayCitation {
   id: string;
@@ -26,6 +26,8 @@ export interface ChatOverlayMessage {
   suggestions?: ChatOverlaySuggestion[];
   replyContext?: TourReplyContext;
   sources?: Source[];
+  sceneNavigation?: SceneNavigationOffer;
+  navigationDisabled?: boolean;
 }
 
 export interface ChatOverlayWidgetState {

@@ -43,6 +43,45 @@ class TourContext(BaseModel):
         return self
 
 
+class SceneNavigationRequest(BaseModel):
+    """Explicit UI intent; question is user input, never historical evidence."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["suggest", "reply", "answer_here", "arrived"] = "suggest"
+    question: str | None = Field(default=None, min_length=1, max_length=8000)
+    target_scene_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def continuation_has_question(self):
+        if self.action != "suggest" and self.question is None:
+            raise ValueError("Tiếp tục giải thích cần câu hỏi đang chờ.")
+        if (self.action == "arrived") != (self.target_scene_id is not None):
+            raise ValueError("Chỉ xác nhận đến cảnh mới cần target_scene_id.")
+        return self
+
+
+class SceneDestination(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    scene_id: int = Field(gt=0)
+    scene_key: str = Field(pattern=r"^s(0|[1-9][0-9]*)$", max_length=80)
+    scene_title: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class SceneNavigationOffer(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=8000)
+    destinations: list[SceneDestination] = Field(min_length=1, max_length=3)
+
+
+class NavigationScene(BaseModel):
+    """Server-owned catalog used for routing, not for answering history questions."""
+    scene_id: int
+    scene_key: str
+    scene_title: str
+    description: str = ""
+    highlights: list[str] = Field(default_factory=list)
+
+
 class TourReplyContext(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     scene_id: int = Field(gt=0)
@@ -54,6 +93,7 @@ class TourReplyContext(BaseModel):
     highlight_description: str | None = Field(default=None, max_length=1000, exclude=True)
     passage_links: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)
     story_id: StoryId | None = None
+    navigation_scenes: list[NavigationScene] = Field(default_factory=list, exclude=True)
 
 
 class ChatRequest(BaseModel):
@@ -68,6 +108,10 @@ class ChatRequest(BaseModel):
     heritage_context: str | dict[str, JsonValue] | None = None
     scene_context: str | dict[str, JsonValue] | None = None
     tour_context: TourContext | None = None
+    scene_navigation: SceneNavigationRequest | None = Field(default=None, description=(
+        "Opt-in scene invitations: suggest for a new question, reply with the pending question, "
+        "answer_here to decline moving, arrived only after the selected scene is ready."
+    ))
     conversation_context: list[ContextMessage] = Field(default_factory=list, max_length=6)
     recent_suggestions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=6,
@@ -88,6 +132,12 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_scope(self):
+        if self.scene_navigation is not None:
+            if self.tour_context is None:
+                raise ValueError("Gợi ý chuyển cảnh cần ngữ cảnh tour.")
+            if (self.scene_navigation.action == "arrived"
+                    and self.scene_navigation.target_scene_id != self.tour_context.scene_id):
+                raise ValueError("Chưa ở đúng cảnh đích để tiếp tục giải thích.")
         if self.tour_context is not None and (not self.active_area_id or self.heritage_id is None):
             raise ValueError("Ngữ cảnh tham quan cần active_area_id và heritage_id.")
         if sum(len(message.content) for message in self.conversation_context) > 6000:
@@ -134,6 +184,7 @@ class ChatOutcome(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     active_area_id: str | None = None
     reply_context: TourReplyContext | None = None
+    scene_navigation: SceneNavigationOffer | None = None
     follow_up_questions: list[str] = Field(default_factory=list, max_length=3, description=(
         "Trong tour: 0–2 câu hỏi theo ngữ cảnh, kiểm tra phạm vi và nguồn; có thể rỗng. "
         "Tách biệt suggestions dùng để disambiguation."

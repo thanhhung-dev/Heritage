@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
+from apps.backend.api.public.chat.schemas import GuideStory, NavigationScene, TourReplyContext
 from apps.backend.data.models.heritage import Heritage
 from apps.backend.data.models.scene import Scene
 from apps.backend.data.models.interactive import Interactive
@@ -31,6 +31,33 @@ class TourFocus:
 
 def guide_stories(area_id: str, scene_title: str, highlight_title: str | None = None) -> list[GuideStory]:
     return list(GUIDE_STORIES.get((area_id, scene_title, highlight_title), ()))[:3]
+
+
+async def navigation_scenes(heritage_id: int, db) -> list[NavigationScene]:
+    rows = (await db.execute(
+        select(Scene.id, Scene.sequence, Scene.title, Scene.description)
+        .join(Heritage, Heritage.id == Scene.heritage_id)
+        .where(Scene.heritage_id == heritage_id, Heritage.publish_state == "published")
+        .order_by(Scene.sequence).limit(40)
+    )).all()
+    scenes = {row.id: NavigationScene(
+        scene_id=row.id, scene_key=f"s{row.sequence + 1}", scene_title=row.title[:200],
+        description=(row.description or "")[:300],
+    ) for row in rows}
+    if scenes:
+        points = (await db.execute(
+            select(Interactive.scene_id, InteractiveHighlight.popup_title, InteractiveHighlight.popup_text)
+            .join(InteractiveHighlight, InteractiveHighlight.interactive_id == Interactive.id)
+            .where(Interactive.scene_id.in_(scenes))
+            .order_by(Interactive.scene_id, InteractiveHighlight.id)
+        )).all()
+        for scene_id, title, description in points:
+            if not (title or description):
+                continue
+            if len(scenes[scene_id].highlights) < 4:
+                label = f"{title}: {description}" if title and description else (title or description or "")
+                scenes[scene_id].highlights.append(label[:200])
+    return list(scenes.values())
 
 
 async def resolve_tour_context(request, db) -> TourReplyContext:
@@ -83,9 +110,12 @@ async def resolve_tour_context(request, db) -> TourReplyContext:
         story = next((story for story in stories if story.id == context.story_id), None)
         if story is None or request.message.strip() != story.question:
             raise ValueError("Câu chuyện chưa được duyệt cho yêu cầu và điểm đang tham quan.")
+    catalog = []
+    if request.scene_navigation and request.scene_navigation.action in {"suggest", "reply"}:
+        catalog = await navigation_scenes(request.heritage_id, db)
     return TourReplyContext(
         scene_id=row.id, scene_key=f"s{row.sequence + 1}", scene_title=row.title[:200],
         mode=context.mode, highlight_id=context.highlight_id, highlight_description=description,
         highlight_title=title[:200] if title else None, passage_links=passage_links,
-        story_id=context.story_id,
+        story_id=context.story_id, navigation_scenes=catalog,
     )

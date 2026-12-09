@@ -318,6 +318,7 @@ test("Dive Deeper lấy khu vực, điểm và mode từ đúng cảnh của tou
       engine: null, scenePlayback: TEST_TOUR.playback[key],
       selectedHighlight: null, setSelectedHighlight() {}, chatMode: "scene", chatOpen: false, setChatOpen() {},
       narrationStatus: "not_started", reportNarration() {},
+      isSceneReady: true, sceneError: null, reportSceneReadiness() {},
     } }, createElement(Probe)));
     return result;
   }
@@ -376,6 +377,7 @@ test("chế độ điểm tương tác suy ra từ URL /int, không giữ state 
       engine: null, scenePlayback: TEST_TOUR.playback[key],
       selectedHighlight: null, setSelectedHighlight() {}, chatMode: "scene", chatOpen: false, setChatOpen() {},
       narrationStatus: "not_started", reportNarration() {},
+      isSceneReady: true, sceneError: null, reportSceneReadiness() {},
     } }, createElement(Probe, { interactiveRoute })));
     return result;
   }

@@ -110,7 +110,8 @@ async def answer_as_companion(
                 'active_area_id': area_id, 'reply_context': snapshot, 'follow_up_questions': [],
                 'resolution_status': 'not_found'}
 
-    if is_social_turn(question):
+    turns = dialogue_turns(history)
+    if not turns and is_social_turn(question):
         return {"answer": "Mình là trợ lý AI HeritageGraph.", "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
@@ -122,7 +123,8 @@ async def answer_as_companion(
     fingerprint = None
     public_story = None
     recall = is_dialogue_question(question)
-    if dialogue_turns(history):
+    social_turn = False
+    if turns:
         try:
             with stage_timer("rewrite"):
                 resolution = await asyncio.to_thread(
@@ -143,6 +145,7 @@ async def answer_as_companion(
                     "resolution_status": "not_found"}
         question = resolution.standalone_question
         recall = resolution.decision == "recall"
+        social_turn = resolution.decision == "social"
 
     visitor_ops = is_visitor_ops(question)
     advice = is_visit_advice(original_question) or is_visit_advice(question)
@@ -154,7 +157,7 @@ async def answer_as_companion(
         normalized(question),
     )
     retrieve = (repository is not None and not plain_task
-                and not is_social_turn(question) and not recall)
+                and not social_turn and not recall)
     if retrieve:
         if area and (destination := question_outside_area(question, area)):
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",

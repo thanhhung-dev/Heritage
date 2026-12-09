@@ -6,6 +6,7 @@ import { ChatMarkdown } from "@/features/chat/components/ChatMarkdown";
 import { ChatActions } from "@/features/chat/components/ChatActions";
 import { ChatProcessing } from "@/features/chat/components/ChatProcessing";
 import type { ChatOverlayMessage, ChatOverlaySuggestion } from "@/features/chat/types/chatOverlay";
+import type { SceneDestination } from "@/features/chat/types";
 import type { ChatProgressStage } from "@/services/chatService";
 import styles from "@/features/chat/chat-overlay.module.css";
 
@@ -19,9 +20,11 @@ interface ChatMessageListProps {
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
   fallbackSuggestions?: readonly ChatOverlaySuggestion[];
+  onSelectScene?: (messageId: string, destination: SceneDestination) => void;
+  onAnswerHere?: () => void;
 }
 
-export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [], hasOlder, loadingOlder, onLoadOlder }: ChatMessageListProps) {
+export function ChatMessageList({ messages, sending, progress, onSend, hideWelcome, fallbackSuggestions = [], hasOlder, loadingOlder, onLoadOlder, onSelectScene, onAnswerHere }: ChatMessageListProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const previous = useRef({ first: messages[0]?.id, last: messages.at(-1)?.id, height: 0 });
@@ -59,7 +62,7 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
                 </button>
               </span>
             )}
-            {message.needsUserChoice && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
+            {message.needsUserChoice && !message.sceneNavigation && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
             {message.abstained && message.answerType !== "out_of_scope"
               && message.answerType !== "insufficient_evidence" && (
               <span className={styles.answerStatus}>Chưa có câu trả lời được xác minh</span>
@@ -74,6 +77,23 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
             </div>
             {message.role === "assistant" && message.id !== "mila-welcome" && (
               <ChatActions content={message.content} />
+            )}
+            {message.role === "assistant" && message.sceneNavigation && onSelectScene && (
+              <div className={styles.sceneChoices} role="group" aria-label="Chọn cảnh để quan sát">
+                {message.sceneNavigation.destinations.map((destination) => (
+                  <button type="button" key={destination.scene_id} className={styles.sceneChoice}
+                    disabled={sending || message.navigationDisabled || messageIndex !== messages.length - 1}
+                    onClick={() => onSelectScene(message.id, destination)}>
+                    <span>Đến {destination.scene_title} <span aria-hidden="true">↗</span></span>
+                    <small>{destination.reason}</small>
+                  </button>
+                ))}
+                {messageIndex === messages.length - 1 && !message.navigationDisabled && onAnswerHere && (
+                  <button type="button" className={styles.inlineFollowUpLink} disabled={sending} onClick={onAnswerHere}>
+                    Giải thích ngay tại đây
+                  </button>
+                )}
+              </div>
             )}
             {message.role === "assistant" && messageIndex === messages.length - 1
               && !sending && followUpSuggestions.length ? (

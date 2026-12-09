@@ -43,7 +43,7 @@ export function buildApiUrl(baseUrlOrRoute: string, route?: string): string {
   if (/^https?:\/\//i.test(baseUrlOrRoute)) {
     base = baseUrlOrRoute;
     targetRoute = route;
-  } else if (/^https?:\/\//i.test(route)) {
+  } else if (/^https?:\/\//i.test(route) || /^\/api(?:\/proxy)?$/i.test(route.replace(/\/+$/, ""))) {
     base = route;
     targetRoute = baseUrlOrRoute;
   } else {
@@ -83,7 +83,7 @@ export function apiFetch(
     headers.Authorization = `Bearer ${deps.accessToken}`;
   }
 
-  const url = buildApiUrl(route, baseUrl);
+  const url = baseUrl === undefined ? buildApiUrl(route) : buildApiUrl(baseUrl, route);
   return fetchImpl(url, {
     ...options,
     headers,

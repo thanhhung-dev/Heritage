@@ -13,6 +13,22 @@ progress for logs, the two baseline failures and remaining acceptance gates.
 Both legacy and refactored router paths mount `api/conversations.py` around
 `services/conversations.py`.
 
+## Scene navigation suggestions — 2026-12-09
+
+Tour chat supports optional scene invitations via `scene_navigation` in the request and response. Older clients that omit `scene_navigation` retain their existing behavior without change.
+
+- **Request (`scene_navigation`, optional; requires `tour_context`):**
+  - `action: "suggest"`: opt-in scene matching for a new question against published scenes (title, description, up to 4 interactive highlights) of the same `heritage_id`.
+  - `action: "reply"` with `question`: sent when the visitor replies while a previous scene suggestion is pending; a refusal/request to answer immediately continues the pending `question`, while a new topic replaces it.
+  - `action: "answer_here"` with `question`: bypasses scene planning and answers `question` immediately in the current scene without re-offering scenes.
+  - `action: "arrived"` with `question` and `target_scene_id` (must equal `tour_context.scene_id`): sent once after the visitor navigates to the selected scene and it becomes ready; bypasses scene planning and answers `question` in the destination scene's own conversation scope.
+- **Response (`scene_navigation`, optional `SceneNavigationOffer`):**
+  - Present on `answer_type: "suggestion"` when 1–3 real scenes (excluding the current scene) match the question using verbatim metadata quotes.
+  - Contains `question` and `destinations[]` (`scene_id`, canonical `scene_key`, `scene_title`, `reason`).
+  - Kept separate from `follow_up_questions` (which is empty on scene suggestions) and `sources` (always `[]`, because scene metadata is routing data, never historical evidence).
+  - Persisted on saved assistant messages and returned by conversation history endpoints; no database schema migration is required.
+  - Planner timeouts, invalid JSON, or missing metadata fall back transparently to the normal answer pipeline.
+
 ## Scene conversation update — 2026-12-01
 
 The current conversation scope is now account + heritage + canonical area + scene.

@@ -5,6 +5,9 @@ const rawApiUrl = (
 
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    proxyTimeout: 180_000,
+  },
   images: {
     // Google account avatars (Gmail) + GitHub fallback for OAuth users.
     domains: ["lh3.googleusercontent.com", "avatars.githubusercontent.com"],
