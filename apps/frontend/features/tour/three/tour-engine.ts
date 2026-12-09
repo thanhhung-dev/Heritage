@@ -166,6 +166,7 @@ export function createTourEngine(
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   const environment = createEnvironment(scene, renderer, () => invalidate());
   const water = createWater(scene, {
+    renderer,
     linearFloat: renderer.extensions.has("OES_texture_float_linear"),
     onChange: () => invalidate(), onError,
   });
