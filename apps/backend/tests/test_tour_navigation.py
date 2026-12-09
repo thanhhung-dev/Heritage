@@ -2,7 +2,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from pydantic import ValidationError
 
@@ -52,7 +52,7 @@ class TourNavigationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_multiple_real_destinations_without_invented_or_current_scenes(self):
         request = self.request()
-        effective, offer = await self.plan(request, {
+        _, offer = await self.plan(request, {
             "decision": "suggest", "question": request.message,
             "destinations": [
                 {"scene_id": 42, "match": "Bia Khiêm Cung Ký"},
@@ -113,12 +113,15 @@ class TourNavigationTests(unittest.IsolatedAsyncioTestCase):
             "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}],
         }
         from apps.backend.services.tour_navigation import prepare_navigation
+        generate = self.generator(planner_result, placement="here",
+                                  quote=context.navigation_scenes[0].scene_title)
         effective, offer = await prepare_navigation(
-            request, context, Mock(return_value=json.dumps(planner_result)),
+            request, context, generate,
             lambda: SimpleNamespace(truncated=False),
         )
         self.assertIs(effective, request)
         self.assertIsNone(offer)
+        self.assertEqual(generate.call_count, 2)
 
     async def test_shared_subject_in_title_description_or_highlight_prevents_navigation(self):
         from apps.backend.services.tour_navigation import prepare_navigation
@@ -135,12 +138,15 @@ class TourNavigationTests(unittest.IsolatedAsyncioTestCase):
                     "decision": "suggest",
                     "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}],
                 }
+                quote = current.highlights[0] if field == "highlights" else getattr(current, field)
+                generate = self.generator(result, placement="here", quote=quote)
                 effective, offer = await prepare_navigation(
-                    request, context, Mock(return_value=json.dumps(result)),
+                    request, context, generate,
                     lambda: SimpleNamespace(truncated=False),
                 )
                 self.assertIsNone(offer)
                 self.assertIs(effective, request)
+                self.assertEqual(generate.call_count, 2)
 
     async def test_shared_area_name_does_not_block_a_different_scene_subject(self):
         # Both scenes mention the area, but only the destination describes the bia.
@@ -235,6 +241,108 @@ class TourNavigationTests(unittest.IsolatedAsyncioTestCase):
                                                     lambda: SimpleNamespace(truncated=False))
                 self.assertIsNone(offer)
 
+    async def test_verification_failure_or_truncation_preserves_answer_path(self):
+        from apps.backend.services.tour_navigation import prepare_navigation
+        request = self.request()
+        plan = {"question": request.message, "current_scene_matches": False, "decision": "suggest",
+                "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}]}
+        for raw, truncated in (("not json", False), ("{}", False),
+                               (RuntimeError("model unavailable"), False), ("{}", True)):
+            with self.subTest(raw=raw, truncated=truncated):
+                generate = Mock(side_effect=[json.dumps(plan), raw])
+                details = Mock(side_effect=[SimpleNamespace(truncated=False),
+                                            SimpleNamespace(truncated=truncated)])
+                effective, offer = await prepare_navigation(request, self.context(), generate, details)
+                self.assertIsNone(offer)
+                self.assertIs(effective, request)
+                self.assertEqual(generate.call_count, 2)
+
+    async def test_missing_current_scene_and_invalid_ids_do_not_force_navigation(self):
+        from apps.backend.services.tour_navigation import prepare_navigation
+        context = self.context()
+        context.navigation_scenes = context.navigation_scenes[1:]
+        request = self.request()
+        plan = {"question": request.message, "current_scene_matches": False, "decision": "suggest",
+                "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}]}
+        generate = self.generator(plan)
+        _, offer = await prepare_navigation(request, context, generate, lambda: SimpleNamespace(truncated=False))
+        self.assertIsNone(offer)
+        self.assertEqual(generate.call_count, 1)
+        generate = Mock(side_effect=[json.dumps(plan), json.dumps({
+            "placement": "elsewhere", "current_quote": "",
+            "destination_quotes": [{"scene_id": 999, "quote": "Bia Khiêm Cung Ký"}],
+        })])
+        _, offer = await prepare_navigation(request, self.context(), generate,
+                                            lambda: SimpleNamespace(truncated=False))
+        self.assertIsNone(offer)
+
+    async def test_navigation_fallback_reaches_normal_answering_with_original_request(self):
+        from apps.backend.services.tour_chat import _answer_in_area
+
+        for question, placement in (
+            ("Tư vấn lịch trình cho nhóm 4 người", "uncertain"),
+            ("Tấm bia tự thuật của vua là gì?", "here"),
+            ("Bia Khiêm Cung Ký có ý nghĩa gì?", "uncertain"),
+        ):
+            with self.subTest(question=question, placement=placement):
+                context = self.context()
+                context.navigation_scenes[0].scene_title = "Khiêm Cung Ký – Lời tự thuật của nhà vua"
+                request = self.request(question)
+                plan = {"question": request.message, "current_scene_matches": False, "decision": "suggest",
+                        "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}]}
+                generate = self.generator(plan, placement=placement, quote=context.navigation_scenes[0].scene_title)
+                response = {"answer": "Nội dung trả lời bình thường", "answer_type": "answered"}
+                companion = AsyncMock(return_value=response)
+                with patch("apps.backend.services.tour_chat.chat_requires_sources", return_value=False), \
+                        patch("apps.backend.services.tour_chat.answer_as_companion", companion):
+                    result = await _answer_in_area(request, Mock(), generate,
+                                                  lambda: SimpleNamespace(truncated=False), reply_context=context)
+                self.assertIs(result, response)
+                self.assertIs(companion.call_args.args[0], request)
+                companion.assert_awaited_once()
+
+    async def test_verified_destination_returns_invitation_before_answering(self):
+        from apps.backend.services.tour_chat import _answer_in_area
+
+        request = self.request()
+        plan = {"question": request.message, "current_scene_matches": False, "decision": "suggest",
+                "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}]}
+        companion = AsyncMock()
+        with patch("apps.backend.services.tour_chat.answer_as_companion", companion):
+            result = await _answer_in_area(request, Mock(), self.generator(plan),
+                                          lambda: SimpleNamespace(truncated=False), reply_context=self.context())
+        self.assertEqual(result["answer_type"], "suggestion")
+        self.assertEqual(result["scene_navigation"]["destinations"][0]["scene_id"], 42)
+        companion.assert_not_awaited()
+
+    async def test_polite_prefix_does_not_hide_a_specific_subject(self):
+        for question in ("Cảm ơn, bia Khiêm Cung Ký là gì?", "Xin chào, bia Khiêm Cung Ký có ý nghĩa gì?"):
+            with self.subTest(question=question):
+                request = self.request(question)
+                _, offer = await self.plan(request, {
+                    "question": request.message, "decision": "suggest",
+                    "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}],
+                })
+                self.assertIsNotNone(offer)
+
+    async def test_verification_keeps_dialogue_and_pending_question_for_pronouns(self):
+        from apps.backend.services.tour_navigation import prepare_navigation
+        request = self.request("Nó có ý nghĩa gì?", action="reply", question="Bia Khiêm Cung Ký là gì?")
+        request = ChatRequest.model_validate({
+            **request.model_dump(),
+            "conversation_context": [{"role": "user", "content": "Tôi muốn tìm hiểu bia Khiêm Cung Ký"}],
+        })
+        generate = self.generator({
+            "question": "Bia Khiêm Cung Ký có ý nghĩa gì?", "current_scene_matches": False,
+            "decision": "suggest", "destinations": [{"scene_id": 42, "match": "Bia Khiêm Cung Ký"}],
+        })
+        _, offer = await prepare_navigation(request, self.context(), generate,
+                                            lambda: SimpleNamespace(truncated=False))
+        self.assertIsNotNone(offer)
+        verification = json.loads(generate.call_args_list[1].kwargs["question"])
+        self.assertEqual(verification.get("dialogue"), [item.model_dump() for item in request.conversation_context])
+        self.assertEqual(verification.get("pending_question"), request.scene_navigation.question)
+
     async def test_refusal_answers_pending_question_but_new_question_replaces_it(self):
         original = "Bia Khiêm Cung Ký có ý nghĩa gì?"
         request = self.request("Không chuyển, cứ giải thích ở đây", action="reply", question=original)
@@ -282,7 +390,7 @@ class TourNavigationTests(unittest.IsolatedAsyncioTestCase):
         request = self.request()
         for raw, truncated in (("not json", False), ("{}", False), ("{}", True)):
             effective, offer = await prepare_navigation(
-                request, self.context(), Mock(return_value=raw), lambda: SimpleNamespace(truncated=truncated),
+                request, self.context(), Mock(return_value=raw), lambda flag=truncated: SimpleNamespace(truncated=flag),
             )
             self.assertIs(effective, request)
             self.assertIsNone(offer)
