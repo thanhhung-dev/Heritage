@@ -174,7 +174,7 @@ export default function AudioTranscriptPage() {
             disabled={saving || audioBusy || loading || !bundle}
             onClick={() => void handleSave()}
           >
-            {saving ? 'Đang lưu…' : 'Lưu Audio & Cues'}
+            {saving ? 'Đang lưu…' : 'Lưu thuyết minh & phụ đề'}
           </button>
         </div>
       </header>
@@ -187,7 +187,7 @@ export default function AudioTranscriptPage() {
         </div>
       )}
 
-      {loading || !bundle || !selectedSceneId ? (
+      {loading || !bundle || !selectedSceneId || !activeHeritage ? (
         <div className={styles['panel-workspace']}>
           <div className={styles['card']}>
             {loading ? 'Đang tải danh sách di sản và thuyết minh từ API…' : 'Chọn một phân cảnh để biên tập Audio & Phụ đề VTT.'}
@@ -197,6 +197,7 @@ export default function AudioTranscriptPage() {
         <AudioPanel
           sceneId={selectedSceneId}
           heritageId={selectedHeritageId}
+          heritage={activeHeritage}
           tracks={bundle.audioTracks}
           voices={audioState?.voices}
           onBusyChange={setAudioBusy}

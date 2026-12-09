@@ -358,7 +358,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
       : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
-        : <AudioPanel sceneId={sceneId} heritageId={heritage.id} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
+        : <AudioPanel sceneId={sceneId} heritageId={heritage.id} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />
