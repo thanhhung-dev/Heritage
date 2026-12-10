@@ -24,8 +24,9 @@ class SceneConfigApiTests(unittest.TestCase):
         self.scene = self.create_scene()
         self.foreign = self.create_scene(heritage=2)
         self.config_url = f'/api/admin/scenes/{self.scene["id"]}/3d-config'
-        self.sql("INSERT INTO model_asset(id,scene_id,file_url,format,lod_level) VALUES "
-                 "(1,:scene,'models/camera.glb','glb',0),(2,:foreign,'models/foreign.glb','glb',0)",
+        self.sql("INSERT INTO model_asset(id,heritage_id,file_url,format,lod_level) VALUES "
+                 "(1,1,'models/camera.glb','glb',0),(2,2,'models/foreign.glb','glb',0)")
+        self.sql("INSERT INTO scene_model_asset(scene_id,model_asset_id) VALUES (:scene,1),(:foreign,2)",
                  {"scene": self.scene["id"], "foreign": self.foreign["id"]})
         self.sql("INSERT INTO sky_preset(id,name,turbidity,elevation) VALUES(1,'Day',2,45)")
 
@@ -55,7 +56,7 @@ class SceneConfigApiTests(unittest.TestCase):
             response = self.client.put(self.config_url, json=data)
             self.assertEqual(response.status_code, 422, response.text)
         self.assertIsNone(self.client.get(self.config_url).json()["camera"]["path_url"])
-        self.assertEqual(self.sql("SELECT scene_id FROM model_asset WHERE id=2")[0][0], self.foreign["id"])
+        self.assertEqual(self.sql("SELECT scene_id FROM scene_model_asset WHERE model_asset_id=2")[0][0], self.foreign["id"])
 
     def test_r2_url_round_trip_and_disallowed_host_write_is_rolled_back(self):
         configure_asset_policy("https://cdn.example", ("cdn.example",))

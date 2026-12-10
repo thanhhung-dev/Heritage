@@ -133,7 +133,8 @@ class Sprint4ApplicationPostgresTests(unittest.IsolatedAsyncioTestCase):
         first, second = [response.json()["id"] for response in created]
         config = f"/api/admin/scenes/{first}/3d-config"
         async with self.engine.begin() as conn:
-            await conn.execute(text("INSERT INTO model_asset(scene_id,file_url) VALUES(:id,'models/camera.glb')"), {"id": first})
+            await conn.execute(text("INSERT INTO model_asset(id,heritage_id,file_url) VALUES(1,1,'models/camera.glb')"))
+            await conn.execute(text("INSERT INTO scene_model_asset(scene_id,model_asset_id) VALUES(:id,1)"), {"id": first})
             await conn.execute(text("INSERT INTO interactive(scene_id,mode) VALUES(:id,'orbit')"), {"id": first})
             await conn.execute(text("INSERT INTO interactive_highlight(interactive_id,popup_text) VALUES(1,'Child')"))
         body = {"camera": {"start_position": [1, 2, 3], "start_target": {"x": 0, "y": 0, "z": 0},
@@ -165,5 +166,5 @@ class Sprint4ApplicationPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.delete(base + f"/{first}").status_code, 204)
         self.assertEqual(self.client.get(config).status_code, 404)
         async with self.factory() as db:
-            for table in ("model_asset", "interactive", "interactive_highlight"):
+            for table in ("scene_model_asset", "interactive", "interactive_highlight"):
                 self.assertEqual(await db.scalar(text(f"SELECT count(*) FROM {table}")), 0)

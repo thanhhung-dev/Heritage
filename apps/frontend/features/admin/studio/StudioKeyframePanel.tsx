@@ -4,22 +4,31 @@ import { toKeyframeMotion, updateStudioKeyframe } from './studio-keyframes';
 import StudioNumberField from './StudioNumberField';
 import styles from './studio.module.css';
 
-export default function StudioKeyframePanel({ camera, onChange, onCapture, onSelect, activeId, ready, hasPath }: {
+export default function StudioKeyframePanel({ camera, onChange, onCapture, onSelect, activeId, ready, hasPath, hasAudio = true, audioDuration = 0, onOpenAudio }: {
   camera: StudioCameraConfig; onChange: (camera: StudioCameraConfig) => void;
   onCapture: (id?: string) => void; onSelect: (frame: CameraKeyframe) => void; activeId?: string;
-  ready: boolean; hasPath: boolean;
+  ready: boolean; hasPath: boolean; hasAudio?: boolean; audioDuration?: number; onOpenAudio?: () => void;
 }) {
+  const locked = !hasAudio;
   return <aside className={styles['inspector']} aria-label="Keyframe editor">
     <div className={styles['inspector-head']}><h2 className={styles['inspector-title']}>Camera Path · Keyframes</h2></div>
+    {locked && <div className={styles['warn-banner']} role="status">
+      Cần có Audio thuyết minh cho phân cảnh trước khi cấu hình Camera.
+      {onOpenAudio && <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} onClick={onOpenAudio}>Mở Audio &amp; Transcript</button>}
+    </div>}
     <section className={styles['section-box']}>
-      <label className={styles['field']}>Motion mode<select aria-label="Camera motion mode" className={styles['select']} value={camera.mode}
+      <label className={styles['field']}>Motion mode<select aria-label="Camera motion mode" className={styles['select']} value={camera.mode} disabled={locked}
         onChange={event => onChange(event.target.value === 'keyframes' ? toKeyframeMotion(camera) : { ...camera, mode: event.target.value as StudioCameraConfig['mode'] })}>
         <option value="ab">Camera A → B</option><option value="keyframes">Multi-keyframe Path</option><option value="path" disabled={!hasPath}>GLB camera path{!hasPath ? ' · Not assigned' : ''}</option>
       </select></label>
-      {camera.mode !== 'path' ? <StudioNumberField label="Keyframe duration (sec)" min={0.1} max={86400} value={camera.duration_sec} onChange={duration_sec => onChange({ ...camera, duration_sec })} />
+      {camera.mode !== 'path' ? <>
+        <StudioNumberField label="Keyframe duration (sec)" min={0.1} max={86400} value={camera.duration_sec} onChange={duration_sec => onChange({ ...camera, duration_sec })} />
+        {audioDuration > 0 && <button type="button" className={styles['btn']} disabled={locked}
+          onClick={() => onChange({ ...camera, duration_sec: Math.round(audioDuration * 10) / 10 })}>Sync to audio ({audioDuration.toFixed(1)}s)</button>}
+      </>
         : <p className={styles['editor-note']}>GLB keeps its native animation duration. The timeline displays the actual duration after loading; longer narration holds at the final pose.</p>}
-      <label className={styles['check-field']}><input type="checkbox" checked={camera.loop} disabled={camera.mode === 'path'} onChange={event => onChange({ ...camera, loop: event.target.checked })} />Loop preview</label>
-      {camera.mode === 'keyframes' && <button type="button" className={styles['capture-btn']} disabled={!ready || camera.keyframes.length >= 1000} onClick={() => onCapture()}>+ Add keyframe from viewport</button>}
+      <label className={styles['check-field']}><input type="checkbox" checked={camera.loop} disabled={locked || camera.mode === 'path'} onChange={event => onChange({ ...camera, loop: event.target.checked })} />Loop preview</label>
+      {camera.mode === 'keyframes' && <button type="button" className={styles['capture-btn']} disabled={locked || !ready || camera.keyframes.length >= 1000} onClick={() => onCapture()}>+ Add keyframe from viewport</button>}
       <p className={styles['editor-note']}>Navigate around the model and capture keyframes. Timestamps are in seconds; easing applies between this keyframe and the next.</p>
     </section>
     {camera.mode === 'keyframes' && camera.keyframes.map((frame, index) => <section key={frame.id} className={styles['keyframe-item']} data-active={frame.id === activeId}>

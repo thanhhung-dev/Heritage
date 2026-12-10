@@ -113,8 +113,9 @@ class Scene(Base):
 
     model_assets: Mapped[list["ModelAsset"]] = relationship(
         "ModelAsset",
-        back_populates="scene",
-        cascade="all, delete-orphan",
+        secondary="scene_model_asset",
+        back_populates="scenes",
+        order_by="ModelAsset.lod_level, ModelAsset.id",
     )
 
     voice_clips: Mapped[list["VoiceClip"]] = relationship(

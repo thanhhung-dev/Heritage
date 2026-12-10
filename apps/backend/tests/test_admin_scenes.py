@@ -34,9 +34,12 @@ class SceneApiTests(unittest.TestCase):
                     "cam_start_target JSON, cam_zoom_pos JSON, cam_zoom_target JSON, camera_path_url TEXT, "
                     "instant_move BOOLEAN NOT NULL DEFAULT 0, use_interior_model BOOLEAN NOT NULL DEFAULT 0, use_ambient_audio_alt BOOLEAN NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
                     "UNIQUE(heritage_id,sequence))",
-                    "CREATE TABLE model_asset(id INTEGER PRIMARY KEY, scene_id INTEGER NOT NULL REFERENCES scene(id) "
-                    "ON DELETE CASCADE, file_url TEXT, format TEXT DEFAULT 'glb', lod_level INTEGER DEFAULT 0, "
+                    "CREATE TABLE model_asset(id INTEGER PRIMARY KEY, heritage_id INTEGER REFERENCES heritage(id) "
+                    "ON DELETE SET NULL, file_url TEXT, format TEXT DEFAULT 'glb', lod_level INTEGER DEFAULT 0, "
                     "compression TEXT, file_size_bytes INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+                    "CREATE TABLE scene_model_asset(scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE, "
+                    "model_asset_id INTEGER NOT NULL REFERENCES model_asset(id) ON DELETE CASCADE, "
+                    "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scene_id, model_asset_id))",
                     "INSERT INTO heritage VALUES (1),(2)",
                 ):
                     await conn.execute(text(ddl))
@@ -68,10 +71,11 @@ class SceneApiTests(unittest.TestCase):
         updated = self.client.patch(url, json={"title": "Updated", "description": None})
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()["title"], "Updated")
-        self.sql("INSERT INTO model_asset(id,scene_id,file_url) VALUES(1,:scene,'models/history.glb')",
-                 {"scene": scene["id"]})
+        self.sql("INSERT INTO model_asset(id,heritage_id,file_url) VALUES(1,1,'models/history.glb')")
+        self.sql("INSERT INTO scene_model_asset(scene_id,model_asset_id) VALUES(:scene,1)", {"scene": scene["id"]})
         self.assertEqual(self.client.delete(url).status_code, 204)
-        self.assertEqual(self.sql("SELECT id FROM model_asset"), [])
+        self.assertEqual(self.sql("SELECT scene_id FROM scene_model_asset"), [])
+        self.assertEqual(self.sql("SELECT id FROM model_asset"), [(1,)])
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.post(self.url(999), json={"title": "Missing"}).status_code, 404)
 

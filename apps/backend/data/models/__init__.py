@@ -21,7 +21,7 @@ from apps.backend.data.models.heritage import Heritage  # noqa: F401
 from apps.backend.data.models.language import Language  # noqa: F401
 from apps.backend.data.models.sky_preset import SkyPreset  # noqa: F401
 from apps.backend.data.models.scene import Scene  # noqa: F401
-from apps.backend.data.models.model_asset import ModelAsset  # noqa: F401
+from apps.backend.data.models.model_asset import ModelAsset, SceneModelAsset  # noqa: F401
 from apps.backend.data.models.voice import Voice  # noqa: F401
 from apps.backend.data.models.voice_clip import VoiceClip  # noqa: F401
 from apps.backend.data.models.heritage_voice import HeritageVoice  # noqa: F401
@@ -47,7 +47,7 @@ __all__ = [
     # heritage
     "Heritage", "Language",
     # scene graph
-    "SkyPreset", "Scene", "ModelAsset",
+    "SkyPreset", "Scene", "ModelAsset", "SceneModelAsset",
     "Voice", "VoiceClip", "HeritageVoice",
     "MediaItem",
     "Interactive", "InteractiveHighlight", "InteractiveHighlightPassage", "SceneHighlight",

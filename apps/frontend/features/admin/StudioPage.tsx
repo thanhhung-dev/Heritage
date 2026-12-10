@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { listTourScenes, loadStudioSceneBundle, saveStudioSceneBundle,
+import { listTourScenes, loadStudioSceneBundle, saveSceneAudioOnly, saveStudioSceneBundle,
   type HeritageAdminItem, type StudioSceneBundle, type TourSceneItem } from './content-adapter';
 import AudioPanel from './AudioPanel';
 import HotspotPanel from './HotspotPanel';
@@ -20,7 +20,7 @@ import styles from './studio/studio.module.css';
 import StudioNarrativePanel from './studio/StudioNarrativePanel';
 import StudioKeyframePanel from './studio/StudioKeyframePanel';
 import { appendStudioKeyframe, captureStudioKeyframe } from './studio/studio-keyframes';
-import StudioModelPicker from './studio/StudioModelPicker';
+import StudioModelPicker, { type StudioPickerTarget } from './studio/StudioModelPicker';
 import { studioClient } from './heritages/studio-client';
 import StudioStoryboardPanel from './studio/StudioStoryboardPanel';
 import StudioShotDialog from './studio/StudioShotDialog';
@@ -73,10 +73,11 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [activeKeyframe, setActiveKeyframe] = useState<string>();
   const [selectedHotspotId, setSelectedHotspotId] = useState<number>();
   const [modelOpen, setModelOpen] = useState(false);
-  const [modelPurpose, setModelPurpose] = useState<StudioModelPurpose>('world');
+  const [modelPurpose, setModelPurpose] = useState<StudioPickerTarget>('exterior');
   const [pendingUpload, setPendingUpload] = useState<{ id: string; name: string; purpose: StudioModelPurpose }>();
   const [shotOpen, setShotOpen] = useState(false);
   const [modelReady, setModelReady] = useState(false);
+  const [audioDuration, setAudioDuration] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
   const savedDraft = useRef<StudioDraftState | null>(null);
   const history = useRef(new StudioHistory<StudioDraftState>());
@@ -85,6 +86,12 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const uploader = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const busy = saving || assetBusy || audioBusy;
+  const switchScene = (nextId: number) => {
+    if (nextId === sceneId) return;
+    if (!dirty || window.confirm('Switch scene and discard unsaved changes?')) {
+      router.push(`/admin/studio/${nextId}?tab=${activeModule}`);
+    }
+  };
   const shortcutActions = useRef({ save: () => {}, undo: () => {}, redo: () => {}, capture: () => {} });
   shortcutActions.current = {
     save: () => { if (dirty && !busy && !conflict && !modelOpen && !shotOpen) void save(); },
@@ -124,9 +131,9 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       setSelectedHotspotId(loaded.bundle.hotspots[0]?.id);
       savedBundle.current = structuredClone(loaded.bundle);
       savedDraft.current = structuredClone({ bundle: loaded.bundle, scene: loaded.scene }); history.current.reset(); refreshHistory(value => value + 1);
-      setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setLoading(false);
+      setDirty(false); setConflict(false); setMessage(''); setSaveError(false); setAudioDuration(0); setLoading(false);
       // Navigation metadata must never block the model/editor already loaded above.
-      void listTourScenes(loaded.heritage.id).then(scenes => {
+      void listTourScenes(loaded.heritage.id, undefined, { includeOverview: true }).then(scenes => {
         if (active) setSiblings(scenes.items.some(item => item.id === sceneId) ? scenes.items : [loaded.scene, ...scenes.items]);
       }).catch(() => { if (active) setSceneListError('Could not load other scenes. You can still edit the current scene.'); });
     })().catch(error => {
@@ -176,6 +183,27 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       setActiveKeyframe(id ?? camera.keyframes.at(-1)?.id); update({ camera });
     } catch (error) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to capture camera pose.'); }
   }
+  async function saveAudioOnly() {
+    if (!bundle || saving || assetBusy || audioBusy) return;
+    setSaving(true); setSaveError(false); setMessage('Saving audio…');
+    try {
+      await saveSceneAudioOnly(sceneId, bundle);
+      if (mounted.current) {
+        setDirty(false);
+        setMessage('Audio saved.');
+        setLoadVersion(value => value + 1);
+      }
+    } catch (error) {
+      if (mounted.current) {
+        if (error instanceof AdminApiError && error.status === 409) setConflict(true);
+        setSaveError(true);
+        setMessage(error instanceof Error ? error.message : 'Unable to save audio.');
+      }
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  }
+
   async function save() {
     if (!bundle || !scene || busy || conflict) return;
     const issues = studioDraftIssues(bundle, scene.camera_path_url);
@@ -253,6 +281,13 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to switch model source.'); } }
     finally { if (mounted.current) setAssetBusy(false); }
   }
+  async function detachModel(modelId: number) {
+    if (busy || dirty) return;
+    setAssetBusy(true); setSaveError(false);
+    try { await studioClient.detachLibraryModel(modelId, sceneId); if (mounted.current) setLoadVersion(value => value + 1); }
+    catch (error) { if (mounted.current) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to detach model from scene.'); } }
+    finally { if (mounted.current) setAssetBusy(false); }
+  }
   async function reorderStory(item: StudioStoryScene, direction: -1 | 1, board: StudioStoryboard) {
     if (busy || dirty) throw Error('Save the scene before reordering story scenes.');
     const order = moveStudioStoryScene(board, item.id, direction);
@@ -288,27 +323,36 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     {message && <div role={saveError ? 'alert' : 'status'} className={`${styles['studio-message']} ${saveError ? styles['studio-message-error'] : ''}`}>{message}
       {conflict && <button type="button" className={styles['btn']} onClick={reload}>Reload data</button>}</div>}
     {cameraIssues.length > 0 && <div className={styles['publication-note']} role="status">Cannot save yet: {cameraIssues[0]}</div>}
-    <nav className={styles['module-tabs']} aria-label="3D Studio tools"><div className={styles['tab-strip']}>{modules.map(item => <button key={item.id} type="button"
-      className={`${styles['tab-btn']} ${activeModule === item.id ? styles['tab-btn-active'] : ''}`} aria-pressed={activeModule === item.id} disabled={busy}
-      onClick={() => { viewport.current?.stop(); setActiveModule(item.id); }}>{item.label}</button>)}</div></nav>
+    <nav className={styles['module-tabs']} aria-label="3D Studio tools" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+      <div className={styles['tab-strip']}>{modules.map(item => <button key={item.id} type="button"
+        className={`${styles['tab-btn']} ${activeModule === item.id ? styles['tab-btn-active'] : ''}`} aria-pressed={activeModule === item.id} disabled={busy}
+        onClick={() => { viewport.current?.stop(); setActiveModule(item.id); }}>{item.label}</button>)}</div>
+      {siblings.length > 0 && (
+        <select aria-label="Switch scene in studio" className={styles['scene-switcher']} value={sceneId} disabled={busy}
+          style={{ width: 'auto', minWidth: 200 }}
+          onChange={event => switchScene(Number(event.target.value))}>
+          {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}
+        </select>
+      )}
+    </nav>
     {editing3D ? <div className={styles['studio-body']}>
       <aside className={styles['asset-tree']} aria-label="Scenes and assets">
         <div className={styles['tree-heading']}><span>SCENES</span><span>{siblings.length}</span></div>
         <select aria-label="Switch scene" className={styles['scene-switcher']} value={sceneId} disabled={busy}
-          onChange={event => { if (!dirty || window.confirm('Switch scene and discard unsaved changes?')) router.push(`/admin/studio/${event.target.value}`); }}>
+          onChange={event => switchScene(Number(event.target.value))}>
           {siblings.map(item => <option key={item.id} value={item.id}>{item.sequence < 0 ? 'OV' : String(item.sequence + 1).padStart(2, '0')} · {item.title}</option>)}</select>
         {sceneListError && <p className={styles['editor-note']} role="status">{sceneListError}</p>}
         <StudioStoryboardPanel sceneId={sceneId} revision={bundle.studio_signature} busy={busy} dirty={dirty}
           onAdd={() => setShotOpen(true)}
           onOrder={reorderStory}
-          onOpen={id => { if (id !== sceneId && (!dirty || window.confirm('Switch scene and discard unsaved changes?'))) router.push(`/admin/studio/${id}`); }} />
+          onOpen={switchScene} />
         <StudioAssetsPanel models={bundle.models} exterior={heritage.exterior_model_url} interior={heritage.interior_model_url} pathUrl={scene.camera_path_url}
           busy={busy} dirty={dirty} pendingUpload={pendingUpload?.name} onBrowse={purpose => { setModelPurpose(purpose); setModelOpen(true); }}
-          onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onRetry={() => void retryUpload()}
+          onUpload={(file, purpose) => void uploadModel(file, purpose)} onInherit={() => void inheritModel()} onDetachModel={modelId => void detachModel(modelId)} onRetry={() => void retryUpload()}
           onDismissUpload={() => { setPendingUpload(undefined); setMessage('Uploaded file is kept on R2. You can select it later from the asset browser.'); setSaveError(false); }}
           onRemovePath={() => { setScene({ ...scene, camera_path_url:null }); update({ camera:{ ...bundle.camera, mode:'ab' } }); }} />
         <StudioPreflightPanel sceneId={sceneId} revision={bundle.studio_signature} dirty={dirty} onOpen={field => {
-          if (field === 'model') { if (!busy && !dirty) { setModelPurpose('world'); setModelOpen(true); } }
+          if (field === 'model') { if (!busy && !dirty) { setModelPurpose(heritage.exterior_model_url ? 'world' : 'exterior'); setModelOpen(true); } }
           else setActiveModule(field === 'camera' ? (bundle.camera.mode === 'ab' ? 'camera_ab' : 'camera_path') : field);
         }} />
         <p className={styles['editor-note']}>Orbit camera → capture pose → preview → save.<br />Ctrl/⌘ S: save · Ctrl/⌘ Z: undo · K: capture selected pose.</p>
@@ -322,7 +366,14 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         onMoveHotspot={(id, pin_pos) => update({ hotspots: bundle.hotspots.map(h => (h.id === id ? { ...h, pin_pos } : h)) })}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
-        onSetupModel={() => { if (!dirty && !busy) { setModelPurpose('world'); setModelOpen(true); } else { setSaveError(true); setMessage('Save changes before assigning a model.'); } }}
+        onAudioDuration={seconds => {
+          setAudioDuration(seconds);
+          const rounded = Math.round(seconds * 10) / 10;
+          if (bundle && rounded > 0 && bundle.camera.duration_sec === 12 && Math.abs(rounded - 12) > 0.1) {
+            update({ camera: { ...bundle.camera, duration_sec: rounded } });
+          }
+        }}
+        onSetupModel={() => { if (!dirty && !busy) { setModelPurpose(heritage.exterior_model_url ? 'world' : 'exterior'); setModelOpen(true); } else { setSaveError(true); setMessage('Save changes before assigning a model.'); } }}
         onCapture={(target, pose) => { setEndpoint(target); update({ camera: captureStudioPose(bundle.camera, target, pose) }); }} />
       <fieldset className={styles['inspector-wrapper']} disabled={busy}>
         {activeModule === 'story' && bundle.narrative ? <StudioNarrativePanel value={bundle.narrative} onChange={narrative => update({ narrative })}
@@ -331,9 +382,11 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
           hasInterior={Boolean(heritage.interior_model_url)} hasSceneModel={Boolean(bundle.models?.some(model => model.format === 'glb' && model.file_url !== scene.camera_path_url))} />
           : activeModule === 'camera_ab' ? <StudioCameraPanel camera={bundle.camera} activeEndpoint={endpoint} ready={modelReady}
           instantMove={scene.instant_move} onInstantMove={instant_move => { setScene({ ...scene, instant_move }); update({}); }}
+          hasAudio={Boolean(narration)} audioDuration={audioDuration} onOpenAudio={() => setActiveModule('audio')}
           onSelect={target => { setEndpoint(target); viewport.current?.show(target); }} onCapture={target => viewport.current?.capture(target)} onChange={camera => update({ camera })} />
           : activeModule === 'camera_path' ? <StudioKeyframePanel camera={bundle.camera} onChange={camera => update({ camera })} ready={modelReady}
-            hasPath={Boolean(scene.camera_path_url)} activeId={activeKeyframe} onCapture={captureKeyframe}
+            hasPath={Boolean(scene.camera_path_url)} hasAudio={Boolean(narration)} audioDuration={audioDuration} onOpenAudio={() => setActiveModule('audio')}
+            activeId={activeKeyframe} onCapture={captureKeyframe}
             onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
           : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
           : activeModule === 'hotspots' ? <HotspotPanel inspectorMode sceneId={sceneId} hotspots={bundle.hotspots}
@@ -358,9 +411,9 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
       : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
-        : <AudioPanel sceneId={sceneId} heritageId={heritage.id} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} />
+        : <AudioPanel sceneId={sceneId} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} onSaveAudio={() => void saveAudioOnly()} savingAudio={saving} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
-    <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
+    <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} heritageId={heritage.id} heritageUpdatedAt={heritage.updated_at} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />
     {bundle.narrative && <StudioShotDialog sceneId={sceneId} signature={bundle.studio_signature ?? ''} source={bundle.narrative} open={shotOpen} close={() => setShotOpen(false)}
       onBusyChange={setAssetBusy} created={id => router.push(`/admin/studio/${id}`)} />}

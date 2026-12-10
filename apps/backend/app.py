@@ -18,6 +18,7 @@ from apps.backend.api.admin.reviews import router as admin_reviews_router, workf
 from apps.backend.api.admin.heritages import router as admin_heritages_router
 from apps.backend.api.admin.heritages import catalog_router as admin_catalog_router
 from apps.backend.api.admin.assets import router as admin_assets_router
+from apps.backend.api.admin.model_assets import router as admin_model_assets_router
 from apps.backend.api.admin.audio import router as admin_audio_router
 from apps.backend.api.admin.dashboard import router as admin_dashboard_router
 from apps.backend.api.admin.studio import router as admin_studio_router, content_router as admin_content_router
@@ -120,6 +121,7 @@ app.include_router(admin_workflow_router)
 app.include_router(admin_heritages_router)
 app.include_router(admin_catalog_router)
 app.include_router(admin_assets_router)
+app.include_router(admin_model_assets_router)
 app.include_router(admin_audio_router)
 app.include_router(admin_dashboard_router)
 app.include_router(admin_studio_router)

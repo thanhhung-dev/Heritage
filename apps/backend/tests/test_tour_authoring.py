@@ -165,7 +165,8 @@ class TourAuthoringTests(fixtures.StudioTests):
         self.assertIn('TourWorkspace', spec['components']['schemas'])
 
     def test_path_only_scene_import_preserves_path_and_null_poses(self):
-        self.sql("INSERT INTO model_asset(id,scene_id,file_url,format,lod_level) VALUES (1,1,'models/path.glb','glb',0)")
+        self.sql("INSERT INTO model_asset(id,heritage_id,file_url,format,lod_level) VALUES (1,1,'models/path.glb','glb',0)")
+        self.sql("INSERT INTO scene_model_asset(scene_id,model_asset_id) VALUES (1,1)")
         self.sql("UPDATE scene SET camera_path_url='models/path.glb' WHERE id=1")
         data = self.draft()
         data['draft'].update(useAB=False, start=None, end=None)

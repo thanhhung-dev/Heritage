@@ -32,12 +32,13 @@ interface Props {
   onCapture: (endpoint: CameraEndpoint, pose: EditorPose) => void;
   onReadyChange: (ready: boolean) => void;
   onSetupModel: () => void;
+  onAudioDuration?: (seconds: number) => void;
 }
 const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioViewport({ sceneId, modelUrl, sky:sourceSky, camera, pathUrl,
   environment, water, exploreArea, selectedKeyframeId, hotspotMode, hotspots, selectedHotspotId, onSelectHotspot, onMoveHotspot,
-  endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange, onSetupModel }, ref) {
+  endpoint, narrationUrl, busy, onEndpoint, onCapture, onReadyChange, onSetupModel, onAudioDuration }, ref) {
   const [modelError, setModelError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -62,8 +63,10 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const fittedPose = useRef<EditorPose | null>(null);
   const [viewMode, setViewMode] = useState<'orbit' | 'camera'>('orbit');
   const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode;
-  const duration = camera.mode === 'path' && pathDuration > 0 ? Math.max(pathDuration, audioDuration) : camera.duration_sec;
-  const sampleCamera = useMemo(() => createStudioCameraSampler({ ...camera, loop:false }), [camera]);
+  const duration = audioDuration > 0
+    ? Math.max(camera.mode === 'path' && pathDuration > 0 ? pathDuration : camera.duration_sec, audioDuration)
+    : camera.duration_sec;
+  const sampleCamera = useMemo(() => createStudioCameraSampler({ ...camera, duration_sec: duration, loop: false }), [camera, duration]);
   const issues = studioCameraIssues(camera, pathUrl);
   const canPreview = !!engine && !busy && !modelError && issues.length === 0 && (camera.mode !== 'path' || pathReady);
 
@@ -390,8 +393,8 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
       <p className={styles['timeline-feedback']} role="status" aria-live="polite">{issues[0] || environmentError || message || (audioError ? 'Audio failed to load; camera preview is still available.' : 'Live draft preview · Unsaved changes will not update the database')}</p>
     </div>
     <div className={styles['vp-statusbar']}><span>Drag: orbit · Right-drag: pan · Scroll: zoom</span><span role="status">{engine ? refining ? 'Model visible · Refining textures' : 'Model ready' : 'Waiting for model'}{camera.mode === 'path' && pathDuration > 0 ? ` · GLB path ${pathDuration.toFixed(2)}s` : ''}</span></div>
-    {narrationUrl && <audio ref={audio} src={narrationUrl} preload="metadata" onLoadedMetadata={event => {
-      const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setAudioDuration(value);
+    {narrationUrl && <audio ref={audio} src={narrationUrl} preload="auto" onLoadedMetadata={event => {
+      const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) { setAudioDuration(value); onAudioDuration?.(value); }
     }} onError={() => { stop(); setAudioError(true); }} />}
   </section>;
 });

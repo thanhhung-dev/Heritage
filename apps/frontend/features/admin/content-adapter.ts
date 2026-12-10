@@ -1,5 +1,5 @@
 import { studioClient } from './heritages/studio-client';
-import type { VoiceChoice } from './heritages/audio-client';
+import type { SceneAudio, VoiceChoice } from './heritages/audio-client';
 import { adminApi, jsonBody, queryString } from './api';
 import { heritageAdminClient } from './heritages/client';
 import type {
@@ -1097,10 +1097,15 @@ export async function publishHeritageItem(
 export async function listTourScenes(
   heritageId: number,
   heritageSlug?: string,
+  options?: { includeOverview?: boolean },
 ): Promise<{ items: TourSceneItem[]; source: DataSourceMode }> {
   const content = await adminApi<PublicHeritageContentOut>(`/heritages/${heritageId}/content`);
   const heritageHasModel = Boolean(content.heritage.exterior_model_url || content.heritage.interior_model_url || content.heritage.metaverse_model_url);
-  return { source: 'api', items: content.scenes.filter(scene => scene.sequence >= 0).map(scene =>
+  const scenes = [
+    ...(options?.includeOverview && content.overview ? [content.overview] : []),
+    ...content.scenes.filter(scene => scene.sequence >= 0),
+  ];
+  return { source: 'api', items: scenes.map(scene =>
     mapDetailToTourScene(heritageId,scene,scene,heritageHasModel)) };
 }
 
@@ -1154,28 +1159,51 @@ export async function loadStudioSceneBundle(
     narrative: { title: state.scene.title, description: state.scene.description ?? '', use_interior_model: state.scene.use_interior_model ?? false, use_ambient_audio_alt: state.scene.use_ambient_audio_alt ?? false } } };
 }
 
+function serializeAudioPayload(bundle: StudioSceneBundle) {
+  if (bundle.audio_read_error) throw new Error(bundle.audio_read_error);
+  if (!bundle.audio_signature) throw new Error('Reload the scene before saving audio.');
+  const stamp = (seconds: number) => {
+    const ms = Math.round(seconds * 1000);
+    return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;
+  };
+  return {
+    expected_signature: bundle.audio_signature,
+    tracks: bundle.audioTracks.map(track => ({
+      id: track.id > 0 ? track.id : null,
+      voice_id: track.voice_id,
+      audio_url: track.audio_url || null,
+      captions_url: track.captions_url || null,
+      bubble_text: track.bubble_text || null,
+      sort_order: track.sort_order,
+      vtt_content: ['WEBVTT', '', ...track.cues.flatMap((cue,index) => [String(index+1), `${stamp(cue.start_sec)} --> ${stamp(cue.end_sec)}`, cue.text_vi, ''])].join('\n'),
+    })),
+  };
+}
+
+export async function saveSceneAudioOnly(
+  sceneId: number,
+  bundle: StudioSceneBundle,
+): Promise<SceneAudio> {
+  return adminApi<SceneAudio>(`/scenes/${sceneId}/audio`, {
+    method: 'PUT',
+    ...jsonBody(serializeAudioPayload(bundle)),
+  });
+}
+
 export async function saveStudioSceneBundle(
   sceneId: number,
   bundle: StudioSceneBundle,
   options?: { instantMove?: boolean; cameraPathUrl?: string | null; skyPresetId?: number | null; includeAudio?: boolean },
 ): Promise<{ source: DataSourceMode; warning?: string; signature?: string }> {
   const includeAudio = options?.includeAudio !== false;
-  if (includeAudio && bundle.audio_read_error) throw new Error(bundle.audio_read_error);
-  if (!bundle.studio_signature || (includeAudio && !bundle.audio_signature)) throw new Error('Reload the scene before saving.');
-  const stamp = (seconds: number) => {
-    const ms = Math.round(seconds * 1000);
-    return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;
-  };
+  if (!bundle.studio_signature) throw new Error('Reload the scene before saving.');
+  const audio = includeAudio ? serializeAudioPayload(bundle) : undefined;
   const state = await studioClient.save(sceneId, { expected_signature: bundle.studio_signature,
     camera: bundle.camera, environment: bundle.environment, exploreArea: bundle.exploreArea, hotspots: bundle.hotspots,
     ...(bundle.water !== undefined ? { water: bundle.water } : {}),
     ...(bundle.narrative ? { narrative: { ...bundle.narrative, title: bundle.narrative.title.trim() } } : {}),
     camera_path_url: options?.cameraPathUrl ?? null, instant_move: options?.instantMove ?? false,
-    ...(includeAudio ? { audio: { expected_signature: bundle.audio_signature, tracks: bundle.audioTracks.map(track => ({
-      id: track.id > 0 ? track.id : null, voice_id: track.voice_id, audio_url: track.audio_url || null,
-      captions_url: track.captions_url || null, bubble_text: track.bubble_text || null, sort_order: track.sort_order,
-      vtt_content: ['WEBVTT', '', ...track.cues.flatMap((cue,index) => [String(index+1), `${stamp(cue.start_sec)} --> ${stamp(cue.end_sec)}`, cue.text_vi, ''])].join('\n'),
-    })) } } : {}),
+    ...(audio ? { audio } : {}),
   });
   return { source: 'api', signature: state.signature };
 }

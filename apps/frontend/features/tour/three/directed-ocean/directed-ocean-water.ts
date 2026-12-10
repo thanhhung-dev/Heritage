@@ -159,21 +159,25 @@ export function createDirectedOceanWater(
   foamTex.generateMipmaps = true;
   foamTex.needsUpdate = true;
 
-  // Directed Ocean default linear palette, optionally blended with config.color.
+  // Directed Ocean default linear palette, overridden by config.color when provided.
   const deepDefault = new THREE.Color(16 / 255, 58 / 255, 67 / 255).convertSRGBToLinear();
   const sheenDefault = new THREE.Color(134 / 255, 189 / 255, 184 / 255).convertSRGBToLinear();
-  const foamColor = new THREE.Color(226 / 255, 238 / 255, 232 / 255).convertSRGBToLinear();
+  const foamDefault = new THREE.Color(226 / 255, 238 / 255, 232 / 255).convertSRGBToLinear();
 
   const deepColor = deepDefault.clone();
   const sheenColor = sheenDefault.clone();
+  const foamColor = foamDefault.clone();
 
   function applyColor(hex?: string) {
     deepColor.copy(deepDefault);
     sheenColor.copy(sheenDefault);
+    foamColor.copy(foamDefault);
     if (hex) {
       const tint = new THREE.Color(hex);
-      deepColor.lerp(tint.clone().multiplyScalar(0.45), 0.35);
-      sheenColor.lerp(tint.clone().lerp(new THREE.Color(1, 1, 1), 0.35), 0.25);
+      const luma = 0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b;
+      deepColor.copy(tint).multiplyScalar(0.55);
+      sheenColor.copy(tint).lerp(new THREE.Color(1, 1, 1), 0.06 + 0.14 * luma);
+      foamColor.copy(foamDefault).lerp(tint, 0.55 * (1 - luma));
     }
   }
   applyColor(config.color);
