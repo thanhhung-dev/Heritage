@@ -112,13 +112,14 @@ export function createInteractiveHighlights(
   let hoveredId: number | null = null;
   let hoveredPoint: THREE.Vector3 | null = null;
   let selectedId: number | null = null;
+  let concealOnSelect = true;
 
   function getItem(id: number | null) {
     return items.find((item) => item.id === id) ?? null;
   }
 
   function refreshTargets() {
-    const panelOpen = selectedId !== null;
+    const panelOpen = concealOnSelect && selectedId !== null;
 
     markers.forEach((_, key) => {
       const baseScale = baseScales.get(key);
@@ -354,11 +355,19 @@ export function createInteractiveHighlights(
 
     pick(raycaster: THREE.Raycaster) {
       if (!group.visible) return;
-
       const hit = hitTest(raycaster);
-      if (hit) {
-        select(hit.object.userData.highlightId as number);
-      }
+      if (hit) select(hit.object.userData.highlightId as number);
+    },
+    authoringHit(raycaster: THREE.Raycaster) {
+      if (!group.visible) return null;
+      const hit = raycaster.intersectObjects([...markers.values()], false)[0];
+      const id = hit?.object.userData.highlightId as number | undefined;
+      if (id == null || !hit.object.parent) return null;
+      return { id, object: hit.object.parent };
+    },
+    setConcealOnSelect(conceal: boolean) {
+      concealOnSelect = conceal;
+      refreshTargets();
     },
 
     subscribe(listener: (item: HeritageInteractiveHighlight | null) => void) {

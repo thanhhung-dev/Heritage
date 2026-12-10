@@ -1,8 +1,14 @@
 """Context and evidence stay distinct throughout follow-up generation."""
+import ast
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from apps.backend.ai.answering.conversation import conversation_json_schema, conversation_messages
+from apps.backend.ai.answering.conversation import (
+    GROUNDED_CONVERSATION_SYSTEM,
+    conversation_json_schema,
+    conversation_messages,
+)
 
 
 class ChatContextRegressionTests(unittest.TestCase):
@@ -26,7 +32,7 @@ class ChatContextRegressionTests(unittest.TestCase):
                 prompt = conversation_messages("[Passage 42]\nTư liệu", question, dialogue=history)
                 self.assertEqual(prompt[1:3], history)
                 self.assertIn(question, prompt[-1]["content"])
-                self.assertIn("không dùng làm bằng chứng lịch sử", prompt[0]["content"])
+                self.assertIn("không phải bằng chứng lịch sử", prompt[-1]["content"])
 
     def test_recall_preserves_dialogue_but_does_not_turn_it_into_evidence(self):
         history = [{"role": "user", "content": "Tôi vừa hỏi về bia."}]
@@ -42,3 +48,24 @@ class ChatContextRegressionTests(unittest.TestCase):
         self.assertIn("Bi Đình", prompt[0]["content"])
         self.assertIn("không thay thế Passage", prompt[0]["content"])
         self.assertNotIn("scene_title", prompt[-1]["content"])
+
+    def test_grounded_prompt_matches_qlora_finetune_100_percent(self):
+        finetune_path = Path(__file__).resolve().parents[3] / "finetune_llm" / "finetune.py"
+        tree = ast.parse(finetune_path.read_text(encoding="utf-8"))
+        heritage_system = next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "HERITAGE_SYSTEM" for t in node.targets)
+        )
+        self.assertEqual(GROUNDED_CONVERSATION_SYSTEM, heritage_system)
+        context = "[Passage 1]\nLăng Tự Đức có Bi Đình."
+        question = "Lăng Tự Đức có gì?"
+        prompt = conversation_messages(context, question)
+        self.assertEqual(
+            prompt,
+            [
+                {"role": "system", "content": heritage_system},
+                {"role": "user", "content": f"Nguồn: {context}\n\nCâu hỏi: {question}"},
+            ],
+        )

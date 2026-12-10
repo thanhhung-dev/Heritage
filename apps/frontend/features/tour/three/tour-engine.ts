@@ -471,7 +471,58 @@ export function createTourEngine(
     }
     invalidate();
   };
-
+  let authoringMove: ((id: number, position: [number, number, number]) => void) | null = null;
+  let authoringDrag: { id: number; object: THREE.Object3D; plane: THREE.Plane; offset: THREE.Vector3 } | null = null;
+  const dragPoint = new THREE.Vector3();
+  const dragNormal = new THREE.Vector3();
+  const isGizmo = (object: THREE.Object3D) => {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      if ((current as THREE.Object3D & { isTransformControlsRoot?: boolean }).isTransformControlsRoot) return true;
+      current = current.parent;
+    }
+    return false;
+  };
+  const onAuthoringPointerDown = (event: PointerEvent) => {
+    if (!authoringMove || event.button !== 0 || event.isPrimary === false) return;
+    updateRaycaster(event);
+    const nearest = raycaster.intersectObjects(scene.children, true).find((hit) => hit.object.visible);
+    if (nearest && isGizmo(nearest.object)) return;
+    const marker = highlights.authoringHit(raycaster);
+    if (!marker) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    controls.enabled = false;
+    camera.getWorldDirection(dragNormal);
+    const origin = marker.object.getWorldPosition(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(dragNormal, origin);
+    const point = raycaster.ray.intersectPlane(plane, dragPoint) ?? origin;
+    authoringDrag = { id: marker.id, object: marker.object, plane, offset: origin.clone().sub(point) };
+    renderer.domElement.setPointerCapture(event.pointerId);
+  };
+  const finishAuthoringDrag = (event: PointerEvent) => {
+    const drag = authoringDrag;
+    if (!drag) return;
+    authoringDrag = null;
+    controls.enabled = true;
+    if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+    const position = drag.object.getWorldPosition(new THREE.Vector3());
+    if ([position.x, position.y, position.z].every(Number.isFinite)) authoringMove?.(drag.id, [position.x, position.y, position.z]);
+    invalidate();
+  };
+  const onAuthoringPointerMove = (event: PointerEvent) => {
+    if (!authoringDrag || !authoringMove) return;
+    updateRaycaster(event);
+    const point = raycaster.ray.intersectPlane(authoringDrag.plane, dragPoint);
+    if (!point) return;
+    point.add(authoringDrag.offset);
+    if (![point.x, point.y, point.z].every(Number.isFinite)) return;
+    authoringDrag.object.position.copy(point);
+    authoringMove(authoringDrag.id, [point.x, point.y, point.z]);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    invalidate();
+  };
   const onPointerDown = (event: PointerEvent) =>
     pointerStart.set(event.clientX, event.clientY);
 
@@ -490,6 +541,10 @@ export function createTourEngine(
   renderer.domElement.addEventListener("pointermove", onPointerMove);
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   renderer.domElement.addEventListener("pointerup", onPointerUp);
+  renderer.domElement.addEventListener("pointerdown", onAuthoringPointerDown, true);
+  renderer.domElement.addEventListener("pointermove", onAuthoringPointerMove, true);
+  renderer.domElement.addEventListener("pointerup", finishAuthoringDrag, true);
+  renderer.domElement.addEventListener("pointercancel", finishAuthoringDrag, true);
 
   let contextLost = false;
   const contextListeners = new Set<(lost: boolean) => void>();
@@ -690,10 +745,11 @@ export function createTourEngine(
       invalidate();
 
       const onDraggingChanged = (event: { value: unknown }) => {
-        controls.enabled = !event.value;
+        controls.enabled = !event.value && !authoringDrag;
+        if (!event.value) onChange(target.getWorldPosition(new THREE.Vector3()));
       };
       const onObjectChange = () => {
-        onChange(target.position);
+        onChange(target.getWorldPosition(new THREE.Vector3()));
         invalidate();
       };
       const onChangeRender = () => invalidate();
@@ -996,13 +1052,19 @@ export function createTourEngine(
       return applyGLBCamera(source, duration);
     },
     setInteractiveHighlights(items: HeritageInteractiveHighlight[]) {
-      // Danh sách điểm đổi ⇒ chuyến dí cũ (nếu có) hết hiệu lực.
+      if (authoringDrag) return;
       cameraController.clearDollyTarget();
       highlights.set(items);
       invalidate();
     },
     selectHighlight(id: number | null) {
       highlights.select(id);
+      invalidate();
+    },
+    setHighlightAuthoring(onMove: ((id: number, position: [number, number, number]) => void) | null) {
+      authoringMove = onMove;
+      highlights.setConcealOnSelect(onMove != null);
+      if (onMove) highlights.show(true);
       invalidate();
     },
     onHighlightSelect: highlights.subscribe,
@@ -1061,6 +1123,10 @@ export function createTourEngine(
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointerdown", onAuthoringPointerDown, true);
+      renderer.domElement.removeEventListener("pointermove", onAuthoringPointerMove, true);
+      renderer.domElement.removeEventListener("pointerup", finishAuthoringDrag, true);
+      renderer.domElement.removeEventListener("pointercancel", finishAuthoringDrag, true);
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
       detachPointerState();

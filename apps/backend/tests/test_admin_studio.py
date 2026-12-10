@@ -102,6 +102,28 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(removed.status_code,200,removed.text)
         self.assertEqual(self.sql('SELECT id FROM interactive_highlight'),[])
 
+    def test_hotspot_corner_move_and_size_survive_reload(self):
+        data = self.payload()
+        pin = dict(id=-1, scene_id=1, interactive_id=0, title='Moved pin', category='history', popup_text='Text',
+            artifact_key='moved-pin', pin_pos={'x':1,'y':2,'z':3}, cam_pos={'x':2,'y':3,'z':4},
+            cam_target={'x':0,'y':1,'z':0}, media_url='', audio_url='', sort_order=1, visible=True, signature='new')
+        data['hotspots'] = [pin]
+        created = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(created.status_code, 200, created.text)
+        saved = created.json()['hotspots'][0]
+        data = self.payload()
+        data['hotspots'] = [{**saved, 'pin_pos': {'x': 4.5, 'y': 1.25, 'z': -2}, 'lens_scale': {'x': 2.5, 'y': 2.5, 'z': 2.5}}]
+        moved = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()['hotspots'][0]['pin_pos'], {'x': 4.5, 'y': 1.25, 'z': -2})
+        self.assertEqual(moved.json()['hotspots'][0]['lens_scale'], {'x': 2.5, 'y': 2.5, 'z': 2.5})
+        reloaded = self.client.get(self.url+'/studio', headers=self.admin)
+        self.assertEqual(reloaded.json()['hotspots'][0]['pin_pos'], {'x': 4.5, 'y': 1.25, 'z': -2})
+        self.assertEqual(reloaded.json()['hotspots'][0]['lens_scale'], {'x': 2.5, 'y': 2.5, 'z': 2.5})
+        data = self.payload()
+        data['hotspots'] = [{**reloaded.json()['hotspots'][0], 'lens_scale': {'x': 0, 'y': 1, 'z': 1}}]
+        self.assertEqual(self.client.put(self.url+'/studio', headers=self.admin, json=data).status_code, 422)
+
     def test_admin_preview_loads_real_unpublished_content(self):
         response=self.client.get(self.url+'/preview',headers=self.admin)
         self.assertEqual(response.status_code,200,response.text)

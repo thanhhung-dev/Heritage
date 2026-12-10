@@ -115,6 +115,7 @@ export default function HotspotPanel({
       popup_text: 'Describe the architecture or historical story at this point.',
       artifact_key: `hotspot-${Math.abs(nextId)}`,
       pin_pos: { x: 0, y: 2.0, z: 0 },
+      lens_scale: { x: 1, y: 1, z: 1 },
       cam_pos: { x: 1.5, y: 2.8, z: -3.5 },
       cam_target: { x: 0, y: 2.0, z: 0 },
       media_url: '',
@@ -288,6 +289,23 @@ export default function HotspotPanel({
               />
             </div>
           ))}
+        </div>
+        <div className={styles['field']}>
+          <label htmlFor={`hotspot-size-${active.id}`}>Size</label>
+          <input
+            id={`hotspot-size-${active.id}`}
+            type="number"
+            min="0.05"
+            step="0.05"
+            className={styles['input']}
+            aria-label="Hotspot size"
+            value={active.lens_scale?.x ?? 1}
+            onChange={e => {
+              const size = Number(e.target.value);
+              if (!(size > 0)) return;
+              updateActive({ lens_scale: { x: size, y: size, z: size } });
+            }}
+          />
         </div>
         {yOutOfBounds && (
           <div className={styles['warn-banner']}>

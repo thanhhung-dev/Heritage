@@ -110,6 +110,7 @@ export interface StudioHotspotItem {
   popup_text: string;
   artifact_key: string;
   pin_pos: Vector3Tuple;
+  lens_scale?: Vector3Tuple;
   cam_pos: Vector3Tuple;
   cam_target: Vector3Tuple;
   media_url: string;

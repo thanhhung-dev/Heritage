@@ -79,6 +79,8 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const [modelReady, setModelReady] = useState(false);
   const [audioDuration, setAudioDuration] = useState(0);
   const savedBundle = useRef<StudioSceneBundle | null>(null);
+  const bundleRef = useRef<StudioSceneBundle | null>(null);
+  bundleRef.current = bundle;
   const savedDraft = useRef<StudioDraftState | null>(null);
   const history = useRef(new StudioHistory<StudioDraftState>());
   const [, refreshHistory] = useState(0);
@@ -160,7 +162,23 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
     if (!bundle || !scene) return;
     viewport.current?.stop();
     history.current.record({ bundle, scene }); refreshHistory(value => value + 1);
-    setBundle({ ...bundle, ...patch });
+    const next = { ...bundle, ...patch };
+    bundleRef.current = next;
+    setBundle(next);
+    setDirty(true); setMessage(''); setSaveError(false);
+  }
+  const pinHistoryAt = useRef(0);
+  function moveHotspot(id: number, pin_pos: { x: number; y: number; z: number }) {
+    const current = bundleRef.current;
+    if (!current || !scene) return;
+    const previous = current.hotspots.find(item => item.id === id);
+    if (!previous || (previous.pin_pos.x === pin_pos.x && previous.pin_pos.y === pin_pos.y && previous.pin_pos.z === pin_pos.z)) return;
+    const now = performance.now();
+    if (now - pinHistoryAt.current > 400) { history.current.record({ bundle: current, scene }); refreshHistory(value => value + 1); }
+    pinHistoryAt.current = now;
+    const next = { ...current, hotspots: current.hotspots.map(item => item.id === id ? { ...item, pin_pos } : item) };
+    bundleRef.current = next;
+    setBundle(next);
     setDirty(true); setMessage(''); setSaveError(false);
   }
   function restoreHistory(direction: 'undo' | 'redo') {
@@ -205,14 +223,20 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   }
 
   async function save() {
-    if (!bundle || !scene || busy || conflict) return;
-    const issues = studioDraftIssues(bundle, scene.camera_path_url);
+    const live = viewport.current?.readHotspotPin();
+    const source = bundleRef.current ?? bundle;
+    if (!source || !scene || busy || conflict) return;
+    const hotspots = live ? source.hotspots.map(item => item.id === live.id ? { ...item, pin_pos: live.pin } : item) : source.hotspots;
+    const savingBundle = hotspots === source.hotspots ? source : { ...source, hotspots };
+    bundleRef.current = savingBundle;
+    if (savingBundle !== source) setBundle(savingBundle);
+    const issues = studioDraftIssues(savingBundle, scene.camera_path_url);
     if (issues.length) { setSaveError(true); setMessage(issues.join(' ')); return; }
     viewport.current?.stop(); setSaving(true); setSaveError(false); setMessage('');
     let persisted = false;
     try {
-      await saveStudioSceneBundle(sceneId, bundle, { instantMove: scene.instant_move, cameraPathUrl: scene.camera_path_url,
-        includeAudio: JSON.stringify(bundle.audioTracks) !== JSON.stringify(savedBundle.current?.audioTracks) });
+      await saveStudioSceneBundle(sceneId, savingBundle, { instantMove: scene.instant_move, cameraPathUrl: scene.camera_path_url,
+        includeAudio: JSON.stringify(savingBundle.audioTracks) !== JSON.stringify(savedBundle.current?.audioTracks) });
       persisted = true;
       const loaded = await loadStudioSceneBundle(sceneId);
       if (!mounted.current) return;
@@ -363,7 +387,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         hotspots={bundle.hotspots}
         selectedHotspotId={selectedHotspotId ?? bundle.hotspots[0]?.id}
         onSelectHotspot={setSelectedHotspotId}
-        onMoveHotspot={(id, pin_pos) => update({ hotspots: bundle.hotspots.map(h => (h.id === id ? { ...h, pin_pos } : h)) })}
+        onMoveHotspot={moveHotspot}
         environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onAudioDuration={seconds => {

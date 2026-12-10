@@ -16,6 +16,7 @@ export interface StudioViewportHandle {
   readPose: () => EditorPose | null; seek: (seconds: number) => void;
   focusPose: (position: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }) => void;
   worldBounds: () => { min: { x:number; y:number; z:number }; max: { x:number; y:number; z:number } } | null;
+  readHotspotPin: () => { id: number; pin: { x: number; y: number; z: number } } | null;
 }
 interface Props {
   sceneId: number; modelUrl: string | null; sky: HeritageSkyPreset | null; camera: StudioCameraConfig; pathUrl: string | null;
@@ -193,23 +194,35 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   const onMoveHotspotRef = useRef(onMoveHotspot);
   onMoveHotspotRef.current = onMoveHotspot;
   const hotspotAnchorRef = useRef<THREE.Object3D | null>(null);
+  const pinMovedAt = useRef(0);
+  const gizmoDirty = useRef(false);
+  const publishPin = (id: number, pos: THREE.Vector3, fromGizmo = false) => {
+    pinMovedAt.current = performance.now();
+    gizmoDirty.current = fromGizmo;
+    onMoveHotspotRef.current?.(id, {
+      x: Number(pos.x.toFixed(3)), y: Number(pos.y.toFixed(3)), z: Number(pos.z.toFixed(3)),
+    });
+  };
 
   useEffect(() => {
     if (!engine) return;
     if (!hotspotMode) {
+      engine.setHighlightAuthoring(null);
+      engine.showHighlights(false);
       engine.setInteractiveHighlights([]);
       engine.selectHighlight(null);
       return;
     }
+    engine.setHighlightAuthoring((id, position) => publishPin(id, new THREE.Vector3(...position), false));
     const items: HeritageInteractiveHighlight[] = (hotspots ?? [])
       .filter(h => h.visible)
       .map(h => ({
         id: h.id,
-        artifact_key: h.artifact_key,
-        title: h.title,
-        category: h.category,
+        popup_title: h.title,
         popup_text: h.popup_text,
-        pin_pos: [h.pin_pos.x, h.pin_pos.y, h.pin_pos.z],
+        lens_pos: [h.pin_pos.x, h.pin_pos.y, h.pin_pos.z],
+        lens_rot: null,
+        lens_scale: [h.lens_scale?.x ?? 1, h.lens_scale?.y ?? 1, h.lens_scale?.z ?? 1],
         cam_pos: [h.cam_pos.x, h.cam_pos.y, h.cam_pos.z],
         cam_target: [h.cam_target.x, h.cam_target.y, h.cam_target.z],
         media_url: h.media_url || null,
@@ -218,12 +231,13 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
       }));
     engine.setInteractiveHighlights(items);
     engine.selectHighlight(selectedHotspotId ?? null);
+    return () => { engine.setHighlightAuthoring(null); engine.showHighlights(false); };
   }, [engine, hotspotMode, hotspots, selectedHotspotId]);
 
   useEffect(() => {
     if (!engine || !hotspotMode) return;
-    return engine.onHighlightSelect(id => {
-      if (id != null) onSelectHotspotRef.current?.(id);
+    return engine.onHighlightSelect(item => {
+      if (item != null) onSelectHotspotRef.current?.(item.id);
     });
   }, [engine, hotspotMode]);
 
@@ -239,13 +253,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     }
     hotspotAnchorRef.current = anchor;
     const detachObj = engine.attachEditorObject(anchor);
-    const detachGizmo = engine.attachTransformGizmo(anchor, pos => {
-      onMoveHotspotRef.current?.(selectedHotspotId, {
-        x: Number(pos.x.toFixed(3)),
-        y: Number(pos.y.toFixed(3)),
-        z: Number(pos.z.toFixed(3)),
-      });
-    });
+    const detachGizmo = engine.attachTransformGizmo(anchor, pos => publishPin(selectedHotspotId, pos, true));
     return () => {
       hotspotAnchorRef.current = null;
       detachGizmo();
@@ -259,7 +267,7 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
     : undefined;
   useEffect(() => {
     const anchor = hotspotAnchorRef.current;
-    if (!anchor || !activeHotspotPin) return;
+    if (!anchor || !activeHotspotPin || performance.now() - pinMovedAt.current < 250) return;
     if (
       Math.abs(anchor.position.x - activeHotspotPin.x) > 1e-4 ||
       Math.abs(anchor.position.y - activeHotspotPin.y) > 1e-4 ||
@@ -333,6 +341,13 @@ const StudioViewport = forwardRef<StudioViewportHandle, Props>(function StudioVi
   }, worldBounds() {
     const box = engine?.getWorldBounds();
     return box && !box.isEmpty() ? { min:{ x:box.min.x, y:box.min.y, z:box.min.z }, max:{ x:box.max.x, y:box.max.y, z:box.max.z } } : null;
+  }, readHotspotPin() {
+    const anchor = hotspotAnchorRef.current;
+    if (!gizmoDirty.current || !anchor || selectedHotspotId == null) return null;
+    gizmoDirty.current = false;
+    return { id: selectedHotspotId, pin: {
+      x: Number(anchor.position.x.toFixed(3)), y: Number(anchor.position.y.toFixed(3)), z: Number(anchor.position.z.toFixed(3)),
+    } };
   }, readPose() {
     if (!engine || busy || modelError || playingRef.current) return null;
     const pose = engine.getCameraPose();

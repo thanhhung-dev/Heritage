@@ -399,6 +399,7 @@ class StudioService(SceneConfigService):
                 'title':row.popup_title or f'Hotspot {row.id}','category':extra.get('category','artifact'),
                 'popup_text':row.popup_text or '', 'artifact_key':row.artifact_key or '',
                 'pin_pos':vector(row.lens_pos),'cam_pos':vector(row.cam_pos),'cam_target':vector(row.cam_target),
+                'lens_scale':vector(row.lens_scale, {'x':1,'y':1,'z':1}),
                 'media_url':policy.resolve(row.media_url) or '', 'audio_url':policy.resolve(row.audio_url) or '',
                 'sort_order':row.sort_order,'visible':extra.get('visible',True),'signature':f'hs-{row.id}'})
         heritage = await self.db.get(Heritage, scene.heritage_id)
@@ -447,6 +448,7 @@ class StudioService(SceneConfigService):
             row.popup_title, row.popup_text, row.artifact_key = item.title,item.popup_text,item.artifact_key or None
             row.media_url,row.audio_url = item.media_url or None,item.audio_url or None
             row.lens_pos,row.cam_pos,row.cam_target = item.pin_pos.model_dump(),item.cam_pos.model_dump(),item.cam_target.model_dump()
+            if item.lens_scale is not None: row.lens_scale = item.lens_scale.model_dump()
             row.sort_order = item.sort_order
             if item.id <= 0: self.db.add(row)
             await self.db.flush()
