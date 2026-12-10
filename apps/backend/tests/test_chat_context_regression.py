@@ -9,6 +9,7 @@ from apps.backend.ai.answering.conversation import (
     conversation_json_schema,
     conversation_messages,
 )
+from apps.backend.services.tour_scope import area_system_policy, resolve_area
 
 
 class ChatContextRegressionTests(unittest.TestCase):
@@ -48,6 +49,19 @@ class ChatContextRegressionTests(unittest.TestCase):
         self.assertIn("Bi Đình", prompt[0]["content"])
         self.assertIn("không thay thế Passage", prompt[0]["content"])
         self.assertNotIn("scene_title", prompt[-1]["content"])
+
+    def test_current_information_is_answerable_only_with_timely_evidence(self):
+        prompt = conversation_messages("[Passage WEB-1]\nThông báo cập nhật cho ngày được hỏi.",
+                                       "Hôm nay mở cửa lúc mấy giờ?")[0]["content"]
+        self.assertIn("thông tin hiện hành", prompt)
+        self.assertIn("phù hợp với thời điểm được hỏi", prompt)
+        self.assertIn("nguồn bổ sung", prompt)
+        self.assertNotIn("hỏi thông tin thời gian thực (giá vé", prompt)
+
+    def test_tour_policy_keeps_partial_questions_eligible_for_web_research(self):
+        policy = area_system_policy(resolve_area("lang-tu-duc"))
+        self.assertIn("chỉ trả answered khi đủ căn cứ cho mọi ý", policy)
+        self.assertIn("còn thiếu ý thì insufficient_evidence", policy)
 
     def test_grounded_prompt_matches_qlora_finetune_100_percent(self):
         finetune_path = Path(__file__).resolve().parents[3] / "finetune_llm" / "finetune.py"

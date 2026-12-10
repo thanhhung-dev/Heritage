@@ -150,9 +150,9 @@ def area_system_policy(area: TourArea, *, selected_point_title: str | None = Non
         "Thiếu Passage không phải out_of_scope."
         "\nVới câu hỏi thuần tư vấn trong phạm vi tour, trả answered và đưa ra gợi ý "
         "từ thời gian, sở thích và địa điểm khách đã cho biết; phân biệt lời khuyên với dữ kiện."
-        "\nVới câu hỏi cần xác minh dữ kiện: Chỉ trả answered khi Passage hỗ trợ trực tiếp ít nhất một phần điều đang hỏi. "
-        "Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời. "
-        "Nếu không có bằng chứng cho điều đang hỏi thì insufficient_evidence. "
+        "\nVới câu hỏi cần xác minh dữ kiện: chỉ trả answered khi đủ căn cứ cho mọi ý trong Passage hiện có. "
+        "Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời; còn thiếu ý thì insufficient_evidence "
+        "để hệ thống có thể tra cứu thêm. "
         "Không tự bổ sung dữ kiện ngoài Passage."
     )
     if selected_point_title:
