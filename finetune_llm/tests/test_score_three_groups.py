@@ -28,6 +28,7 @@ class ThreeGroupScoreTests(unittest.TestCase):
     def test_visible_answer_keeps_plain_base_text_without_counting_format_as_content(self):
         self.assertEqual(visible_answer('"answered"\nLời đáp Base.'), "Lời đáp Base.")
         self.assertEqual(visible_answer(self.qlora[0]["raw_json"]), "Lời đáp QLoRA.")
+        self.assertEqual(visible_answer('"answered"\nMột.  \nDòng hai.\t\n'), "Một.\nDòng hai.")
 
     def test_manual_grades_only_count_verified_pairs_and_allow_overlapping_groups(self):
         reviews = [
@@ -48,6 +49,15 @@ class ThreeGroupScoreTests(unittest.TestCase):
         self.assertEqual(report["groups"]["history"]["factual_support"]["paired"], 0)
         self.assertIn("trap", report["inventory"][2]["candidate_groups"])
         self.assertEqual(report["groups"]["trap"]["premise"]["qlora_pass"], 1)
+
+    def test_manual_review_does_not_become_a_question_based_candidate(self):
+        review = {"sample_id": "1", "group": "trap", "criterion": "premise", "base_grade": "pass",
+                  "qlora_grade": "fail", "evidence": "Nguồn", "reason": "Nhầm tiền đề"}
+        report = build_report(self.frozen, self.base, self.qlora, [review])
+        row = report["inventory"][0]
+        self.assertEqual(row["candidate_groups"], ["advice"])
+        self.assertEqual(row["reviewed_groups"], ["trap"])
+        self.assertEqual(report["groups"]["trap"]["candidate_questions"], 1)
 
     def test_mismatched_input_and_duplicate_reviews_are_rejected(self):
         self.qlora[0]["input_sha256"] = "different"
