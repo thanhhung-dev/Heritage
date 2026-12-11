@@ -7,6 +7,7 @@ import { resolveWorldFiles } from "../three/world-model";
 import type { ExploreMode } from "../three/explore-controller";
 import type { TourEngine } from "../three/tour-engine";
 import { resolveSceneWater } from "@/lib/scene-water";
+import { dragonBreathEnabled } from "../three/dragon-breath";
 import { useNarration } from "./useNarration";
 import { useCaptions } from "./useCaptions";
 import { useTourAudio } from "./useTourAudio";
@@ -65,6 +66,13 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   const captions = useCaptions(captionsUrl ?? scenePlayback?.captionsUrl ?? null, narration.currentTime, ccOn);
   const { pause, seek } = narration;
 
+  useEffect(() => {
+    engine?.setDragonBreath(!!currentScene && dragonBreathEnabled(
+      payload.heritage.slug, currentSceneKey, !!currentScene.use_interior_model,
+    ));
+    return () => engine?.setDragonBreath(false);
+  }, [engine, payload.heritage.slug, currentSceneKey, currentScene]);
+
   /**
    * OBB giới hạn vùng đi bộ. Ưu tiên dữ liệu của chính điểm tương tác (backend trả
    * cột JSONB, bản fixture trả object đã tách), rồi mới tới bản sao trong
@@ -79,23 +87,53 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     [interactive, scenePlayback],
   );
   useEffect(() => {
-    if (!engine) return;
+    if (!engine || isSceneTransitioning) return;
     const fallback = engine.defaultWorldUrl();
     const interior = payload.heritage.interior_model_url;
     const scenes = payload.overview ? [payload.overview, ...payload.scenes] : payload.scenes;
+    const uniqueUrls: string[] = [];
     for (const scene of scenes) {
       if (scene.use_interior_model) continue;
       const files = resolveWorldFiles(scene, fallback, interior);
-      const urls = [files.preview, files.full].filter(
-        (url, index, all) => url && url !== fallback && all.indexOf(url) === index,
-      );
-      let chain = Promise.resolve();
-      for (const url of urls) {
-        chain = chain.then(() => engine.preloadWorld(url));
+      for (const url of [files.preview, files.full]) {
+        if (url && url !== fallback && !uniqueUrls.includes(url)) {
+          uniqueUrls.push(url);
+        }
       }
-      void chain;
     }
-  }, [engine, payload]);
+    if (uniqueUrls.length === 0) return;
+
+    let cancelled = false;
+    let timerId: number | undefined;
+    let idleId: number | undefined;
+    const scheduleIdle = (work: () => void) => {
+      if (typeof window === "undefined") return;
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(work, { timeout: 1500 });
+      } else {
+        timerId = globalThis.setTimeout(work, 600) as unknown as number;
+      }
+    };
+
+    scheduleIdle(() => {
+      void (async () => {
+        for (const url of uniqueUrls) {
+          if (cancelled) break;
+          await engine.preloadWorld(url);
+        }
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      if (idleId !== undefined && typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== undefined) {
+        globalThis.clearTimeout(timerId);
+      }
+    };
+  }, [engine, payload, isSceneTransitioning]);
 
 
   useEffect(() => {
@@ -259,7 +297,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
         (data.seconds!==null && (typeof data.seconds!=='number' || !Number.isFinite(data.seconds) || data.seconds<0 || data.seconds>86400)) || typeof data.playing!=='boolean')return;
       const ready=engine.hasCameraPath();
       const seconds=data.seconds===null?engine.getPlaybackTime():data.seconds;
-      if(ready){previewClock.current=true;pause();engine.stopCameraTimeline();engine.setPlaybackTime(seconds,data.playing);}
+      if(ready){previewClock.current=true;pause();engine.stopCameraTimeline();engine.setPlaybackTime(seconds,data.playing,data.seconds!==null);}
       window.parent.postMessage({type:'heritage-admin:preview-clock-result',requestId:data.requestId,sceneId:previewSceneId,ready,seconds},window.location.origin);
     };
     window.addEventListener('message',receive);

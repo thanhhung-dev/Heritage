@@ -5,7 +5,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createCameraController } from "../features/tour/three/camera-controller";
-import { isWebGLAvailable, shouldEvaluateHover } from "../features/tour/three/tour-engine";
+import {
+  isWebGLAvailable,
+  shouldEvaluateHover,
+  stepPlaybackClockState,
+  syncPlaybackClockState,
+  type PlaybackClockState,
+} from "../features/tour/three/tour-engine";
 import { createExploreController } from "../features/tour/three/explore-controller";
 import {
   clampPointToExploreArea,
@@ -17,7 +23,7 @@ import {
   MAX_LOOK_PITCH,
   WALK_SPEED,
 } from "../features/tour/three/walk-controls";
-import { WALK_BODY_RADIUS, WALK_SKIN } from "../features/tour/three/walk-collision";
+import { createWalkCollider, WALK_BODY_RADIUS, WALK_SKIN } from "../features/tour/three/walk-collision";
 import { parseVtt } from "../features/tour/player/useCaptions";
 import { createSceneHighlights, type TimedSceneHighlight } from "../features/tour/three/scene-highlights";
 import { createInteractiveHighlights } from "../features/tour/three/interactive-highlights";
@@ -1911,4 +1917,99 @@ test('authored orbit clamps controls and restores legacy limits when leaving exp
     assert.equal(controls.minDistance,before.min);assert.equal(controls.maxDistance,before.max);
     assert.equal(controls.maxPolarAngle,before.polar);assert.equal(controls.enableZoom,before.zoom);
   } finally { controls.dispose(); }
+});
+
+test("playbackClock advances monotonically without 4Hz timeupdate backward jitter, while snapping on seek/pause", () => {
+  const state: PlaybackClockState = { clock: 0, drift: 0, playing: false };
+
+  // Bắt đầu phát tại 0s.
+  assert.equal(syncPlaybackClockState(state, 0, true).snapped, true);
+
+  // Mô phỏng 3 giây ở 60fps; cứ mỗi 15 frame (~250ms) React gửi `timeupdate` bị trễ 35ms.
+  let previous = state.clock;
+  for (let frame = 1; frame <= 180; frame += 1) {
+    const next = stepPlaybackClockState(state, 1 / 60);
+    assert.ok(next > previous, `frame ${frame} không tiến đều: ${previous} -> ${next}`);
+    previous = next;
+    if (frame % 15 === 0) {
+      const delayedAudioTime = Math.max(0, frame / 60 - 0.035);
+      const res = syncPlaybackClockState(state, delayedAudioTime, true);
+      assert.equal(res.snapped, false, "timeupdate trễ nhẹ không được ép nhảy lùi đồng hồ camera");
+      assert.equal(state.clock, previous, "clock không được bị gán lùi về mốc cũ");
+    }
+  }
+
+  // Lệch trung bình (~0.2s, dưới ngưỡng seek 0.35s): hội tụ mượt mà vẫn đơn điệu tăng.
+  syncPlaybackClockState(state, state.clock - 0.2, true);
+  assert.ok(state.drift < 0);
+  for (let frame = 0; frame < 90; frame += 1) {
+    const next = stepPlaybackClockState(state, 1 / 60);
+    assert.ok(next > previous, "bù trôi âm vẫn không được làm camera giật lùi");
+    previous = next;
+  }
+  assert.equal(state.drift, 0);
+
+  // Người dùng tua (seek >= 0.35s) ⇒ nhảy ngay tới mốc mới.
+  assert.equal(syncPlaybackClockState(state, 12.5, true).snapped, true);
+  assert.equal(state.clock, 12.5);
+
+  // Replay về 0 khi đang phát ⇒ nhảy ngay về 0.
+  assert.equal(syncPlaybackClockState(state, 0, true).snapped, true);
+  assert.equal(state.clock, 0);
+
+  // Pause hoặc exact preview clock ⇒ chốt chính xác ngay cả với bước nhỏ < 0.35s.
+  stepPlaybackClockState(state, 0.2);
+  assert.equal(syncPlaybackClockState(state, 0.12, true, true).snapped, true);
+  assert.equal(state.clock, 0.12);
+  assert.equal(syncPlaybackClockState(state, 0.1, false).snapped, true);
+  assert.equal(state.clock, 0.1);
+});
+
+test("walk collider culls distant meshes via AABB and respects visibility & moved transforms", () => {
+  const root = new THREE.Group();
+  const nearWall = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.2), new THREE.MeshBasicMaterial());
+  nearWall.position.set(0, 1.5, -1);
+
+  const farMesh = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshBasicMaterial());
+  farMesh.position.set(0, 5, -50);
+  let farRaycastCount = 0;
+  const originalRaycast = farMesh.raycast.bind(farMesh);
+  farMesh.raycast = (raycaster, intersects) => {
+    farRaycastCount += 1;
+    originalRaycast(raycaster, intersects);
+  };
+
+  root.add(nearWall, farMesh);
+  root.updateWorldMatrix(true, true);
+
+  const collider = createWalkCollider();
+  collider.setRoot(root);
+
+  try {
+    const pos = new THREE.Vector3(0, 1.8, 0);
+    const blocked = collider.apply(pos, new THREE.Vector3(0, 0, -1.5));
+    assert.equal(blocked, true);
+    assert.equal(farRaycastCount, 0, "mesh ở xa không được đưa vào raycast tam giác");
+    assert.ok(pos.z > -0.9, `xuyên tường gần: z=${pos.z}`);
+
+    // Ẩn tường gần ⇒ đi xuyên qua tự do.
+    nearWall.visible = false;
+    const freePos = new THREE.Vector3(0, 1.8, 0);
+    assert.equal(collider.apply(freePos, new THREE.Vector3(0, 0, -1.5)), false);
+    assert.equal(freePos.z, -1.5);
+
+    // Hiện lại và dời tường sang vị trí mới sau setRoot ⇒ AABB tự cập nhật.
+    nearWall.visible = true;
+    nearWall.position.set(0, 1.5, -3);
+    nearWall.updateMatrixWorld(true);
+    const movedPos = new THREE.Vector3(0, 1.8, -2);
+    assert.equal(collider.apply(movedPos, new THREE.Vector3(0, 0, -1.5)), true);
+    assert.ok(movedPos.z > -2.9, `AABB chưa cập nhật khi mesh dịch chuyển: z=${movedPos.z}`);
+    assert.equal(farRaycastCount, 0);
+  } finally {
+    nearWall.geometry.dispose();
+    (nearWall.material as THREE.Material).dispose();
+    farMesh.geometry.dispose();
+    (farMesh.material as THREE.Material).dispose();
+  }
 });

@@ -19,7 +19,6 @@ import { fetchTourContent, resolveSceneByKey, sceneKeys, type TourPlayback } fro
 import { isInteractivePath } from "@/lib/tour-routes";
 import { resolveContentExperience } from "@/lib/content-experience";
 import type { HeritagePayload } from "@/types/heritage";
-import editorStyles from "@/features/tour/dev/scene-editor.module.css";
 import styles from "./content-shell.module.css";
 
 const TourChatWidget = dynamic(
@@ -64,7 +63,6 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
-  const editingScene = process.env.NODE_ENV === "development" && search.get("dev") === "scene" && !!params.sceneKey;
   const slug = params.slug;
   const [previewScene] = useState(() => search.get("adminPreviewScene"));
   // `/content/{slug}/{sceneKey}/int` ⇒ đang ở chế độ điểm tương tác. Layout là nơi
@@ -241,7 +239,6 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
         playback={fixture?.playback ?? state.playback}
       >
         <HeritageCanvas
-          viewportClassName={editingScene ? editorStyles.canvasViewport : undefined}
           onReady={setEngine}
           onError={setModelError}
           onProgress={(progress) => setModelProgress(progress.ratio)}
@@ -250,8 +247,8 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
           modelUrl={fixture?.modelUrl ?? state.modelUrl ?? null}
           fallbackImageUrl={payload.heritage.splash_image_url}
         />
-        {params.sceneKey && !editingScene ? <div className={styles.cornerShadow} aria-hidden="true" /> : null}
-        {params.sceneKey ? <SceneSurface interactiveRoute={interactiveRoute} editingScene={editingScene} /> : null}
+        {params.sceneKey ? <div className={styles.cornerShadow} aria-hidden="true" /> : null}
+        {params.sceneKey ? <SceneSurface interactiveRoute={interactiveRoute} /> : null}
         {params.sceneKey ? <TourChatWidget /> : null}
         {children}
       </HeritageTourProvider>
