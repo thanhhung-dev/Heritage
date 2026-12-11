@@ -1,5 +1,37 @@
 # Train thử Qwen3-4B QLoRA trên Kaggle
 
+## Bộ v3: lịch sử, tư vấn và câu gài bẫy
+
+`heritage-train-v3.csv` gồm **252 mẫu train**: 242 mẫu v2 (226 train và 16
+tư vấn) với 4 câu được viết lại và 10 câu mới. `heritage-valid-24.csv` giữ nguyên
+24 mẫu để kiểm tra trong quá trình train. 14 mẫu sửa/thêm nằm ở
+`finetune_llm/knowledge_v3_examples.jsonl`, có trích đoạn kiểm tra nguyên văn
+từ `knowledge/curated/vi/`: mốc lịch sử cần phân biệt, lựa chọn tham quan theo
+sở thích và thời gian, tính tiền vé cho cả nhóm, và bác bỏ giả định sai.
+Prompt train khớp với prompt trả lời có nguồn của backend: chỉ kể điều có nguồn;
+giải thích đủ ý mà không tự thêm dữ kiện; giá vé trong tài liệu có mốc thời gian,
+không tự gọi là giá hiện tại.
+
+CSV v3 đã được tạo sẵn. Chỉ tạo lại khi file CSV v3 **chưa tồn tại** và checkout
+có cả `knowledge/curated/vi/` lẫn
+`finetune_llm/evaluation/eval-365-frozen.jsonl`:
+
+```sh
+python finetune_llm/build_knowledge_v3.py
+```
+
+Script không ghi đè CSV cũ hoặc v3 và từ chối đoạn trích không có trong hồ sơ,
+câu hỏi trùng tập valid/365 câu đánh giá, hoặc passage trùng valid. Để đóng gói
+v3 cho Kaggle, không thêm `--advice`: 16 mẫu tư vấn đã ở trong CSV v3.
+
+```sh
+python finetune_llm/prepare_kaggle.py --output_dir tmp/knowledge-v3-kaggle
+```
+
+Đây là **dữ liệu để train**, chưa phải adapter đã train hay kết quả chứng minh
+QLoRA hơn Base. Cần chạy QLoRA và đối chiếu độc lập trên 365 câu giữ riêng,
+đặc biệt xem lại câu lịch sử, tư vấn và gài bẫy trước khi thay model đang phục vụ.
+
 ## Bộ tri thức v2 (chưa huấn luyện)
 
 `heritage-train-v2.csv` (226 mẫu), `heritage-advice-v2.csv` (16 mẫu) và
@@ -19,14 +51,14 @@ gói Kaggle từ ba CSV v2 đã có:
 python finetune_llm/prepare_kaggle.py --train heritage-train-v2.csv --advice heritage-advice-v2.csv --valid heritage-valid-v2.csv --output_dir tmp/knowledge-v2-kaggle
 ```
 
-Hướng dẫn bên dưới mô tả **bộ gốc 224/24**; với gói v2, các bước notebook vẫn
-áp dụng nhưng dữ liệu train gồm 242 mẫu. Việc bổ sung dữ liệu chưa chứng minh
+Các bước notebook bên dưới áp dụng cho mọi gói: bộ gốc có 224/24, v2 có
+242/24, v3 có 252/24 mẫu train/valid. Việc bổ sung dữ liệu chưa chứng minh
 model trả lời chính xác hơn; cần train lại và đối chiếu Base/QLoRA trên bộ 365
 câu giữ riêng trước khi kết luận.
 
-Gói `heritage-qwen3-4b-kaggle.zip` gồm `train.csv` (224 mẫu: 216 mẫu gốc +
-8 mẫu tư vấn), `valid.csv` (24 mẫu), `finetune.py`, `requirements.txt` và hướng
-dẫn này. Bản 216/24 đã được chia lại theo nhóm passage; khi thêm mẫu mới,
+Gói `heritage-qwen3-4b-kaggle.zip` gồm `train.csv` (số mẫu theo bộ đã chọn),
+`valid.csv` (24 mẫu), `finetune.py`, `requirements.txt` và hướng dẫn này.
+Bản 216/24 đã được chia lại theo nhóm passage; khi thêm mẫu mới,
 `prepare_kaggle.py` kiểm tra lại để hai tập không trùng đoạn nguồn nguyên văn.
 Điều này chưa loại trừ các đoạn diễn đạt lại từ cùng tài liệu và không chứng
 minh nhãn hoặc nguồn lịch sử đúng. Một mẫu về lịch bài chòi cuối tuần đã chuyển sang
@@ -52,7 +84,7 @@ Prompt train và prompt trả lời có nguồn ở backend dùng cùng quy tắ
 chỉ có một phần bằng chứng thì báo thiếu để backend có thể tra Tavily; sau khi
 nguồn bổ sung được đưa vào dưới dạng `[Passage]`, chỉ trả `answered` khi đủ căn
 cứ cho mọi ý và thông tin hiện hành phù hợp với thời điểm được hỏi. QLoRA không
-tự gọi Tavily. Bộ 224/24 chưa có cặp mẫu trước/sau Tavily hay nguồn web đã kiểm
+tự gọi Tavily. Các bộ CSV chưa có cặp mẫu trước/sau Tavily hay nguồn web đã kiểm
 chứng, nên không thể dùng nó để kết luận chất lượng lượt trả lời sau tra web.
 
 1. Tạo **private Kaggle Dataset** và upload file ZIP. Tạo Kaggle Notebook mới,

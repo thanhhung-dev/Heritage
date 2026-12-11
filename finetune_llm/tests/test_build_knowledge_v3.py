@@ -75,6 +75,14 @@ class KnowledgeV3DatasetTests(unittest.TestCase):
                     build_dataset(self.root, self.examples, self.frozen)
                 self.assertFalse((self.root / "heritage-train-v3.csv").exists())
 
+    def test_rejects_duplicate_revisions(self):
+        from finetune_llm.build_knowledge_v3 import build_dataset
+
+        self._write(self._example(), self._example())
+        with self.assertRaisesRegex(ValueError, "trùng trong bộ v3"):
+            build_dataset(self.root, self.examples, self.frozen)
+        self.assertFalse((self.root / "heritage-train-v3.csv").exists())
+
     def test_refuses_source_leakage_and_overwriting_output(self):
         from finetune_llm.build_knowledge_v3 import build_dataset
 
