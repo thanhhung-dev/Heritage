@@ -4,14 +4,16 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.backend.services.admin_audit import record_if_installed
 from apps.backend.models.heritage import Heritage
 from apps.backend.models.scene import Scene
 from apps.backend.schemas.admin_scene import SceneCreate, SceneOrder, SceneOut, SceneUpdate
 
 
 class SceneService:
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, actor_id=None):
         self.db = db
+        self.actor_id = actor_id
 
     async def heritage(self, heritage_id, *, lock=False):
         stmt = select(Heritage.id).where(Heritage.id == heritage_id)
@@ -54,6 +56,12 @@ class SceneService:
         row = Scene(heritage_id=heritage_id, title=data.title, description=data.description,
                     sequence=sequence, instant_move=False)
         self.db.add(row)
+        try:
+            await self.db.flush()
+        except IntegrityError:
+            await self.db.rollback()
+            raise HTTPException(409, 'Scene sequence conflicts with current data.') from None
+        await record_if_installed(self.db,self.actor_id,'scene.create','scene',row.id,{'heritage_id':heritage_id})
         await self.commit()
         return SceneOut.model_validate(row)
 
@@ -62,12 +70,14 @@ class SceneService:
         row = await self.scene(heritage_id, scene_id)
         for field, value in data.model_dump(exclude_unset=True).items():
             setattr(row, field, value)
+        await record_if_installed(self.db,self.actor_id,'scene.update','scene',scene_id,{'heritage_id':heritage_id})
         await self.commit()
         return SceneOut.model_validate(row)
 
     async def delete(self, heritage_id, scene_id):
         await self.heritage(heritage_id, lock=True)
         await self.scene(heritage_id, scene_id)
+        await record_if_installed(self.db,self.actor_id,'scene.delete','scene',scene_id,{'heritage_id':heritage_id})
         # Rely on the schema's child cascades; no remote object operation occurs.
         await self.db.execute(delete(Scene).where(Scene.id == scene_id, Scene.heritage_id == heritage_id))
         await self.commit()
@@ -94,6 +104,7 @@ class SceneService:
         except IntegrityError:
             await self.db.rollback()
             raise HTTPException(409, "Scene ordering conflicts with current database relationships.") from None
+        await record_if_installed(self.db,self.actor_id,'scene.reorder','heritage',heritage_id,{'scene_ids':data.scene_ids})
         await self.commit()
         return {"items": [SceneOut.model_validate(row) for row in sorted(scenes, key=lambda row: row.sequence)],
                 "next_after_sequence": None}

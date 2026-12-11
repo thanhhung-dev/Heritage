@@ -106,3 +106,10 @@ class ResetPasswordRequest(BaseModel):
             raise ValueError("Password must include uppercase, lowercase, number, and special characters")
         
         return v
+
+
+class SetupPasswordRequest(BaseModel):
+    """Request schema for completing invited member account password setup."""
+
+    token: str = Field(..., min_length=16, max_length=512, description="Single-use setup token")
+    new_password: str = Field(..., min_length=12, max_length=1024, description="New password (minimum 12 characters)")
