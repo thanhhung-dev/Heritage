@@ -94,6 +94,7 @@ class VoiceClipOut(BaseModel):
     video_url: str | None = None
     audio_url: str | None = None
     captions_url: str | None = None
+    captions_vtt: str | None = None
     bubble_text: str | None = None
     sort_order: int
     voice: VoiceOut
@@ -297,6 +298,7 @@ class ScenePlaybackOut(BaseModel):
 
     narrationUrl: str | None = None
     captionsUrl: str | None = None
+    captionsVtt: str | None = None
     timedHighlights: list[TimedHighlightOut] = Field(default_factory=list)
     exploreArea: dict[str, Any] | list[Any] | None = None
     exploreTitle: str | None = None

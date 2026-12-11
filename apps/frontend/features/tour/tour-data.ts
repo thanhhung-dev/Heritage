@@ -5,6 +5,7 @@ import type { TimedSceneHighlight } from "./three/scene-highlights";
 export interface ScenePlayback {
   narrationUrl: string | null;
   captionsUrl: string | null;
+  captionsVtt?: string | null;
   timedHighlights: TimedSceneHighlight[];
   exploreArea: ExploreArea | null;
   exploreTitle: string | null;

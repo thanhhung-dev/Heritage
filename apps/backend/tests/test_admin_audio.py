@@ -48,6 +48,19 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(deleted.status_code,200,deleted.text)
         self.assertEqual(deleted.json()['tracks'],[])
 
+    def test_vtt_is_stored_without_object_storage(self):
+        narrator = self.client.post(self.url+'/narrators', headers=self.admin, json={'name':'Narrator'})
+        state = self.client.get(self.url+'/audio', headers=self.admin).json()
+        vtt = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nDi sản\n'
+        saved = self.client.put(self.url+'/audio', headers=self.admin, json={
+            'expected_signature': state['signature'],
+            'tracks': [{'voice_id': narrator.json()['id'], 'vtt_content': vtt}],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIn('Di sản', saved.json()['tracks'][0]['captions_vtt'])
+        reloaded = self.client.get(self.url+'/audio', headers=self.admin).json()
+        self.assertIn('Di sản', reloaded['tracks'][0]['captions_vtt'])
+
     def test_audio_requires_admin_and_valid_scene(self):
         self.assertIn(self.client.get(self.url+'/audio').status_code,(401,403))
         self.assertEqual(self.client.get('/api/admin/scenes/999/audio',headers=self.admin).status_code,404)

@@ -893,7 +893,7 @@ class TourAudioContractTests(HeritageApiTestBase):
                     self.assertEqual(list(body["playback"]), ["s0", "s2", "s5"])
                     self.assertEqual(body["playback"]["s5"]["narrationUrl"], "https://assets.heritage.vn/audio/narration.mp3")
                     self.assertEqual(set(body["playback"]["s5"]), {
-                        "narrationUrl", "captionsUrl", "timedHighlights",
+                        "narrationUrl", "captionsUrl", "captionsVtt", "timedHighlights",
                         "exploreArea", "exploreTitle", "exploreDescription",
                     })
 

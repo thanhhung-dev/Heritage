@@ -24,6 +24,7 @@ interface AudioPanelProps {
   onBusyChange?: (busy: boolean) => void;
   onChange: (next: AudioTrackItem[]) => void;
   onSaveAudio?: () => void;
+  onPersistCaptions?: (tracks: AudioTrackItem[]) => Promise<void> | void;
   savingAudio?: boolean;
 }
 
@@ -57,7 +58,7 @@ export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
   return lines.join('\n');
 }
 
-export default function AudioPanel({ sceneId, heritage, tracks, voices = [], onBusyChange, onChange, onSaveAudio, savingAudio = false }: AudioPanelProps) {
+export default function AudioPanel({ sceneId, heritage, tracks, voices = [], onBusyChange, onChange, onSaveAudio, onPersistCaptions, savingAudio = false }: AudioPanelProps) {
   const [narratorName, setNarratorName] = useState('');
   const [narratorBusy, setNarratorBusy] = useState(false);
   const [addingNarrator, setAddingNarrator] = useState(false);
@@ -510,10 +511,28 @@ export default function AudioPanel({ sceneId, heritage, tracks, voices = [], onB
                 style={{ display: 'none' }}
                 onChange={e => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (!file) return;
-                  void file.text().then(text => {
+                  if (!active) {
+                    setUploadError('Thêm người thuyết minh trước khi nhập phụ đề.');
+                    return;
+                  }
+                  const trackId = active.id;
+                  void file.text().then(async text => {
                     const parsed = parseVttToCues(text);
-                    if (parsed.length > 0) updateTrack({ cues: parsed });
+                    if (!parsed.length) {
+                      setUploadError('File VTT không có cue hợp lệ.');
+                      return;
+                    }
+                    const next = tracks.map(track => track.id === trackId ? { ...track, cues: parsed } : track);
+                    onChange(next);
+                    if (!onPersistCaptions) return;
+                    setUploadError('');
+                    try {
+                      await onPersistCaptions(next);
+                    } catch (error) {
+                      setUploadError(error instanceof Error ? error.message : 'Không lưu được phụ đề.');
+                    }
                   });
                 }}
               />

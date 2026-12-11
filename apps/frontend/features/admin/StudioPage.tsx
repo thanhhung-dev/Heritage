@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { listTourScenes, loadStudioSceneBundle, saveSceneAudioOnly, saveStudioSceneBundle,
-  type HeritageAdminItem, type StudioSceneBundle, type TourSceneItem } from './content-adapter';
+  type AudioTrackItem, type HeritageAdminItem, type StudioSceneBundle, type TourSceneItem } from './content-adapter';
 import AudioPanel from './AudioPanel';
 import HotspotPanel from './HotspotPanel';
 import { uploadHeritageAsset } from './heritages/asset-client';
@@ -201,11 +201,14 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       setActiveKeyframe(id ?? camera.keyframes.at(-1)?.id); update({ camera });
     } catch (error) { setSaveError(true); setMessage(error instanceof Error ? error.message : 'Unable to capture camera pose.'); }
   }
-  async function saveAudioOnly() {
-    if (!bundle || saving || assetBusy || audioBusy) return;
+  async function saveAudioOnly(tracks?: AudioTrackItem[]) {
+    const source = bundleRef.current ?? bundle;
+    if (!source || saving || assetBusy || audioBusy) return;
+    const savingBundle = tracks ? { ...source, audioTracks: tracks } : source;
+    if (tracks) { bundleRef.current = savingBundle; setBundle(savingBundle); }
     setSaving(true); setSaveError(false); setMessage('Saving audio…');
     try {
-      await saveSceneAudioOnly(sceneId, bundle);
+      await saveSceneAudioOnly(sceneId, savingBundle);
       if (mounted.current) {
         setDirty(false);
         setMessage('Audio saved.');
@@ -435,7 +438,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
       </fieldset>
     </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
       : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
-        : <AudioPanel sceneId={sceneId} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} onSaveAudio={() => void saveAudioOnly()} savingAudio={saving} />
+        : <AudioPanel sceneId={sceneId} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} onSaveAudio={() => void saveAudioOnly()} onPersistCaptions={tracks => saveAudioOnly(tracks)} savingAudio={saving} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} heritageId={heritage.id} heritageUpdatedAt={heritage.updated_at} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}
       selected={() => { setModelOpen(false); setLoadVersion(value => value + 1); }} />

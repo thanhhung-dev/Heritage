@@ -9,6 +9,7 @@ import type {
   HeritageVoiceClip,
 } from "@/types/heritage";
 import styles from "@/features/tour/styles.module.css";
+import { useCaptions } from "@/features/tour/player/useCaptions";
 
 const NAV_ITEMS_CDN = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/nav_items";
 const UI_ICONS_CDN = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/icons";
@@ -405,6 +406,16 @@ export function TourMediaPopups({
   const overviewHasVideo = Boolean(overviewVoice?.intro_video_url);
   const sceneClip =
     activePopup?.kind === "scene_voice" ? activePopup.clip : null;
+  const [clipTime, setClipTime] = useState(0);
+  useEffect(() => {
+    setClipTime(0);
+  }, [sceneClip?.id]);
+  const clipCaptions = useCaptions(
+    sceneClip?.captions_url ?? null,
+    clipTime,
+    Boolean(sceneClip),
+    sceneClip?.captions_vtt ?? null,
+  );
   const mediaItem =
     activePopup?.kind === "media_item" ? activePopup.item : null;
 
@@ -542,6 +553,8 @@ export function TourMediaPopups({
                 playsInline
                 muted={muted}
                 crossOrigin="anonymous"
+                onTimeUpdate={(event) => setClipTime(event.currentTarget.currentTime)}
+                onSeeked={(event) => setClipTime(event.currentTarget.currentTime)}
               />
             )}
             {!sceneClip?.video_url && sceneClip?.audio_url && (
@@ -552,6 +565,8 @@ export function TourMediaPopups({
                 autoPlay
                 muted={muted}
                 crossOrigin="anonymous"
+                onTimeUpdate={(event) => setClipTime(event.currentTarget.currentTime)}
+                onSeeked={(event) => setClipTime(event.currentTarget.currentTime)}
               />
             )}
           </div>
@@ -560,7 +575,9 @@ export function TourMediaPopups({
             <div
               className={`${styles.voiceCaptionText} ${styles.rightToLeftText}`}
               id="spCaptionText"
-            />
+            >
+              {clipCaptions.text}
+            </div>
           </div>
 
           <div id="spText" className={styles.spText}>

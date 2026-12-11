@@ -72,6 +72,7 @@ export interface HeritageVoiceClip {
   video_url: string | null;
   audio_url: string | null;
   captions_url?: string | null;
+  captions_vtt?: string | null;
   bubble_text: string | null;
   sort_order: number;
   voice: HeritageVoice;

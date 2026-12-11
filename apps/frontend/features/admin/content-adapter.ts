@@ -905,6 +905,12 @@ function toVec3(val: ApiVector3 | null | undefined, fallback: Vector3Tuple): Vec
   return fallback;
 }
 
+export async function loadStoredCaptionText(clip: { captions_vtt?: string | null; captions_url?: string | null }): Promise<string | null> {
+  if (clip.captions_vtt) return clip.captions_vtt;
+  if (!clip.captions_url) return null;
+  return heritageAdminClient.fetchVttText(clip.captions_url);
+}
+
 export function parseVttToCues(vttText: string): TranscriptCueItem[] {
   const blocks = vttText
     .replace(/\r\n/g, '\n')
@@ -1139,8 +1145,8 @@ export async function loadStudioSceneBundle(
   const state = await studioClient.get(sceneId);
   let audioReadError: string | undefined;
   const audioTracks: AudioTrackItem[] = await Promise.all(state.audio.tracks.map(async clip => {
-    const text = clip.captions_url ? await heritageAdminClient.fetchVttText(clip.captions_url) : null;
-    if (clip.captions_url && text === null) audioReadError = 'Chưa tải được phụ đề hiện có. Có thể chỉnh camera và câu chuyện; tải lại phụ đề trước khi chỉnh audio.';
+    const text = await loadStoredCaptionText(clip);
+    if (!clip.captions_vtt && clip.captions_url && text === null) audioReadError = 'Chưa tải được phụ đề hiện có. Có thể chỉnh camera và câu chuyện; tải lại phụ đề trước khi chỉnh audio.';
     const cues = text ? parseVttToCues(text) : [];
     return { id: clip.id, scene_id: sceneId, voice_id: clip.voice_id, narrator_name: clip.voice.name,
       language: 'vi' as const, audio_url: clip.audio_url ?? '', captions_url: clip.captions_url ?? '',
