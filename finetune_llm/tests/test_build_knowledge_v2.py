@@ -1,4 +1,3 @@
-import csv
 import json
 import unittest
 from pathlib import Path
@@ -77,6 +76,17 @@ class KnowledgeV2DatasetTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "valid"):
             build_dataset(self.root, self.examples, self.frozen)
+
+    def test_does_not_overwrite_an_existing_versioned_dataset(self):
+        self._write_examples(self._example())
+        existing = self.root / "heritage-train-v2.csv"
+        existing.write_bytes(b"previous training data")
+        from finetune_llm.build_knowledge_v2 import build_dataset
+
+        with self.assertRaises(FileExistsError):
+            build_dataset(self.root, self.examples, self.frozen)
+        self.assertEqual(existing.read_bytes(), b"previous training data")
+        self.assertFalse((self.root / "heritage-advice-v2.csv").exists())
 
 
 if __name__ == "__main__":

@@ -1,5 +1,29 @@
 # Train thử Qwen3-4B QLoRA trên Kaggle
 
+## Bộ tri thức v2 (chưa huấn luyện)
+
+`heritage-train-v2.csv` (226 mẫu), `heritage-advice-v2.csv` (16 mẫu) và
+`heritage-valid-v2.csv` (24 mẫu) giữ nguyên dữ liệu cũ, bổ sung 18 mẫu lịch sử,
+gài bẫy và tư vấn từ `finetune_llm/knowledge_v2_examples.jsonl`. Mỗi mẫu mới có
+đoạn nguồn trích nguyên văn từ `knowledge/curated/vi/`. Giá vé và lịch tham quan
+chỉ phản ánh thời điểm của tài liệu, không xác nhận tình trạng hiện tại.
+
+Để tạo lại ba CSV ở checkout có đủ cây `knowledge/` và bộ đánh giá giữ riêng
+`finetune_llm/evaluation/eval-365-frozen.jsonl`, chạy
+`python finetune_llm/build_knowledge_v2.py` **chỉ khi ba CSV v2 chưa tồn tại**.
+Script không ghi đè dữ liệu hiện có, kiểm tra nguồn, câu hỏi trùng và sự trùng
+passage giữa train/valid; không dùng 365 câu đánh giá để huấn luyện. Muốn tạo
+gói Kaggle từ ba CSV v2 đã có:
+
+```sh
+python finetune_llm/prepare_kaggle.py --train heritage-train-v2.csv --advice heritage-advice-v2.csv --valid heritage-valid-v2.csv --output_dir tmp/knowledge-v2-kaggle
+```
+
+Hướng dẫn bên dưới mô tả **bộ gốc 224/24**; với gói v2, các bước notebook vẫn
+áp dụng nhưng dữ liệu train gồm 242 mẫu. Việc bổ sung dữ liệu chưa chứng minh
+model trả lời chính xác hơn; cần train lại và đối chiếu Base/QLoRA trên bộ 365
+câu giữ riêng trước khi kết luận.
+
 Gói `heritage-qwen3-4b-kaggle.zip` gồm `train.csv` (224 mẫu: 216 mẫu gốc +
 8 mẫu tư vấn), `valid.csv` (24 mẫu), `finetune.py`, `requirements.txt` và hướng
 dẫn này. Bản 216/24 đã được chia lại theo nhóm passage; khi thêm mẫu mới,
