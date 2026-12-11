@@ -116,12 +116,12 @@ def write_bundle(train: list[dict[str, str]], valid: list[dict[str, str]], direc
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Đóng gói bộ QLoRA Kaggle không trùng passage giữa train/valid")
-    parser.add_argument("--train", type=Path, default=Path("heritage-train-216.csv"))
+    parser.add_argument("--train", type=Path, default=Path("heritage-train-v3.csv"))
     parser.add_argument("--valid", type=Path, default=Path("heritage-valid-24.csv"))
-    parser.add_argument("--advice", type=Path, default=Path("heritage-advice-train.csv"))
+    parser.add_argument("--advice", type=Path, help="Chỉ dùng khi train chưa gộp mẫu tư vấn")
     parser.add_argument("--output_dir", type=Path, required=True)
     args = parser.parse_args()
-    train = read_rows(args.train) + read_rows(args.advice)
+    train = read_rows(args.train) + (read_rows(args.advice) if args.advice else [])
     valid = read_rows(args.valid)
     new_train, new_valid = prepare_split(train, valid)
     archive = write_bundle(new_train, new_valid, args.output_dir)

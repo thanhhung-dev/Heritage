@@ -131,7 +131,8 @@ def _scene_detail_out(sc, policy: AssetUrlPolicy, authoring=None) -> SceneDetail
             id=clip.id,
             video_url=clip.video_url,
             audio_url=clip.audio_url,
-            captions_url=clip.captions_url,
+            captions_url=getattr(clip, 'captions_url', None),
+            captions_vtt=getattr(clip, 'captions_vtt', None),
             bubble_text=clip.bubble_text,
             sort_order=clip.sort_order,
             voice=VoiceOut.model_validate(clip.voice),
@@ -237,6 +238,8 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
     - ``narrationUrl``: audio của voice_clip đầu tiên (theo ``sort_order``) có URL.
     - ``captionsUrl``: phụ đề ``.vtt`` của voice_clip narration (fallback sang clip
       đầu tiên có ``captions_url``).
+    - ``captionsVtt``: nội dung WebVTT đã lưu trong ``voice_clip.captions_vtt``.
+      Tour đọc trường này, không cần fetch R2.
     - ``timedHighlights``: bảng ``scene_highlight`` chưa lưu mốc thời gian nên
       highlight bắt đầu ở 0s và kéo dài hết narration (``endSeconds = None``).
     - ``explore*``: lấy từ interactive đầu tiên có ``explore_area``.
@@ -245,6 +248,9 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
         (clip for clip in scene.voice_clips if clip.audio_url), None
     )
     narration_url = narration_clip.audio_url if narration_clip is not None else None
+    def caption_text(clip):
+        text = getattr(clip, 'captions_vtt', None)
+        return text if text and '-->' in text else None
     captions_url = (
         narration_clip.captions_url
         if narration_clip is not None and narration_clip.captions_url
@@ -253,12 +259,18 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
             None,
         )
     )
+    captions_vtt = (
+        caption_text(narration_clip)
+        if narration_clip is not None and caption_text(narration_clip)
+        else next((caption_text(clip) for clip in scene.voice_clips if caption_text(clip)), None)
+    )
     explore = next(
         (item for item in scene.interactive if item.explore_area is not None), None
     )
     return ScenePlaybackOut(
         narrationUrl=narration_url,
         captionsUrl=captions_url,
+        captionsVtt=captions_vtt,
         timedHighlights=[
             TimedHighlightOut(
                 id=highlight.id,

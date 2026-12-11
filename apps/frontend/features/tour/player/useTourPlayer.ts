@@ -63,7 +63,20 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   useEffect(() => {
     reportNarration(currentSceneKey, narration.narrationStatus);
   }, [currentSceneKey, narration.narrationStatus, reportNarration]);
-  const captions = useCaptions(captionsUrl ?? scenePlayback?.captionsUrl ?? null, narration.currentTime, ccOn);
+  const fallbackCaptionsVtt = useMemo(() => {
+    const clips = currentScene?.voice_clips ?? [];
+    const sorted = [...clips].sort((a, b) => a.sort_order - b.sort_order);
+    const narrationClip = sorted.find((clip) => clip.audio_url);
+    const hasCues = (value?: string | null) => Boolean(value && value.includes("-->"));
+    if (narrationClip && hasCues(narrationClip.captions_vtt)) return narrationClip.captions_vtt ?? null;
+    return sorted.find((clip) => hasCues(clip.captions_vtt))?.captions_vtt ?? null;
+  }, [currentScene]);
+  const captions = useCaptions(
+    captionsUrl ?? scenePlayback?.captionsUrl ?? null,
+    narration.currentTime,
+    ccOn,
+    scenePlayback?.captionsVtt ?? fallbackCaptionsVtt,
+  );
   const { pause, seek } = narration;
 
   useEffect(() => {

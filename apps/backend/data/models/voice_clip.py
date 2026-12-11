@@ -36,6 +36,11 @@ class VoiceClip(Base):
         nullable=True,
     )
 
+    captions_vtt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     bubble_text: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
