@@ -436,8 +436,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             assetBusy={assetBusy} onUploadEnvironment={file => void uploadEnvironment(file)}
             onChangeCamera={camera => update({ camera })} onChangeEnvironment={environment => update({ environment })} onChangeExploreArea={exploreArea => update({ exploreArea })} /> : null}
       </fieldset>
-    </div> : activeModule === 'hotspots' ? <HotspotPanel sceneId={sceneId} hotspots={bundle.hotspots} onChange={hotspots => update({ hotspots })} />
-      : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
+    </div> : activeModule === 'audio' ? bundle.audio_read_error ? <section role="alert" className={styles['panel-workspace']}><p>{bundle.audio_read_error}</p><button type="button" className={styles['btn']} onClick={reload}>Reload transcripts</button></section>
         : <AudioPanel sceneId={sceneId} heritage={heritage} tracks={bundle.audioTracks} voices={bundle.voices} onBusyChange={setAudioBusy} onChange={audioTracks => update({ audioTracks })} onSaveAudio={() => void saveAudioOnly()} onPersistCaptions={tracks => saveAudioOnly(tracks)} savingAudio={saving} />
         : <DraftPreviewPanel heritage={heritage} scene={scene} hotspots={bundle.hotspots} audioTracks={bundle.audioTracks} onBackToEditor={() => setActiveModule('camera_ab')} />}
     <StudioModelPicker initialPurpose={modelPurpose} sceneId={sceneId} heritageId={heritage.id} heritageUpdatedAt={heritage.updated_at} signature={bundle.studio_signature ?? ''} open={modelOpen} close={() => setModelOpen(false)} onBusyChange={setAssetBusy}

@@ -54,6 +54,7 @@ async def chat_suggestions(
     reply_context = await validated_tour_context(req)
     if reply_context is None:
         raise HTTPException(422, "Không thể xác minh ngữ cảnh tham quan.")
+    suggestion_timeout = min(chat_timeout_seconds(), 60.0)
     try:
         async with abort_llama_on_disconnect(request):
             suggestions = await asyncio.wait_for(
@@ -65,13 +66,13 @@ async def chat_suggestions(
                     generate=generate_response,
                     generation_details=get_generation_details,
                     answer_cache=getattr(request.app.state, "answer_cache", None),
-                    timeout=min(chat_timeout_seconds(), 8.0),
+                    timeout=min(chat_timeout_seconds(), 45.0),
                 ),
-                timeout=min(chat_timeout_seconds(), 8.5),
+                timeout=suggestion_timeout,
             )
     except TimeoutError:
         log.warning("tour_opening_suggestions_failed reason=timeout area_id=%s timeout_seconds=%.3f",
-                    req.active_area_id, min(chat_timeout_seconds(), 8.5))
+                    req.active_area_id, suggestion_timeout)
         suggestions = []
     return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 

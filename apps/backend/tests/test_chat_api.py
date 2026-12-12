@@ -15,6 +15,8 @@ from prometheus_client import REGISTRY
 from apps.backend.api import chat as chat_api
 from apps.backend.integrations.search import SearchError
 from apps.backend.services.passages import PassageRepository
+from apps.backend.services.tour_follow_ups import propose_follow_ups
+from apps.backend.services.tour_scope import resolve_area
 
 
 @contextmanager
@@ -58,6 +60,179 @@ class ChatApiTests(unittest.TestCase):
             query=self.query, evidence=[self.evidence], graph_context=[]))
         self.repository = self.enterContext(patch.object(chat_api, "PassageRepository"))
         self.repository.return_value.search_evidence = self.search
+
+    def test_opening_suggestion_survives_slow_retrieval_and_generation(self):
+        evidence = SimpleNamespace(
+            id="p1", active_area_id="cung-an-dinh",
+            text="Cung An Định kết hợp những chi tiết kiến trúc Á và Âu.",
+        )
+
+        async def search(*args, **kwargs):
+            await asyncio.sleep(4.6)
+            return SimpleNamespace(evidence=[evidence])
+
+        def generate(**kwargs):
+            time.sleep(4.4)
+            return json.dumps({"intent": "explore", "candidates": [{
+                "question": "Kiến trúc Á và Âu ở Cung An Định kết hợp ra sao?",
+                "topic": "kiến trúc Á Âu", "source_ids": ["p1"],
+                "relevance": 3, "novelty": 3, "answered": False, "answerable": True,
+            }]})
+
+        self.search.side_effect = search
+        reply_context = SimpleNamespace(scene_id=511, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        with (
+            patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+            patch.object(chat_api, "generate_response", side_effect=generate),
+            patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+        ):
+            response = self.client.post("/api/chat/suggestions", json={
+                "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                "tour_context": {"scene_id": 511, "mode": "scene", "narration": "partial"},
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"], ["Kiến trúc Á và Âu ở Cung An Định kết hợp ra sao?"])
+
+    def test_opening_suggestion_requests_one_question_from_bounded_evidence(self):
+        evidence = [SimpleNamespace(
+            id=f"p{index}", active_area_id="cung-an-dinh",
+            text=f"Chi tiết {index} của Cung An Định được mô tả trong tư liệu. "
+                 + "Các hoa văn trên bức tường mang ý nghĩa riêng. " * 45,
+        ) for index in range(4)]
+        self.search.return_value = SimpleNamespace(evidence=evidence)
+        reply_context = SimpleNamespace(scene_id=512, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        question = "Hoa văn trên bức tường Cung An Định mang ý nghĩa gì?"
+
+        captured = {}
+
+        def generate(**kwargs):
+            captured.update(kwargs)
+            return json.dumps({"intent": "explore", "candidates": [{
+                "question": question, "topic": "hoa văn", "source_ids": ["p0"],
+                "relevance": 3, "novelty": 3, "answered": False, "answerable": True,
+            }]})
+
+        with (
+            patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+            patch.object(chat_api, "generate_response", side_effect=generate),
+            patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+        ):
+            response = self.client.post("/api/chat/suggestions", json={
+                "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                "tour_context": {"scene_id": 512, "mode": "scene", "narration": "partial"},
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"], [question])
+        self.assertLessEqual(captured["max_tokens"], 256)
+        schema = captured["follow_up_schema"]
+        self.assertEqual(schema["properties"]["candidates"]["maxItems"], 1)
+        self.assertEqual(schema["$defs"]["Candidate"]["properties"]["source_ids"]["items"]["enum"],
+                         ["p0", "p1", "p2", "p3"])
+        sources = json.loads(captured["question"])["sources"]
+        self.assertEqual({source["id"] for source in sources}, {"p0", "p1", "p2", "p3"})
+        self.assertLessEqual(sum(len(source["text"]) for source in sources), 1400)
+
+    def test_opening_suggestion_skips_generation_without_evidence(self):
+        self.search.return_value = SimpleNamespace(evidence=[])
+        reply_context = SimpleNamespace(scene_id=513, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        with (
+            patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+            patch.object(chat_api, "generate_response") as generate,
+        ):
+            response = self.client.post("/api/chat/suggestions", json={
+                "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                "tour_context": {"scene_id": 513, "mode": "scene", "narration": "partial"},
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"], [])
+        generate.assert_not_called()
+
+    def test_opening_suggestion_omits_unverified_or_timed_out_question(self):
+        self.search.return_value = SimpleNamespace(evidence=[SimpleNamespace(
+            id="p1", active_area_id="cung-an-dinh", text="Tư liệu về Cung An Định.",
+        )])
+        reply_context = SimpleNamespace(scene_id=514, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        candidate = json.dumps({"intent": "explore", "candidates": [{
+            "question": "Cung An Định được xây dựng khi nào?", "topic": "niên đại",
+            "source_ids": ["unknown"], "relevance": 3, "novelty": 3,
+            "answered": False, "answerable": True,
+        }]})
+        for result in (candidate, TimeoutError()):
+            with self.subTest(result=type(result).__name__):
+                def generate(**kwargs):
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+
+                with (
+                    patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+                    patch.object(chat_api, "generate_response", side_effect=generate),
+                    patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+                ):
+                    response = self.client.post("/api/chat/suggestions", json={
+                        "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                        "tour_context": {"scene_id": 514, "mode": "scene", "narration": "partial"},
+                    })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["suggestions"], [])
+
+    def test_opening_question_names_its_area_without_accepting_other_areas(self):
+        self.search.return_value = SimpleNamespace(evidence=[SimpleNamespace(
+            id="p1", active_area_id="cung-an-dinh", text="Hoa văn Cung An Định được vẽ trên tường.",
+        )])
+        reply_context = SimpleNamespace(scene_id=512, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        cases = (
+            ("Hoa văn trên bức tường mang ý nghĩa gì?",
+             ["Về Cung An Định: Hoa văn trên bức tường mang ý nghĩa gì?"]),
+            ("Hoa văn ở Lăng Tự Đức mang ý nghĩa gì?", []),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                candidate = json.dumps({"intent": "explore", "candidates": [{
+                    "question": question, "topic": "hoa văn", "source_ids": ["p1"],
+                    "relevance": 3, "novelty": 3, "answered": False, "answerable": True,
+                }]})
+                with (
+                    patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+                    patch.object(chat_api, "generate_response", return_value=candidate),
+                    patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+                ):
+                    response = self.client.post("/api/chat/suggestions", json={
+                        "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                        "tour_context": {"scene_id": 512, "mode": "scene", "narration": "partial"},
+                    })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["suggestions"], expected)
+
+    def test_regular_follow_ups_keep_multiple_candidates_and_full_evidence(self):
+        source = "Cung An Định có hoa văn và tranh trang trí. " * 55
+        questions = ["Hoa văn Cung An Định có gì đặc sắc?", "Tranh tại Cung An Định kể chuyện gì?"]
+        captured = {}
+
+        def generate(**kwargs):
+            captured.update(kwargs)
+            return json.dumps({"intent": "explore", "candidates": [
+                {"question": question, "topic": topic, "source_ids": ["p1"],
+                 "relevance": 3, "novelty": 3, "answered": False, "answerable": True}
+                for question, topic in zip(questions, ("hoa văn", "tranh"))
+            ]})
+
+        result = asyncio.run(propose_follow_ups(
+            question="Người dùng muốn tìm hiểu nghệ thuật.", answer="",
+            area=resolve_area("cung-an-dinh"), focus="Cung An Định",
+            dialogue=[], recent_suggestions=[],
+            evidence=[SimpleNamespace(id="p1", text=source)], generate=generate,
+            generation_details=lambda: SimpleNamespace(truncated=False), timeout=2,
+        ))
+        self.assertEqual(result, questions)
+        self.assertEqual(captured["max_tokens"], 896)
+        self.assertEqual(captured["follow_up_schema"]["properties"]["candidates"]["maxItems"], 3)
+        self.assertEqual(json.loads(captured["question"])["sources"][0]["text"], source)
 
     def test_grounded_qa_emits_metadata_without_changing_response(self):
         with (
