@@ -88,12 +88,15 @@
   gap: 5px;
   width: min(300px, calc(100vw - 48px));
   padding: 12px 15px;
-  border: 1px solid rgba(255, 255, 255, .25);
+  border: 1px solid rgba(255, 248, 238, .38);
   border-radius: 16px;
-  background: linear-gradient(135deg, rgba(42, 49, 55, .96), rgba(27, 34, 40, .96));
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .16);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .22), rgba(240, 232, 221, .06) 48%, rgba(24, 33, 41, .52)), rgba(26, 36, 45, .58);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, .28),
+    inset 0 1px 1px rgba(255, 255, 255, .35),
+    inset 0 -1px 1px rgba(255, 248, 235, .1);
   text-align: left;
   animation: triggerAlertEnter .3s cubic-bezier(.2, 0, 0, 1) both;
 }
@@ -104,9 +107,11 @@
   bottom: -7px;
   width: 12px;
   height: 12px;
-  border-right: 1px solid rgba(255, 255, 255, .25);
-  border-bottom: 1px solid rgba(255, 255, 255, .25);
-  background: #1b2228;
+  border-right: 1px solid rgba(255, 248, 238, .38);
+  border-bottom: 1px solid rgba(255, 248, 238, .38);
+  background: rgba(28, 37, 45, .78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   transform: rotate(45deg);
 }
 .triggerAlertHeader {
@@ -1101,6 +1106,9 @@
   }
   .toggle {
     background: var(--bg-strong);
+  }
+  .triggerAlert, .triggerAlert::after {
+    background: #29343f;
   }
 }
 
