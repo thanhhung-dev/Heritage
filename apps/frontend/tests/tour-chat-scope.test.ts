@@ -29,6 +29,32 @@ test("An Dinh tour is explicitly scoped without admitting unrelated tours", () =
   }, "cung-an-dinh"));
 });
 
+test("Cau Rong and Cau Song Han tours are explicitly scoped", () => {
+  for (const slug of ["cau-rong", "dragon-bridge"]) {
+    assert.equal(resolveTourArea(slug)?.id, "cau-rong");
+  }
+  assert.equal(resolveTourArea("cau-rong")?.title, "Cầu Rồng");
+  for (const slug of ["cau-song-han", "han-river-bridge"]) {
+    assert.equal(resolveTourArea(slug)?.id, "cau-song-han");
+  }
+  assert.equal(resolveTourArea("cau-song-han")?.title, "Cầu Sông Hàn");
+
+  assert.equal(mentionsOtherTourArea("Cầu Sông Hàn quay lúc mấy giờ?", "cau-rong"), true);
+  assert.equal(mentionsOtherTourArea("Cầu Quay Sông Hàn ở đâu?", "cau-rong"), true);
+  assert.equal(mentionsOtherTourArea("Cầu Rồng bắc qua sông Hàn dài bao nhiêu mét?", "cau-rong"), false);
+  assert.equal(mentionsOtherTourArea("Cầu Rồng phun lửa khi nào?", "cau-song-han"), true);
+  assert.equal(mentionsOtherTourArea("Cầu Sông Hàn khánh thành năm nào?", "cau-song-han"), false);
+
+  for (const areaId of ["cau-rong", "cau-song-han"]) {
+    assert.deepEqual(validateTourReply({
+      active_area_id: areaId, answer_type: "conversation", sources: [], follow_up_questions: [],
+    }, areaId), []);
+  }
+  assert.throws(() => validateTourReply({
+    active_area_id: "cau-song-han", answer_type: "conversation", sources: [], follow_up_questions: [],
+  }, "cau-rong"));
+});
+
 test("replies require matching area, source provenance and bounded followups", () => {
   const reply = {
     active_area_id: "lang-tu-duc",

@@ -42,8 +42,14 @@ AREAS = (
              ("chua-thien-mu", "thien-mu-pagoda"),
              ("Chùa Thiên Mụ", "Chùa Linh Mụ", "Thien Mu Pagoda")),
     TourArea("cung-an-dinh", "Cung An Định",
-             ("cung-an-dinh",),
+             ("cung-an-dinh", "an-dinh"),
              ("Cung An Định", "An Định")),
+    TourArea("cau-rong", "Cầu Rồng",
+             ("cau-rong", "dragon-bridge"),
+             ("Cầu Rồng", "Dragon Bridge")),
+    TourArea("cau-song-han", "Cầu Sông Hàn",
+             ("cau-song-han", "han-river-bridge"),
+             ("Cầu Sông Hàn", "Cầu Quay Sông Hàn", "Han River Bridge")),
 )
 
 def resolve_area(value: str) -> TourArea:
