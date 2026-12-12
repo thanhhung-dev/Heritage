@@ -2,12 +2,14 @@
 
 ## Bộ v3: lịch sử, tư vấn và câu gài bẫy
 
-`heritage-train-v3.csv` gồm **252 mẫu train**: 242 mẫu v2 (226 train và 16
-tư vấn) với 4 câu được viết lại và 10 câu mới. `heritage-valid-24.csv` giữ nguyên
-24 mẫu để kiểm tra trong quá trình train. 14 mẫu sửa/thêm nằm ở
+`heritage-train-v3.csv` gồm **298 mẫu train**: 242 mẫu v2 (226 train và 16
+tư vấn) với 4 câu được viết lại và 56 câu mới. `heritage-valid-24.csv` giữ nguyên
+24 mẫu để kiểm tra trong quá trình train. 60 mẫu sửa/thêm nằm ở
 `finetune_llm/knowledge_v3_examples.jsonl`, có trích đoạn kiểm tra nguyên văn
-từ `knowledge/curated/vi/`: mốc lịch sử cần phân biệt, lựa chọn tham quan theo
-sở thích và thời gian, tính tiền vé cho cả nhóm, và bác bỏ giả định sai.
+từ `knowledge/curated/vi/`: mốc lịch sử cần phân biệt, lựa chọn tham quan nhiều ý theo
+sở thích, thời gian và ngân sách cả nhóm (kèm lọc đoạn nhiễu khác địa điểm),
+tính tiền vé phân biệt vé riêng/combo, bác bỏ giả định sai, và báo thiếu bằng chứng
+với dữ kiện hiện hành hoặc yêu cầu gài bẫy.
 Prompt train khớp với prompt trả lời có nguồn của backend: chỉ kể điều có nguồn;
 giải thích đủ ý mà không tự thêm dữ kiện; giá vé trong tài liệu có mốc thời gian,
 không tự gọi là giá hiện tại.
@@ -52,7 +54,7 @@ python finetune_llm/prepare_kaggle.py --train heritage-train-v2.csv --advice her
 ```
 
 Các bước notebook bên dưới áp dụng cho mọi gói: bộ gốc có 224/24, v2 có
-242/24, v3 có 252/24 mẫu train/valid. Việc bổ sung dữ liệu chưa chứng minh
+242/24, v3 có 298/24 mẫu train/valid. Việc bổ sung dữ liệu chưa chứng minh
 model trả lời chính xác hơn; cần train lại và đối chiếu Base/QLoRA trên bộ 365
 câu giữ riêng trước khi kết luận.
 

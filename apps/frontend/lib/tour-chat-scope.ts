@@ -13,6 +13,8 @@ const AREAS: TourArea[] = [
   { id: "lang-khai-dinh", title: "Lăng Khải Định", slugs: ["lang-khai-dinh", "khai-dinh-tomb"] },
   { id: "chua-thien-mu", title: "Chùa Thiên Mụ", slugs: ["chua-thien-mu", "thien-mu-pagoda"] },
   { id: "cung-an-dinh", title: "Cung An Định", slugs: ["cung-an-dinh"] },
+  { id: "cau-rong", title: "Cầu Rồng", slugs: ["cau-rong", "dragon-bridge"] },
+  { id: "cau-song-han", title: "Cầu Sông Hàn", slugs: ["cau-song-han", "han-river-bridge"] },
 ];
 
 // Extra display-name aliases supplement the route identities above. The backend
@@ -25,6 +27,8 @@ const PLACE_ALIASES: Record<string, string[]> = {
   "lang-khai-dinh": ["Ứng Lăng"],
   "chua-thien-mu": ["Chùa Linh Mụ"],
   "cung-an-dinh": ["An Định"],
+  "cau-rong": ["Dragon Bridge"],
+  "cau-song-han": ["Cầu Quay Sông Hàn", "Han River Bridge"],
 };
 
 function normalizedPlace(value: string): string {

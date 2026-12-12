@@ -117,6 +117,38 @@ class ScopeContractTests(unittest.TestCase):
                         heritage_context={"slug": "cung-an-dinh"})
         self.assertEqual(question_outside_area("Cung An Định ở đâu?", resolve_area(AREA)), area)
 
+    def test_da_nang_bridge_tours_have_distinct_scopes(self):
+        cau_rong = resolve_area("cau-rong")
+        self.assertEqual(cau_rong.id, "cau-rong")
+        self.assertEqual(cau_rong.title, "Cầu Rồng")
+        for alias in ("dragon-bridge", "Cầu Rồng", "Dragon Bridge"):
+            self.assertEqual(resolve_area(alias), cau_rong)
+
+        cau_song_han = resolve_area("cau-song-han")
+        self.assertEqual(cau_song_han.id, "cau-song-han")
+        self.assertEqual(cau_song_han.title, "Cầu Sông Hàn")
+        for alias in ("han-river-bridge", "Cầu Sông Hàn", "Cầu Quay Sông Hàn", "Han River Bridge"):
+            self.assertEqual(resolve_area(alias), cau_song_han)
+
+        self.assertEqual(
+            ChatRequest(message="Xin chào", active_area_id="cau-rong",
+                        heritage_context={"slug": "cau-rong"}).active_area_id,
+            "cau-rong",
+        )
+        self.assertEqual(
+            ChatRequest(message="Xin chào", active_area_id="cau-song-han",
+                        heritage_context={"slug": "cau-song-han"}).active_area_id,
+            "cau-song-han",
+        )
+        with self.assertRaises(ValidationError):
+            ChatRequest(message="Xin chào", active_area_id="cau-rong",
+                        heritage_context={"slug": "cau-song-han"})
+
+        self.assertEqual(question_outside_area("Cầu Sông Hàn quay lúc mấy giờ?", cau_rong), cau_song_han)
+        self.assertEqual(question_outside_area("Cầu Quay Sông Hàn ở đâu?", cau_rong), cau_song_han)
+        self.assertEqual(question_outside_area("Cầu Rồng phun lửa khi nào?", cau_song_han), cau_rong)
+        self.assertIsNone(question_outside_area("Cầu Rồng bắc qua sông Hàn dài bao nhiêu mét?", cau_rong))
+
     def test_rejects_unknown_mismatched_and_unbounded_context(self):
         cases = [dict(active_area_id="unknown"), dict(heritage_context={}),
                  dict(active_area_id=AREA, heritage_context={"slug": "lang-minh-mang"}),

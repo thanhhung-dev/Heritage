@@ -115,3 +115,6 @@ _bmap-output
 infra/
 *.tfstate
 *.tfstate.*
+
+/output_ckp
+finetune_llm/evaluation

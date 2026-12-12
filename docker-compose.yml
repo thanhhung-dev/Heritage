@@ -76,9 +76,12 @@ services:
       - "${LLAMA_PORT:-8080}:8080"
     volumes:
       - ./models/Qwen3-4B-Q4_K_M.gguf:/models/qwen3-4b-q4_k_m.gguf:ro
+      - ./models/heritage-qwen3-4b-qlora-step100-f16.gguf:/models/qlora-adapter.gguf:ro
     command:
     - --model
     - /models/qwen3-4b-q4_k_m.gguf
+    - --lora
+    - /models/qlora-adapter.gguf
     - --host
     - 0.0.0.0
     - --port
@@ -106,7 +109,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 6
-      start_period: 40s
+      start_period: 180s
 
 
   redis:
