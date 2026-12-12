@@ -31,9 +31,12 @@ export function ChatToggleButton({ panelId, open, bouncing = false, online, ques
       data-chat-trigger data-open={open} data-bounce={bouncing && !open} data-has-question={Boolean(invitation)}
       aria-label={open ? "Close heritage AI assistant" : invitation ? `Mở trợ lý AI: ${invitation}` : "Open heritage AI assistant"}
       aria-controls={panelId} aria-expanded={open} aria-hidden={open} tabIndex={open ? -1 : 0}>
+      {invitation && <span className={styles.triggerAlert}>
+        <span className={styles.triggerAlertHeader}><span aria-hidden="true">✦</span> Gợi ý khám phá</span>
+        <span className={styles.triggerQuestion}>{invitation}</span>
+      </span>}
       <span className={styles.triggerBot}><MilaAvatar /></span>
       <span className={styles.triggerLabel}>Ask AI</span>
-      {invitation && <span className={styles.triggerQuestion}>{invitation}</span>}
       <span className={styles.triggerClose} aria-hidden="true"><CloseOutlined /></span>
       <span className={`${styles.triggerStatus} ${!online ? styles.statusOffline : ""}`}
         role="img" aria-label={online ? "Online" : "Offline"} />
