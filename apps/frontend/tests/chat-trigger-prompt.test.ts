@@ -25,7 +25,10 @@ test("closed Ask AI trigger shows the grounded scene question as the invitation"
     panelId: "chat", open: false, online: true, question, onClick() {},
   }));
   assert.match(html, /data-chat-trigger/);
+  assert.match(html, /class="triggerAlert"/);
+  assert.match(html, /Gợi ý khám phá/);
   assert.ok(html.includes(question));
+  assert.ok(html.indexOf('class="triggerAlert"') < html.indexOf('class="triggerBot"'));
   assert.match(html, /Ask AI/);
   assert.match(html, /aria-expanded="false"/);
 });
@@ -42,6 +45,7 @@ test("trigger keeps its original invitation without a question or when chat is o
   }));
   assert.match(closed, /Ask AI/);
   assert.doesNotMatch(closed, /data-has-question="true"/);
+  assert.doesNotMatch(closed, /class="triggerAlert"/);
   assert.doesNotMatch(opened, /Câu hỏi không được hiện/);
   assert.doesNotMatch(offline, /Câu hỏi không được hiện/);
 });
