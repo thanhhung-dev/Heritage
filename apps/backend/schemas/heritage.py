@@ -152,6 +152,18 @@ class SceneHighlightOut(BaseModel):
     rotation: dict[str, Any] | list[Any]
     scale: dict[str, Any] | list[Any]
     animation_type: str | None = None
+    start_seconds: FiniteFloat = Field(
+        default=0.0, ge=0, description="Inclusive narration time in seconds; defaults to 0 for existing highlights.",
+    )
+    end_seconds: FiniteFloat | None = Field(
+        default=None, description="Exclusive narration time in seconds; null keeps the model visible until scene exit.",
+    )
+
+    @model_validator(mode="after")
+    def valid_interval(self) -> "SceneHighlightOut":
+        if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds must be greater than start_seconds")
+        return self
 
 
 #######################################################################

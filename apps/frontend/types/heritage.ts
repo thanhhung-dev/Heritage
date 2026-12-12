@@ -143,6 +143,9 @@ export interface HeritageSceneHighlight {
   rotation: number[] | Record<string, number>;
   scale: number[] | Record<string, number>;
   animation_type: string | null;
+  /** Authored narration interval; older payloads omit these fields. */
+  start_seconds?: number;
+  end_seconds?: number | null;
 }
 
 

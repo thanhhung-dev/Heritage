@@ -240,8 +240,8 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
       đầu tiên có ``captions_url``).
     - ``captionsVtt``: nội dung WebVTT đã lưu trong ``voice_clip.captions_vtt``.
       Tour đọc trường này, không cần fetch R2.
-    - ``timedHighlights``: bảng ``scene_highlight`` chưa lưu mốc thời gian nên
-      highlight bắt đầu ở 0s và kéo dài hết narration (``endSeconds = None``).
+    - ``timedHighlights``: dùng ``start_seconds`` / ``end_seconds`` đã biên tập;
+      highlight cũ mặc định từ 0s đến khi rời scene (``endSeconds = None``).
     - ``explore*``: lấy từ interactive đầu tiên có ``explore_area``.
     """
     narration_clip = next(
@@ -279,8 +279,8 @@ def _scene_playback(scene: SceneDetailOut) -> ScenePlaybackOut:
                 rotation=highlight.rotation,
                 scale=highlight.scale,
                 animation_type=highlight.animation_type,
-                startSeconds=0.0,
-                endSeconds=None,
+                startSeconds=highlight.start_seconds,
+                endSeconds=highlight.end_seconds,
             )
             for highlight in scene.highlights
         ],

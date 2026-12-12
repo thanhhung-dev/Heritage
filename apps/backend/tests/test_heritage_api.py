@@ -20,9 +20,11 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from apps.backend.api.heritage import get_service, router
 from apps.backend.integrations.assets import AssetUrlPolicy, configure_asset_policy
+from apps.backend.schemas.heritage import SceneHighlightOut
 from apps.backend.shared.config import (
     ConfigurationError,
     cors_origins,
@@ -685,6 +687,42 @@ class AssetUrlPolicyApiTests(HeritageApiTestBase):
 
 class TourContentTests(HeritageApiTestBase):
     """`playback` mirrors the Tapestry `tour.json` fixture the player consumes."""
+
+    def test_highlight_timing_rejects_invalid_narration_intervals(self) -> None:
+        for interval in [
+            {"start_seconds": -0.01}, {"start_seconds": float("nan")},
+            {"start_seconds": float("inf")},
+            {"start_seconds": 4.5, "end_seconds": 4.5},
+            {"start_seconds": 4.5, "end_seconds": 3},
+            {"end_seconds": float("inf")}, {"end_seconds": float("nan")},
+        ]:
+            with self.subTest(interval=interval), self.assertRaises(ValidationError):
+                SceneHighlightOut.model_validate(make_scene_highlight(**interval))
+
+    def test_tour_preserves_authored_highlight_timing_and_legacy_defaults(self) -> None:
+        configure_asset_policy(base_url="https://assets.heritage.vn")
+        scene = make_scene(sequence=4, scene_highlights=[
+            make_scene_highlight(id=601, model_url="visitors/photographer.glb",
+                                 start_seconds=3.0, end_seconds=None),
+            make_scene_highlight(id=602, model_url="visitors/pose-v.glb",
+                                 start_seconds=4.5, end_seconds=12.75),
+            make_scene_highlight(id=603),
+        ])
+        self._install_service([make_row(make_heritage(), [scene])])
+
+        response = self.client.get("/api/heritages/chua-thien-mu/tour")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        highlights = body["playback"]["s5"]["timedHighlights"]
+        self.assertEqual([
+            (h["id"], h["startSeconds"], h["endSeconds"]) for h in highlights
+        ], [(601, 3.0, None), (602, 4.5, 12.75), (603, 0.0, None)])
+        self.assertEqual(highlights[0]["model_url"],
+                         "https://assets.heritage.vn/visitors/photographer.glb")
+        self.assertEqual(highlights[1]["position"], [1.0, 1.0, 0.0])
+        self.assertEqual(body["payload"]["scenes"][0]["highlights"][1]["start_seconds"], 4.5)
+        self.assertEqual(body["payload"]["scenes"][0]["highlights"][1]["end_seconds"], 12.75)
 
     def _rows(self):
         overview = make_scene(
