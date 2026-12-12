@@ -67,7 +67,7 @@ async def suggest_tour_questions(
         questions = await propose_follow_ups(
             question=(
                 f"Người dùng vừa mở {focus} tại {area.title}. "
-                "Hãy chọn những hướng khám phá cụ thể nhất từ các nguồn hiện có."
+                "Chọn một câu hỏi khám phá cụ thể nhất có thể giải đáp từ các nguồn hiện có."
             ),
             answer="",
             area=area,
@@ -77,9 +77,10 @@ async def suggest_tour_questions(
             evidence=evidence,
             generate=generate,
             generation_details=generation_details,
-            timeout=min(timeout, 4.0),
-            max_tokens=512,
-            max_questions=2,
+            timeout=timeout,
+            max_tokens=256,
+            max_questions=1,
+            opening=True,
         )
         if answer_cache is not None and questions:
             await answer_cache.save_suggestions(
