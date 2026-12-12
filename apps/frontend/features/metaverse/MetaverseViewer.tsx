@@ -7,10 +7,11 @@ import ExploreTooltip from "@/features/tour/components/ExploreTooltip";
 import MobileJoystick from "@/features/tour/components/MobileJoystick";
 import type { TourEngine } from "@/features/tour/three/tour-engine";
 import { tapestryTourVarsStyle } from "@/styles/theme/heritageTheme";
-import type { HeritagePayload, HeritageInteractiveHighlight } from "@/types/heritage";
+import type { HeritagePayload } from "@/types/heritage";
+import type { MetaverseArtifactHighlight } from "@/features/metaverse/food-artifacts";
 import { resolveMetaverseSpawn } from "@/lib/metaverse-spawn";
 import { metaverseInteractions } from "@/lib/metaverse-interactions";
-import HighlightPanel from "@/features/tour/components/HighlightPanel";
+import ArtifactDialog from "@/features/metaverse/ArtifactDialog";
 import shellStyles from "@/app/(tour)/content/[slug]/content-shell.module.css";
 import styles from "@/features/metaverse/metaverse.module.css";
 
@@ -22,7 +23,7 @@ export default function MetaverseViewer({
 }) {
   const { heritage } = payload;
   const points = useMemo(() => metaverseInteractions(payload), [payload]);
-  const [selected, setSelected] = useState<HeritageInteractiveHighlight | null>(null);
+  const [selected, setSelected] = useState<MetaverseArtifactHighlight | null>(null);
   const [engine, setEngine] = useState<TourEngine | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
@@ -48,11 +49,13 @@ export default function MetaverseViewer({
   useEffect(() => {
     if (!engine) return;
     engine.setInteractiveHighlights(points);
+    engine.setFloatingArtifacts(points);
     const unsubscribe = engine.onHighlightSelect((point) => {
-      setSelected(point);
+      setSelected(points.find((item) => item.id === point?.id) ?? null);
     });
     return () => {
       unsubscribe();
+      engine.setFloatingArtifacts([]);
       engine.setInteractiveHighlights([]);
     };
   }, [engine, points]);
@@ -69,7 +72,7 @@ export default function MetaverseViewer({
   }, [engine, contextLost]);
 
   useEffect(() => {
-    if (selected) engine?.releaseWalkStick();
+    engine?.setWalkInputEnabled(!selected);
   }, [engine, selected]);
 
   const closeArtifact = () => {
@@ -161,12 +164,14 @@ export default function MetaverseViewer({
 
       {ready && (
         <>
-          <HighlightPanel
-            highlight={selected}
-            highlights={points}
+          {selected && <ArtifactDialog
+            key={selected.id}
+            point={selected}
+            engine={engine}
+            sourceUrl={selected.source_url}
             onClose={closeArtifact}
-            showCloseButton
-          />
+          />}
+          {!selected && points.length > 0 && <p className={styles.pickHint}>Bấm vào cổ vật để xem mô hình 3D và thông tin</p>}
           {!selected && <ExploreTooltip key={attempt} />}
           {!selected && <MobileJoystick onChange={(x, y) => engine.setWalkStick(x, y)} onRelease={() => engine.releaseWalkStick()} />}
         </>

@@ -115,6 +115,35 @@ export function createInteractiveHighlights(
   let hoveredPoint: THREE.Vector3 | null = null;
   let selectedId: number | null = null;
   let concealOnSelect = true;
+  let indexedRoot: THREE.Object3D | null = null;
+  let meshTargets: { object: THREE.Object3D; id: number | null }[] = [];
+  const bounds = new THREE.Box3();
+  const boundsHit = new THREE.Vector3();
+  const meshRaycaster = new THREE.Raycaster();
+  const meshHits: THREE.Intersection[] = [];
+
+  function isVisible(object: THREE.Object3D) {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      if (!current.visible) return false;
+      current = current.parent;
+    }
+    return true;
+  }
+
+  function boundDistance(object: THREE.Object3D, raycaster: THREE.Raycaster) {
+    if (!isVisible(object) || !object.layers.test(raycaster.layers)) return Infinity;
+    // Animated/instanced bounds need their own update rules; retain exact picking.
+    if (!(object instanceof THREE.Mesh) || object instanceof THREE.SkinnedMesh
+      || object instanceof THREE.InstancedMesh) return 0;
+    const geometry = object.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox) return 0;
+    bounds.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld);
+    if (bounds.containsPoint(raycaster.ray.origin)) return 0;
+    if (!raycaster.ray.intersectBox(bounds, boundsHit)) return Infinity;
+    return raycaster.ray.origin.distanceTo(boundsHit);
+  }
 
   function getItem(id: number | null) {
     return items.find((item) => item.id === id) ?? null;
@@ -209,13 +238,51 @@ export function createInteractiveHighlights(
     if (!getModelRoot || !items.some((item) => item.mesh_name?.trim())) return null;
     const root = getModelRoot();
     if (!root) return null;
-    const hits = raycaster.intersectObject(root, true);
-    for (const hit of hits) {
-      if (!hit.object.visible) continue;
-      const matched = matchHighlightByMeshName(hit.object, items);
-      if (matched) return matched.id;
+    if (indexedRoot !== root) {
+      meshTargets = [];
+      root.traverse((object) => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Line
+          || object instanceof THREE.Points || object instanceof THREE.Sprite) {
+          meshTargets.push({ object, id: matchHighlightByMeshName(object, items)?.id ?? null });
+        }
+      });
+      indexedRoot = root;
     }
-    return null;
+    root.updateWorldMatrix(true, true);
+    meshRaycaster.ray.copy(raycaster.ray);
+    meshRaycaster.near = raycaster.near;
+    meshRaycaster.far = raycaster.far;
+    meshRaycaster.camera = raycaster.camera;
+    meshRaycaster.layers.mask = raycaster.layers.mask;
+    meshRaycaster.params = raycaster.params;
+
+    // No exhibit under the pointer ⇒ no triangle work on the room/background.
+    const candidates = meshTargets
+      .filter((target) => target.id !== null)
+      .map((target) => ({ ...target, distance: boundDistance(target.object, raycaster) }))
+      .filter((target) => Number.isFinite(target.distance) && target.distance <= raycaster.far)
+      .sort((a, b) => a.distance - b.distance);
+    let nearestId: number | null = null;
+    for (const candidate of candidates) {
+      if (candidate.distance > meshRaycaster.far) break;
+      meshHits.length = 0;
+      meshRaycaster.intersectObject(candidate.object, false, meshHits);
+      const hit = meshHits[0];
+      if (hit && (nearestId === null || hit.distance < meshRaycaster.far)) {
+        nearestId = candidate.id;
+        meshRaycaster.far = hit.distance;
+      }
+    }
+    if (nearestId === null) return null;
+
+    // Test only possible occluders in front of the nearest exhibit surface.
+    for (const target of meshTargets) {
+      if (target.id !== null || boundDistance(target.object, raycaster) > meshRaycaster.far) continue;
+      meshHits.length = 0;
+      meshRaycaster.intersectObject(target.object, false, meshHits);
+      if (meshHits[0] && meshHits[0].distance < meshRaycaster.far) return null;
+    }
+    return nearestId;
   }
 
   function hitTestId(raycaster: THREE.Raycaster, allowMeshWhenSelected = false): number | null {
@@ -242,6 +309,9 @@ export function createInteractiveHighlights(
     hoverTextures.clear();
     group.clear();
     items = [];
+    indexedRoot = null;
+    meshTargets = [];
+    meshHits.length = 0;
     hoveredId = null;
     hoveredPoint = null;
     selectedId = null;

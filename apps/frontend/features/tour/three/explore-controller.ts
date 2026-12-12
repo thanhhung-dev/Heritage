@@ -107,6 +107,13 @@ export function createExploreController(
       input?.releaseStick();
     },
 
+    setWalkInputEnabled(enabled: boolean) {
+      if (!walk || !input) return;
+      input.clear();
+      if (enabled) input.attach();
+      else input.detach();
+    },
+
     enter(mode: ExploreMode, eyeHeight?: number) {
       activeMode = mode;
       if (!entry) {

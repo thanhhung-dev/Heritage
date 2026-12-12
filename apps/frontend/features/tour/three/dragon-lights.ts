@@ -308,6 +308,7 @@ export function createDragonLighting(bridgeRoot: THREE.Group, invalidate: () => 
   let nightAmount = 0;
   let disposed = false;
   let loading: Promise<void> | null = null;
+  let fallback: THREE.HemisphereLight | null = null;
   const saved: SavedLed[] = [];
   const built: BuiltBridgeLight[] = [];
   const seen = new Set<THREE.Material>();
@@ -347,6 +348,10 @@ export function createDragonLighting(bridgeRoot: THREE.Group, invalidate: () => 
   const apply = () => {
     applyLedNight(saved, nightAmount);
     const active = nightAmount > 0;
+    if (fallback) {
+      fallback.intensity = 0.35 * nightAmount;
+      fallback.visible = active;
+    }
     for (const item of built) {
       const base = item.light.userData.baseIntensity;
       const gain = item.light.userData.gain;
@@ -402,6 +407,9 @@ export function createDragonLighting(bridgeRoot: THREE.Group, invalidate: () => 
         const selected = coverageLightRecords(
           selectBridgeLights(payload.lights ?? [], bridgeLightBudget(isCoarseViewport())), payload.lights ?? [],
         );
+        if (!selected.some((record) => record.group === "LED_DenDuong_ThucTe")) {
+          throw new Error("Cấu hình đèn cầu thiếu đèn đường.");
+        }
         if (selected.some((light) => light.blenderType === "AREA")) RectAreaLightUniformsLib.init();
         for (const record of selected) {
           if (disposed) return;
@@ -413,9 +421,25 @@ export function createDragonLighting(bridgeRoot: THREE.Group, invalidate: () => 
           if (item.target) bridgeRoot.add(item.target);
           built.push(item);
         }
+        if (fallback) {
+          fallback.removeFromParent();
+          fallback.dispose();
+          fallback = null;
+        }
         apply();
         invalidate();
-      })();
+      })().catch((error: unknown) => {
+        loading = null;
+        if (!disposed) {
+          // Keep the deck readable if the separately exported light rig is unavailable.
+          fallback ??= new THREE.HemisphereLight(0xc9d8ff, 0x343039, 0);
+          fallback.name = "bridge-night-fallback";
+          bridgeRoot.add(fallback);
+          apply();
+          invalidate();
+        }
+        throw error;
+      });
       return loading;
     },
     setNightAmount(amount: number) {
@@ -450,6 +474,9 @@ export function createDragonLighting(bridgeRoot: THREE.Group, invalidate: () => 
     dispose() {
       disposed = true;
       receivers.dispose();
+      fallback?.removeFromParent();
+      fallback?.dispose();
+      fallback = null;
       for (const item of built) {
         bridgeRoot.remove(item.light);
         if (item.target) bridgeRoot.remove(item.target);

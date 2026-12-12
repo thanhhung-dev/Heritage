@@ -443,3 +443,60 @@ test("night shader preparation includes the rig and restores daytime before the 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a failed rig load keeps night visible and can retry the original street lighting", async () => {
+  const payload = JSON.parse(readFileSync(new URL("../public/models/cau-rong/CauRong_Blender_Lights.json", import.meta.url), "utf8"));
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return requests === 1
+      ? { ok: false, status: 404 }
+      : { ok: true, json: async () => payload };
+  }) as typeof fetch;
+  const root = new THREE.Group();
+  const lighting = createDragonLighting(root, () => {});
+  try {
+    lighting.setNightAmount(1);
+    await assert.rejects(lighting.load(), /404/);
+    const fallback = root.children.find((object) => object instanceof THREE.HemisphereLight);
+    assert.ok(fallback instanceof THREE.HemisphereLight);
+    assert.ok(fallback.visible && fallback.intensity > 0);
+    lighting.setNightAmount(0);
+    assert.equal(fallback.visible, false);
+    assert.equal(fallback.intensity, 0);
+    lighting.setNightAmount(1);
+    await lighting.load();
+    assert.equal(requests, 2);
+    assert.equal(fallback.parent, null);
+    assert.equal(lighting.lightCount(), DESKTOP_LIGHT_BUDGET);
+    assert.ok(root.children.some((object) => object.name.startsWith("LED_DenDuong")));
+  } finally {
+    lighting.dispose();
+    globalThis.fetch = originalFetch;
+    assert.equal(root.children.length, 0);
+  }
+});
+
+test("an empty rig is a loading failure and a disposed rig cannot add fallback lights", async () => {
+  const originalFetch = globalThis.fetch;
+  let respond!: (response: Response) => void;
+  globalThis.fetch = () => new Promise<Response>((resolve) => { respond = resolve; });
+  const root = new THREE.Group();
+  const lighting = createDragonLighting(root, () => {});
+  try {
+    lighting.setNightAmount(1);
+    const pending = lighting.load();
+    respond({ ok: true, json: async () => ({ lights: [] }) } as Response);
+    await assert.rejects(pending, /đèn/);
+    assert.ok(root.children.some((object) => object instanceof THREE.HemisphereLight));
+    const retry = lighting.load();
+    lighting.dispose();
+    respond({ ok: false, status: 503 } as Response);
+    await assert.rejects(retry, /503/);
+    assert.equal(root.children.length, 0);
+  } finally {
+    lighting.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});

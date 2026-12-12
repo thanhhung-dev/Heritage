@@ -1,13 +1,16 @@
 import type { HeritageInteractiveHighlight, HeritagePayload } from "@/types/heritage";
+import { resolveFoodArtifact } from "@/features/metaverse/food-artifacts";
 
 export interface NamedSceneNode {
   name?: string | null;
+  userData?: { name?: unknown };
   parent?: NamedSceneNode | null;
 }
 
 /** Exhibits belong to the heritage's Metaverse, independently of Story scenes. */
 export function metaverseInteractions(payload: HeritagePayload) {
   return [...(payload.heritage.metaverse_config?.highlights ?? [])]
+    .map((point) => resolveFoodArtifact(payload.heritage.slug, point))
     .sort((a, b) => a.sort_order - b.sort_order);
 }
 
@@ -29,8 +32,11 @@ export function matchHighlightByMeshName(
 
   let current: NamedSceneNode | null | undefined = node;
   while (current) {
-    const name = current.name?.trim();
-    if (name) {
+    // GLTFLoader sanitizes Object3D.name but preserves the Blender node name here.
+    const originalName = current.userData?.name;
+    for (const candidate of [originalName, current.name]) {
+      if (typeof candidate !== "string") continue;
+      const name = candidate.trim();
       const match = byExact.get(name) ?? byLower.get(name.toLowerCase());
       if (match) return match;
     }

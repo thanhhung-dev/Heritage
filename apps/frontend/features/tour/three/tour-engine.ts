@@ -16,6 +16,7 @@ import { isDragonModelUrl } from "./dragon-model";
 import { createDragonBreath } from "./dragon-breath";
 import { createWater } from "./water";
 import { createModelLoader, type ModelProgress } from "./model-loader";
+import { createTourBenchmark, markBenchmark, recordBenchmarkFrame } from "./benchmark";
 import { tickTextureSharpen, textureSharpenActive } from "./progressive-ktx2";
 import { createCameraController } from "./camera-controller";
 import { createCameraPath, type CameraPath } from "./camera-path";
@@ -25,6 +26,9 @@ import {
   type ExploreMode,
 } from "./explore-controller";
 import { createInteractiveHighlights } from "./interactive-highlights";
+import { cloneArtifactPreview } from "./artifact-preview";
+import { createArtifactRoomMotion } from "./artifact-room-motion";
+import { attachPointerSelection } from "./pointer-selection";
 import { camLog, camWarn, cameraDebugEnabled, fmtVec } from "./camera-debug";
 import {
   createSceneHighlights,
@@ -210,6 +214,9 @@ export function createTourEngine(
   onError: (error: unknown) => void,
   onProgress?: (progress: ModelProgress) => void,
 ) {
+  const benchmark = createTourBenchmark();
+  markBenchmark(benchmark, "engine-start");
+  let benchmarkModelShown = false;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     // Máy có hai GPU (laptop) sẽ dùng GPU rời thay vì GPU tích hợp — chênh nhau
@@ -278,6 +285,8 @@ export function createTourEngine(
   let glbCameras: THREE.Camera[] = [];
   /** Gốc model đã nạp — cần để tìm node đích và bắn tia khi đọc camera từ GLB. */
   let glbRoot: THREE.Object3D | null = null;
+  const artifactRoomMotion = createArtifactRoomMotion();
+  let floatingArtifacts: HeritageInteractiveHighlight[] = [];
   /** Mỗi URL một gốc. Đổi cảnh cùng file thì không tải lại — giống đổi set Tapestry. */
   const worlds = new Map<string, { root: THREE.Object3D; cameras: THREE.Camera[] }>();
   let activeWorldUrl: string | null = null;
@@ -428,6 +437,7 @@ export function createTourEngine(
     else if (!entry.root.parent) scene.add(entry.root);
     entry.root.visible = true;
     glbRoot = entry.root;
+    artifactRoomMotion.set(glbRoot, floatingArtifacts);
     explore.setCollisionRoot(entry.root);
     glbCameras = entry.cameras;
     activeWorldUrl = url;
@@ -466,10 +476,14 @@ export function createTourEngine(
       await lightsReady;
       if (disposed) return;
       showWorld(modelUrl, rememberWorld(modelUrl, gltf), true);
+      benchmarkModelShown = true;
+      markBenchmark(benchmark, "model-attached");
       await compileWorldShaders(modelUrl).catch(() => undefined);
       if (disposed) return;
+      markBenchmark(benchmark, "model-ready");
       onStatus(null);
     } catch (error) {
+      markBenchmark(benchmark, "model-error");
       notifyRefining(false);
       if (!disposed) onError(error);
     }
@@ -496,6 +510,9 @@ export function createTourEngine(
 
   renderer.setAnimationLoop(() => {
     const delta = Math.min(clock.getDelta(), 0.1);
+    // Update world matrices before walking collision and pointer raycasts.
+    const artifactsMoved = artifactRoomMotion.update(delta, reducedMotion.matches,
+      document.hidden || highlights.selectedId() !== null);
 
     const playbackClock = stepPlaybackClockState(playbackState, delta);
 
@@ -545,6 +562,7 @@ export function createTourEngine(
     // badge đang thu nhỏ/phình ra phải kéo theo việc vẽ tiếp, nếu không nó đứng
     // hình sau frame đầu vì vòng lặp này chỉ vẽ khi có gì đó thay đổi.
     const badgesAnimating = highlights.update(camera, delta);
+    flushPointerHover();
     const cloudsMoved = environment.update(delta);
     const waterMoved = water.update(delta);
     const ledsChanged = dragonLighting?.update(delta, !document.hidden && !reducedMotion.matches) ?? false;
@@ -554,20 +572,34 @@ export function createTourEngine(
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || ledsChanged || breathChanged || sharpening) {
+    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || artifactsMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || ledsChanged || breathChanged || sharpening) {
       if (pendingPixelRatio !== null) {
         renderer.setPixelRatio(pendingPixelRatio);
         pendingPixelRatio = null;
         syncDrawingBuffer();
       }
+      const renderStart = benchmark?.capture ? performance.now() : 0;
       renderer.render(scene, camera);
+      if (benchmark) {
+        const at = performance.now();
+        if (benchmarkModelShown) markBenchmark(benchmark, "first-model-render");
+        recordBenchmarkFrame(benchmark, {
+          at, cpuMs: at - renderStart, calls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(),
+        });
+        if (benchmarkModelShown && !refining && !textureSharpenActive()) {
+          markBenchmark(benchmark, "first-post-refinement-render");
+        }
+      }
       tickTextureSharpen(renderer);
+      if (benchmarkModelShown && !refining && !textureSharpenActive()) {
+        markBenchmark(benchmark, "refinement-drained");
+      }
       needsRender = textureSharpenActive();
       trackFrame(delta);
     }
   });
 
-  const pointerStart = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   /**
@@ -577,17 +609,23 @@ export function createTourEngine(
    */
   const lastHoverPointer = new THREE.Vector2(Number.NaN, Number.NaN);
   let lastSkipLogAt = 0;
+  let pendingHover: { clientX: number; clientY: number } | null = null;
 
-  const updateRaycaster = (event: PointerEvent) => {
+  const updateRaycaster = (event: { clientX: number; clientY: number }) => {
     const rect = renderer.domElement.getBoundingClientRect();
 
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -(((event.clientY - rect.top) / rect.height) * 2 - 1);
 
+    // Hover is flushed after camera updates, before renderer.render syncs matrices.
+    camera.updateWorldMatrix(true, false);
     raycaster.setFromCamera(pointer, camera);
   };
 
-  const onPointerMove = (event: PointerEvent) => {
+  function flushPointerHover() {
+    const event = pendingHover;
+    if (!event) return;
+    pendingHover = null;
     updateRaycaster(event);
     // Chỉ đánh giá lại hover khi con trỏ THỰC SỰ di chuyển, và không đánh giá khi
     // camera đang bay tới badge — badge trượt trên màn hình nên raycast không đáng
@@ -601,6 +639,10 @@ export function createTourEngine(
       camLog("hover", "bỏ qua đánh giá hover: camera đang bay tới badge");
     }
     invalidate();
+  }
+  const onPointerMove = (event: PointerEvent) => {
+    // Keep only the newest position; raycast once in the engine's next frame.
+    pendingHover = { clientX: event.clientX, clientY: event.clientY };
   };
   let authoringMove: ((id: number, position: [number, number, number]) => void) | null = null;
   let authoringDrag: { id: number; object: THREE.Object3D; plane: THREE.Plane; offset: THREE.Vector3 } | null = null;
@@ -654,24 +696,14 @@ export function createTourEngine(
     event.stopImmediatePropagation();
     invalidate();
   };
-  const onPointerDown = (event: PointerEvent) =>
-    pointerStart.set(event.clientX, event.clientY);
-
-  const onPointerUp = (event: PointerEvent) => {
-    if (
-      pointerStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) >
-      6
-    )
-      return;
-
+  const detachPointerSelection = attachPointerSelection(renderer.domElement, (event) => {
+    pendingHover = null;
     updateRaycaster(event);
     highlights.pick(raycaster);
     invalidate();
-  };
+  });
 
   renderer.domElement.addEventListener("pointermove", onPointerMove);
-  renderer.domElement.addEventListener("pointerdown", onPointerDown);
-  renderer.domElement.addEventListener("pointerup", onPointerUp);
   renderer.domElement.addEventListener("pointerdown", onAuthoringPointerDown, true);
   renderer.domElement.addEventListener("pointermove", onAuthoringPointerMove, true);
   renderer.domElement.addEventListener("pointerup", finishAuthoringDrag, true);
@@ -705,6 +737,7 @@ export function createTourEngine(
   const notifyRefining = (loading: boolean) => {
     if (refining === loading) return;
     refining = loading;
+    if (!loading) markBenchmark(benchmark, "textures-settled");
     for (const listener of refiningListeners) listener(loading);
   };
   void load();
@@ -903,6 +936,9 @@ export function createTourEngine(
     getWorldBounds() {
       return glbRoot ? new THREE.Box3().setFromObject(glbRoot) : null;
     },
+    getArtifactPreview(highlight: HeritageInteractiveHighlight) {
+      return cloneArtifactPreview(glbRoot, highlight);
+    },
 
     setSceneLookAround(active: boolean, allowed = false) {
       sceneLookAround = active;
@@ -1017,6 +1053,9 @@ export function createTourEngine(
     },
     releaseWalkStick() {
       explore.releaseWalkStick();
+    },
+    setWalkInputEnabled(enabled: boolean) {
+      explore.setWalkInputEnabled(enabled);
     },
     resetExplore(duration = 0) {
       cameraController.clearDollyTarget();
@@ -1191,6 +1230,11 @@ export function createTourEngine(
       }
       return applyGLBCamera(source, duration);
     },
+    setFloatingArtifacts(items: HeritageInteractiveHighlight[]) {
+      floatingArtifacts = [...items];
+      artifactRoomMotion.set(glbRoot, floatingArtifacts);
+      invalidate();
+    },
     setInteractiveHighlights(items: HeritageInteractiveHighlight[]) {
       if (authoringDrag) return;
       cameraController.clearDollyTarget();
@@ -1258,9 +1302,10 @@ export function createTourEngine(
       releaseCameraPath();
       observer.disconnect();
       renderer.setAnimationLoop(null);
+      artifactRoomMotion.dispose();
+      pendingHover = null;
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
-      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
-      renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      detachPointerSelection();
       renderer.domElement.removeEventListener("pointerdown", onAuthoringPointerDown, true);
       renderer.domElement.removeEventListener("pointermove", onAuthoringPointerMove, true);
       renderer.domElement.removeEventListener("pointerup", finishAuthoringDrag, true);
