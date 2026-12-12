@@ -8,14 +8,14 @@ the same path. Area boundaries, reviewed passage restrictions, `use_rag`, web
 availability and evidence validation still apply. A failed web lookup must not
 be presented as successful verification.
 
-Current visitor information (opening hours, ticket prices and visit rules) goes
-to web research before answer generation. A pure visitor-information question
-skips the heritage index; a mixed history/visitor-information question keeps
-internal retrieval and adds web evidence before generating the answer. Explicit
-requests to search the web also trigger research before answering. Other factual
-questions retain the RAG-first path and `insufficient_evidence` web fallback.
-Intent recognition uses local rules without another model call; unrecognized
-requests continue through the existing retrieval path.
+Current visitor information (opening hours, ticket prices and visit rules)
+retrieves internal OpenSearch evidence first, including for pure visitor questions.
+If no relevant evidence is found, or the answer model reports insufficient
+evidence, web research supplements it. A question about the current scene may
+retry within the same area without the scene hint before consulting the web;
+a selected highlight never widens beyond its reviewed passage links. Explicit
+requests to search the web still trigger research before answering. Visit advice
+retains its separate internal-plus-web path above.
 
 Tavily searches across the public web by default. The previous six-domain whitelist
 is no longer applied to search results or extracted pages.

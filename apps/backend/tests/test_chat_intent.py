@@ -4,7 +4,6 @@ import unittest
 from apps.backend.services.chat_intent import (
     is_visit_advice,
     is_visitor_ops,
-    needs_current_visit_info,
 )
 
 
@@ -21,7 +20,6 @@ class VisitIntentTests(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertTrue(is_visit_advice(question))
-                self.assertFalse(needs_current_visit_info(question))
 
     def test_mixed_advice_and_facts_are_still_advice(self):
         for question in (
@@ -49,7 +47,7 @@ class VisitIntentTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(is_visit_advice(question))
 
-    def test_current_visitor_info_routes_to_web(self):
+    def test_current_visitor_info_is_recognized_without_visit_advice(self):
         for question in (
             'Hôm nay mở cửa đến mấy giờ?',
             'Giá vé Lăng Tự Đức hiện nay là bao nhiêu?',
@@ -59,18 +57,16 @@ class VisitIntentTests(unittest.TestCase):
             'Tôi nên mua vé ở đâu?',
         ):
             with self.subTest(question=question):
-                self.assertTrue(needs_current_visit_info(question))
                 self.assertTrue(is_visitor_ops(question))
                 self.assertFalse(is_visit_advice(question))
 
-    def test_mixed_history_and_current_info_retains_both_sources(self):
+    def test_mixed_history_and_current_info_stays_factual(self):
         for question in (
             'Lăng Tự Đức có lịch sử thế nào và giá vé hôm nay bao nhiêu?',
             'Ai khắc tấm bia này và giá vé hiện nay bao nhiêu?',
             'Bia này làm bằng gì và hôm nay mở cửa đến mấy giờ?',
         ):
             with self.subTest(question=question):
-                self.assertTrue(needs_current_visit_info(question))
                 self.assertFalse(is_visitor_ops(question))
                 self.assertFalse(is_visit_advice(question))
 

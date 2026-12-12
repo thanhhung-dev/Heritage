@@ -1,4 +1,4 @@
-"""Conservative routing for visit advice and current visitor information."""
+"""Recognize visit advice and pure visitor-operations questions."""
 from __future__ import annotations
 
 import re
@@ -24,13 +24,8 @@ _ADVICE = re.compile(
 )
 
 
-def needs_current_visit_info(question: str) -> bool:
-    """Mixed history/advice questions still need web evidence for visitor facts."""
-    return bool(_VISITOR_INFO.search(normalized(question)))
-
-
 def is_visitor_ops(question: str) -> bool:
-    """Pure visitor information can skip the heritage index; mixed questions cannot."""
+    """Pure visitor information can abstain when no source is available."""
     norm = normalized(question)
     return bool(_VISITOR_INFO.search(norm)) and not _HERITAGE_QUESTION.search(norm)
 

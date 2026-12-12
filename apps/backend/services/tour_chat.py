@@ -17,7 +17,7 @@ from apps.backend.ai.answering.conversation import (
     prior_user_questions, rewrite_followup, visible_answer,
 )
 from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
-from apps.backend.services.chat_intent import is_visit_advice, needs_current_visit_info
+from apps.backend.services.chat_intent import is_visit_advice
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
 from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.stage_time import stage_timer
@@ -28,7 +28,6 @@ from apps.backend.services.evidence_context import (
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.graph_index import evidence_relation_groups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
-from apps.backend.services.tour_navigation import prepare_navigation
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
     question_outside_area, resolve_area, scoped_missing, scoped_refusal,
@@ -67,21 +66,6 @@ async def _answer_in_area(
     on_status: Callable[[str], None] | None = None,
     answer_cache: RedisAnswerStore | None = None,
 ) -> dict:
-    effective, invitation = await prepare_navigation(request, reply_context, generate, generation_details)
-    if invitation is not None:
-        return invitation
-    if effective is not request:
-        # The visitor asks about the retained topic, not an unrelated selected
-        # marker. Keep the public viewing snapshot while removing that filter.
-        result = await _answer_in_area(
-            effective, repository, generate, generation_details,
-            reply_context=reply_context.model_copy(update={
-                "highlight_id": None, "highlight_title": None, "highlight_description": None,
-                "passage_links": {}, "story_id": None,
-            }), on_status=on_status, answer_cache=answer_cache,
-        )
-        result["reply_context"] = reply_context.model_copy(update={"story_id": None}).model_dump()
-        return result
     if not chat_requires_sources():
         try:
             return await answer_as_companion(request, generate, generation_details,
@@ -150,8 +134,7 @@ async def _answer_in_area(
         return response(resolution.clarification_question, "clarification")
     ops = is_visitor_ops(question)
     advice = is_visit_advice(original_question) or is_visit_advice(question)
-    force_web = (web_search_requested(original_question) or web_search_requested(question)
-                 or needs_current_visit_info(original_question) or needs_current_visit_info(question) or advice)
+    force_web = web_search_requested(original_question) or web_search_requested(question) or advice
 
     scene_hint = request.scene_context
     if reply_context:
@@ -165,7 +148,9 @@ async def _answer_in_area(
 
     evidence = []
     graph_context = []
-    if not social and destination is None and not unmapped_marker and not recall and (advice or not ops):
+    narrowed = False
+    widened = False
+    if not social and destination is None and not unmapped_marker and not recall:
         search_question = question
         scene_title = scene_hint.get("title") if isinstance(scene_hint, dict) else None
         scene_reference = is_scene_deictic(question)
@@ -174,6 +159,7 @@ async def _answer_in_area(
         elif ((scene_reference or (reply_context and reply_context.story_id))
               and isinstance(scene_title, str) and scene_title.strip() and allowed_output(scene_title)):
             search_question += f"\nCảnh đang xem: {scene_title[:200]}"
+            narrowed = True
             if reply_context and reply_context.highlight_title:
                 search_question += f"\nĐiểm được chọn: {reply_context.highlight_title}"
         try:
@@ -192,6 +178,32 @@ async def _answer_in_area(
             and (links is None or str(item.id) in links)
         ]
         graph_context = result.graph_context
+
+    async def widen_to_area() -> bool:
+        nonlocal evidence, graph_context, widened
+        if not narrowed or widened or selected_marker or social or destination is not None or recall:
+            return False
+        widened = True
+        broad_options: dict = {"active_area_id": area.id, "limit": 6 if is_overview_question(question) else 4}
+        if on_status is not None:
+            broad_options["on_status"] = on_status
+        try:
+            broad_result = await repository.search_evidence(question, **broad_options)
+        except Exception:
+            return False
+        existing_ids = {str(item.id) for item in evidence}
+        broad_items = [
+            item for item in broad_result.evidence
+            if getattr(item, "active_area_id", None) == area.id and str(item.id) not in existing_ids
+        ]
+        if not broad_items:
+            return False
+        evidence = broad_items
+        graph_context = broad_result.graph_context
+        return True
+
+    if not evidence and not force_web:
+        await widen_to_area()
 
     story = next((story for story in guide_stories(area.id, reply_context.scene_title, reply_context.highlight_title)
                   if story.id == reply_context.story_id), None) if reply_context else None
@@ -254,7 +266,7 @@ async def _answer_in_area(
     evidence = selected
     if selected_marker and not evidence and not social and destination is None and not dialogue:
         return response(scoped_missing(area), "insufficient_evidence")
-    if ops and not web_evidence and not social and destination is None and not recall:
+    if ops and not evidence and not web_evidence and not social and destination is None and not recall:
         return response(
             "Mình chưa tra được thông tin hiện hành về câu này. "
             "Bạn xem thông báo chính thức của điểm tham quan nhé.",
@@ -422,6 +434,25 @@ async def _answer_in_area(
             and answer_pack is not None and answer_pack.compacted
             and answer_deadline - asyncio.get_running_loop().time() > 15.0):
         context, accepted_graph = attach_graph(answer_pack.expanded_context)
+        fingerprint = None
+        try:
+            if on_status:
+                on_status("synthesizing")
+            answer = parse(*await asyncio.to_thread(infer))
+        except Exception:
+            return abstain("generation_or_contract_failed")
+
+    if (answer.answer_type == "insufficient_evidence" and not searched_web
+            and not social and destination is None and not recall
+            and answer_deadline - asyncio.get_running_loop().time() > 15.0
+            and await widen_to_area()):
+        broad_pack = compact_evidence(
+            evidence, question, focus="", area_title=area.title,
+            budget=answer_budget(question), id_fn=lambda item: str(item.id), required_ids=required_ids,
+        )
+        evidence = list(broad_pack.evidence)
+        ids = {str(item.id) for item in evidence}
+        context, accepted_graph = attach_graph(broad_pack.context)
         fingerprint = None
         try:
             if on_status:

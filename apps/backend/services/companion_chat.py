@@ -11,11 +11,11 @@ import httpx
 
 from apps.backend.ai.answering.conversation import (
     ConversationAnswer, dialogue_turns, evidence_cite_id, prompt_evidence,
-    is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops, prior_user_questions,
+    is_dialogue_question, is_scene_deictic, is_social_turn, prior_user_questions,
     retrieval_question, rewrite_followup, visible_answer,
 )
 from apps.backend.shared.common.config import chat_requires_sources
-from apps.backend.services.chat_intent import is_visit_advice, needs_current_visit_info
+from apps.backend.services.chat_intent import is_visit_advice
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
@@ -85,7 +85,7 @@ async def answer_as_companion(
     if not question:
         raise CompanionChatError(400, "message trống")
 
-    force_web = web_search_requested(question) or needs_current_visit_info(question)
+    force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
     area_id = request.active_area_id
     area = resolve_area(area_id) if area_id else None
@@ -147,9 +147,8 @@ async def answer_as_companion(
         recall = resolution.decision == "recall"
         social_turn = resolution.decision == "social"
 
-    visitor_ops = is_visitor_ops(question)
     advice = is_visit_advice(original_question) or is_visit_advice(question)
-    force_web = force_web or needs_current_visit_info(question) or advice
+    force_web = force_web or advice
 
     plain_task = re.match(
         r"^(?:noi chuyen\b|dich (?:cau|doan|sang)\b|"
@@ -168,6 +167,8 @@ async def answer_as_companion(
         scene_title = (reply_context.scene_title or "") if reply_context and is_scene_deictic(question) else ""
         effective_focus = focus or scene_title
         area_title = area.title if area else ""
+        narrowed = bool(scene_title) and not (reply_context and reply_context.highlight_id is not None)
+        widened = False
         if (answer_cache is not None and area and reply_context and request.tour_context
                 and request.heritage_id and not history and not force_web and not is_relation_question(question)
                 and request.heritage_context is None and request.scene_context is None):
@@ -200,7 +201,7 @@ async def answer_as_companion(
         search_text = retrieval_question(
             question, area_title=area_title, scene_title=scene_title, artifact_title=focus,
         )
-        if request.use_rag and (advice or not visitor_ops):
+        if request.use_rag:
             if on_status:
                 on_status("searching")
             options = {"active_area_id": area_id} if area_id else {}
@@ -228,6 +229,41 @@ async def answer_as_companion(
 
 
         searched_web = False
+
+        async def widen_to_area() -> bool:
+            nonlocal evidence, context, widened
+            if not narrowed or widened or not request.use_rag:
+                return False
+            widened = True
+            broad_text = retrieval_question(question, area_title=area_title)
+            broad_options = {"active_area_id": area_id} if area_id else {}
+            broad_options["limit"] = 6 if is_overview_question(question) else 4
+            try:
+                with stage_timer("retrieval_area_fallback"):
+                    broad_result = await repository.search_evidence(broad_text, **broad_options)
+            except Exception as error:
+                log.warning("companion_area_fallback_failed error_type=%s", type(error).__name__)
+                return False
+            existing_ids = {str(item.id) for item in evidence}
+            broad_items = [
+                item for item in broad_result.evidence
+                if (not area_id or getattr(item, "active_area_id", None) == area_id)
+                and str(item.id) not in existing_ids
+            ]
+            if not broad_items:
+                return False
+            broad_pack = compact_evidence(
+                broad_items, question, focus="", area_title=area_title,
+                budget=ASSESS_CONTEXT_BUDGET, expanded_budget=answer_budget(question),
+            )
+            if not broad_pack.evidence:
+                return False
+            evidence = list(broad_pack.evidence)
+            context = broad_pack.assessment_context
+            return True
+
+        if not evidence and not force_web:
+            await widen_to_area()
 
         async def lookup_web(reason: str) -> ResearchResult:
             nonlocal evidence, context, research_status, searched_web
@@ -345,6 +381,15 @@ async def answer_as_companion(
     if knowledge_fallback:
         return unverified_answer(answer)
 
+    if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
+        if await widen_to_area():
+            if on_status:
+                on_status("synthesizing")
+            try:
+                answer = parse(*await asyncio.to_thread(infer))
+            except Exception as error:
+                log.warning("companion_generation_failed error_type=%s", type(error).__name__)
+                raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
     if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
         research = await lookup_web('model_insufficient_evidence')
         if not research.evidence:

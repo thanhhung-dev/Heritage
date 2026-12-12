@@ -73,15 +73,6 @@ class SceneNavigationOffer(BaseModel):
     destinations: list[SceneDestination] = Field(min_length=1, max_length=3)
 
 
-class NavigationScene(BaseModel):
-    """Server-owned catalog used for routing, not for answering history questions."""
-    scene_id: int
-    scene_key: str
-    scene_title: str
-    description: str = ""
-    highlights: list[str] = Field(default_factory=list)
-
-
 class TourReplyContext(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     scene_id: int = Field(gt=0)
@@ -93,7 +84,6 @@ class TourReplyContext(BaseModel):
     highlight_description: str | None = Field(default=None, max_length=1000, exclude=True)
     passage_links: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)
     story_id: StoryId | None = None
-    navigation_scenes: list[NavigationScene] = Field(default_factory=list, exclude=True)
 
 
 class ChatRequest(BaseModel):
@@ -109,8 +99,7 @@ class ChatRequest(BaseModel):
     scene_context: str | dict[str, JsonValue] | None = None
     tour_context: TourContext | None = None
     scene_navigation: SceneNavigationRequest | None = Field(default=None, description=(
-        "Opt-in scene invitations: suggest for a new question, reply with the pending question, "
-        "answer_here to decline moving, arrived only after the selected scene is ready."
+        "Legacy scene-navigation intent, accepted for older clients but ignored."
     ))
     conversation_context: list[ContextMessage] = Field(default_factory=list, max_length=6)
     recent_suggestions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(

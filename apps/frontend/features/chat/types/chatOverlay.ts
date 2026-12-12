@@ -27,7 +27,6 @@ export interface ChatOverlayMessage {
   replyContext?: TourReplyContext;
   sources?: Source[];
   sceneNavigation?: SceneNavigationOffer;
-  navigationDisabled?: boolean;
 }
 
 export interface ChatOverlayWidgetState {

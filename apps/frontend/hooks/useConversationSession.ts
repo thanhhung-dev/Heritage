@@ -14,7 +14,7 @@ import {
   type ChatProgressStage,
   type ChatMessageRequest,
 } from "@/services/chatService";
-import type { Message, SceneNavigationRequest } from "@/features/chat/types";
+import type { Message } from "@/features/chat/types";
 
 /** ≥ backend CHAT_TIMEOUT_SECONDS (120s) so a 504 can reach the client first. */
 const CHAT_ABORT_MS = 130_000;
@@ -233,7 +233,7 @@ export function useConversationSession({
   }, [before, ownerToken, showMessages]);
 
   const send = useCallback(
-    async (text?: string, storyId?: string, navigation?: SceneNavigationRequest) => {
+    async (text?: string, storyId?: string) => {
       const content = (text ?? input).trim();
       if (!content || disabled || !ready || pending.current || !isOwner()) return;
       const controller = new AbortController();
@@ -261,8 +261,7 @@ export function useConversationSession({
           history = guest.current.messages;
         }
         history = history.filter((message) => message.delivery !== "failed");
-        const userMessage: Message = { id: crypto.randomUUID(), role: "user", content, createdAt: new Date().toISOString(), delivery: "pending",
-          sceneNavigationRequest: navigation };
+        const userMessage: Message = { id: crypto.randomUUID(), role: "user", content, createdAt: new Date().toISOString(), delivery: "pending" };
         const withUser = [...history, userMessage];
         showMessages(withUser);
         if (persistTour && !owner && guest.current) writeGuest({ ...guest.current, messages: withUser, lastActivityAt: Date.now() });
@@ -271,7 +270,6 @@ export function useConversationSession({
         const response = await sendChatMessageWithProgress(
           {
             ...context,
-            ...(navigation ? { scene_navigation: navigation } : {}),
             ...(context.tour_context ? { tour_context: {
               ...context.tour_context, story_id: storyId ?? null, completed_story_ids: [...completedStoryIds],
             } } : {}),

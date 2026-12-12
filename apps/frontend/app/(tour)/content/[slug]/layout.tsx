@@ -202,9 +202,6 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
           <div className={styles.statusScreen} role="status" aria-live="polite">
             <p className={styles.statusTitle}>Không mở được tour</p>
             <p className={styles.statusHint}>{state.error}</p>
-            <Link className={styles.statusLink} href="/">
-              Về trang chủ
-            </Link>
           </div>
         </div>
       );
@@ -242,8 +239,6 @@ function HeritageContentWorkspace({ children }: { children: ReactNode }) {
           onReady={setEngine}
           onError={setModelError}
           onProgress={(progress) => setModelProgress(progress.ratio)}
-          // `null` (không phải `undefined`) để báo rõ "chưa có model": HeritageCanvas
-          // chỉ dựng engine khi có URL, còn không thì hiện ảnh splash làm nền.
           modelUrl={fixture?.modelUrl ?? state.modelUrl ?? null}
           fallbackImageUrl={payload.heritage.splash_image_url}
         />

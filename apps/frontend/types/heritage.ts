@@ -115,6 +115,8 @@ export interface HeritageInteractiveHighlight {
   lens_pos: number[] | Record<string, number> | null;
   lens_rot: number[] | Record<string, number> | null;
   lens_scale: number[] | Record<string, number> | null;
+  /** Tên node/mesh 3D trong GLB (dùng cho Metaverse click trực tiếp lên cổ vật). */
+  mesh_name?: string | null;
   sort_order: number;
 }
 

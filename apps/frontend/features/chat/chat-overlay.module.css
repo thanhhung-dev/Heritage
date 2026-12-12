@@ -733,47 +733,6 @@
 
 .inlineFollowUpLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.sceneChoices {
-  display: grid;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.sceneChoice {
-  display: grid;
-  gap: 4px;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 56px;
-  padding: 12px;
-  border: 1px solid var(--tl-15);
-  border-radius: 12px;
-  background: var(--accent-glow);
-  color: var(--text-strong, #fff);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.sceneChoice small { color: var(--text-secondary); font-size: 12px; }
-.sceneChoice:hover:not(:disabled) { border-color: var(--accent); }
-.sceneChoice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.sceneChoice:disabled { opacity: .5; cursor: default; }
-
-.navigationNotice {
-  position: relative;
-  z-index: 1;
-  flex-shrink: 0;
-  margin: 0 20px 10px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.navigationNotice p { margin: 0 0 8px; }
-
 .sourceLinks {
   display: inline-flex;
   flex-wrap: wrap;

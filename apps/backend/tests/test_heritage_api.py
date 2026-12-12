@@ -286,7 +286,8 @@ class HomepageTests(HeritageApiTestBase):
                 "spawn": {"position": [x, 1.8, 3], "target": [x, 1.8, 2]},
                 "highlights": [{
                     "id": 1, "popup_title": slug, "sort_order": 0,
-                    "lens_pos": [x, 1, 0], "media_url": "media/exhibit.jpg",
+                    "lens_pos": [x, 1, 0], "mesh_name": f"{slug}_artifact",
+                    "media_url": "media/exhibit.jpg",
                     "audio_url": "media/exhibit.mp3", "media_type": "image",
                 }],
             }
@@ -299,6 +300,7 @@ class HomepageTests(HeritageApiTestBase):
                 actual = response.json()["payload"]["heritage"]["metaverse_config"]
                 self.assertEqual(actual["spawn"]["position"], [x, 1.8, 3])
                 self.assertEqual(actual["highlights"][0]["lens_pos"], [x, 1, 0])
+                self.assertEqual(actual["highlights"][0]["mesh_name"], f"{slug}_artifact")
                 self.assertEqual(actual["highlights"][0]["popup_title"], slug)
                 self.assertEqual(actual["highlights"][0]["media_url"], "https://assets.heritage.vn/media/exhibit.jpg")
                 self.assertEqual(actual["highlights"][0]["audio_url"], "https://assets.heritage.vn/media/exhibit.mp3")

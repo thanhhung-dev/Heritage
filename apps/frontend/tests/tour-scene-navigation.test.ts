@@ -22,7 +22,6 @@ requireFromHere.extensions[".css"] = (mod) => {
 };
 
 const { ChatMessageList } = requireFromHere("../features/chat/components/ChatMessageList") as typeof import("../features/chat/components/ChatMessageList");
-const { ChatOverlayWidget } = requireFromHere("../features/chat/components/ChatOverlayWidget") as typeof import("../features/chat/components/ChatOverlayWidget");
 
 const convId = "11111111-1111-4111-8111-111111111111";
 const msgId = "22222222-2222-4222-8222-222222222222";
@@ -56,66 +55,18 @@ function sseResponse(events: unknown[]) {
   return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
-test("ChatMessageList renders scene choices with reasons and disables stale or retired offers", () => {
-  const offer = {
-    question: "Bia Khiêm Cung Ký có ý nghĩa gì?",
-    destinations: [
-      { scene_id: 42, scene_key: "s2", scene_title: "Nhà bia", reason: "Liên quan: Bia Khiêm Cung Ký" },
-      { scene_id: 58, scene_key: "s5", scene_title: "Góc nhìn nhà bia", reason: "Liên quan: văn bia" },
-    ],
-  };
-  const active: ChatOverlayMessage[] = [
-    { id: msgId, role: "user", content: offer.question, createdAt: "2026-12-09T00:00:00.000Z" },
-    {
-      id: msgId2, role: "assistant", content: "Chủ đề này liên quan đến các cảnh bên dưới.",
-      createdAt: "2026-12-09T00:00:01.000Z", answerType: "suggestion", needsUserChoice: true, sceneNavigation: offer,
-    },
-  ];
-  const activeHtml = renderToStaticMarkup(createElement(ChatMessageList, {
-    messages: active, sending: false, progress: null, onSend() {}, hideWelcome: true,
-    onSelectScene() {}, onAnswerHere() {},
+test("old scene invitations show no move-or-wait controls", () => {
+  const messages: ChatOverlayMessage[] = [{
+    id: msgId2, role: "assistant", content: "Chủ đề này liên quan đến cảnh khác.",
+    createdAt: "2026-12-09T00:00:01.000Z", answerType: "suggestion", needsUserChoice: true,
+    sceneNavigation: { question: "Cổ vật 2 là gì?", destinations: [
+      { scene_id: 42, scene_key: "s2", scene_title: "Cảnh 2", reason: "Liên quan: Cổ vật 2" },
+    ] },
+  }];
+  const html = renderToStaticMarkup(createElement(ChatMessageList, {
+    messages, sending: false, progress: null, onSend() {}, hideWelcome: true,
   }));
-  assert.match(activeHtml, /Đến Nhà bia/);
-  assert.match(activeHtml, /Liên quan: Bia Khiêm Cung Ký/);
-  assert.match(activeHtml, /Đến Góc nhìn nhà bia/);
-  assert.match(activeHtml, /Giải thích ngay tại đây/);
-  assert.doesNotMatch(activeHtml, /Cần làm rõ đối tượng/);
-  assert.doesNotMatch(activeHtml, /<button[^>]*disabled=""[^>]*><span>Đến Nhà bia/);
-
-  const retiredHtml = renderToStaticMarkup(createElement(ChatMessageList, {
-    messages: [active[0], { ...active[1], navigationDisabled: true }],
-    sending: false, progress: null, onSend() {}, hideWelcome: true,
-    onSelectScene() {}, onAnswerHere() {},
-  }));
-  assert.match(retiredHtml, /<button[^>]*disabled=""[^>]*><span>Đến Nhà bia/);
-  assert.doesNotMatch(retiredHtml, /Giải thích ngay tại đây/);
-
-  const supersededHtml = renderToStaticMarkup(createElement(ChatMessageList, {
-    messages: [
-      ...active,
-      {
-        id: "44444444-4444-4444-8444-444444444444",
-        role: "user",
-        content: "Giờ mở cửa?",
-        createdAt: "2026-12-09T00:00:02.000Z",
-      },
-    ],
-    sending: false, progress: null, onSend() {}, hideWelcome: true,
-    onSelectScene() {}, onAnswerHere() {},
-  }));
-  assert.match(supersededHtml, /<button[^>]*disabled=""[^>]*><span>Đến Nhà bia/);
-  assert.doesNotMatch(supersededHtml, /Giải thích ngay tại đây/);
-});
-
-test("ChatOverlayWidget shows waiting and error navigation notices with answer-here action", () => {
-  const html = renderToStaticMarkup(createElement(ChatOverlayWidget, {
-    open: true, onOpenChange() {}, messages: [], input: "", sending: false, progress: null,
-    disabled: false, error: null, onInputChange() {}, onSend() {}, onNewConversation() {},
-    onAnswerHere() {},
-    navigationNotice: "Chưa tải được Nhà bia. Mình chưa tự giải thích tiếp.",
-  }));
-  assert.match(html, /Chưa tải được Nhà bia\. Mình chưa tự giải thích tiếp\./);
-  assert.match(html, /Giải thích ngay tại đây/);
+  assert.doesNotMatch(html, /Đến Cảnh 2|Giải thích ngay tại đây|Cần làm rõ đối tượng/);
 });
 
 test("guest per-scene storage preserves valid sceneNavigation and rejects malformed entries", (t) => {
@@ -148,7 +99,7 @@ test("guest per-scene storage preserves valid sceneNavigation and rejects malfor
   assert.equal(readGuestConversation(store, scopeS2), null);
 });
 
-test("streaming transport sends scene_navigation intents for guest and signed-in accounts and aborts late replies", async (t) => {
+test("streaming transport sends direct questions without navigation and aborts late replies", async (t) => {
   browser(t, "signed-in-jwt");
   const sentPayloads: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
   const replyContext = { scene_id: 42, scene_key: "s2", scene_title: "Nhà bia", mode: "scene" as const };
@@ -174,13 +125,12 @@ test("streaming transport sends scene_navigation intents for guest and signed-in
     ]);
   };
 
-  const arrived = await sendChatMessageWithProgress(
+  const direct = await sendChatMessageWithProgress(
     {
       message: "Bia Khiêm Cung Ký có ý nghĩa gì?",
       active_area_id: "lang-tu-duc",
       heritage_id: 7,
       tour_context: { scene_id: 42, mode: "scene", highlight_id: null, narration: "not_started" },
-      scene_navigation: { action: "arrived", question: "Bia Khiêm Cung Ký có ý nghĩa gì?", target_scene_id: 42 },
     },
     () => {},
     undefined,
@@ -188,10 +138,15 @@ test("streaming transport sends scene_navigation intents for guest and signed-in
   );
   assert.equal(sentPayloads[0].auth, "Bearer signed-in-jwt");
   assert.match(sentPayloads[0].url, /\/chat\/message\/stream$/);
-  assert.deepEqual(sentPayloads[0].body.scene_navigation, {
-    action: "arrived", question: "Bia Khiêm Cung Ký có ý nghĩa gì?", target_scene_id: 42,
-  });
-  assert.equal(arrived.sceneNavigation, undefined);
+  assert.equal(sentPayloads[0].body.scene_navigation, undefined);
+  assert.equal(direct.sceneNavigation, undefined);
+
+  await sendChatMessageWithProgress({
+    message: "Cổ vật 2 là gì?", active_area_id: "lang-tu-duc", heritage_id: 7,
+    tour_context: { scene_id: 42, mode: "scene", highlight_id: null, narration: "not_started" },
+  }, () => {});
+  assert.match(sentPayloads[1].url, /\/chat\/stream$/);
+  assert.equal(sentPayloads[1].body.scene_navigation, undefined);
 
   const controller = new AbortController();
   globalThis.fetch = async (_url, init) => new Promise<Response>((_resolve, reject) => {
@@ -203,7 +158,6 @@ test("streaming transport sends scene_navigation intents for guest and signed-in
       active_area_id: "lang-tu-duc",
       heritage_id: 7,
       tour_context: { scene_id: 31, mode: "scene", highlight_id: null, narration: "not_started" },
-      scene_navigation: { action: "suggest" },
     },
     () => {},
     controller.signal,

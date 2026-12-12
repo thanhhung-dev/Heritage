@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { HeritageInteractiveHighlight } from "@/types/heritage";
+import { matchHighlightByMeshName } from "@/lib/metaverse-interactions";
 import { toVector3, type DollyTarget } from "./camera-controller";
 import { camLog } from "./camera-debug";
 
@@ -86,6 +87,7 @@ export function createInteractiveHighlights(
   scene: THREE.Scene,
   canvas?: HTMLCanvasElement,
   onHoverTarget?: (target: DollyTarget | null) => void,
+  getModelRoot?: () => THREE.Object3D | null,
 ) {
   const group = new THREE.Group();
   group.name = "interactive_hotspots";
@@ -201,6 +203,26 @@ export function createInteractiveHighlights(
       .find(
         ({ uv }) => uv && Math.hypot(uv.x - 0.5, uv.y - 0.5) < 496 / 1024,
       );
+  }
+
+  function hitTestMeshId(raycaster: THREE.Raycaster): number | null {
+    if (!getModelRoot || !items.some((item) => item.mesh_name?.trim())) return null;
+    const root = getModelRoot();
+    if (!root) return null;
+    const hits = raycaster.intersectObject(root, true);
+    for (const hit of hits) {
+      if (!hit.object.visible) continue;
+      const matched = matchHighlightByMeshName(hit.object, items);
+      if (matched) return matched.id;
+    }
+    return null;
+  }
+
+  function hitTestId(raycaster: THREE.Raycaster, allowMeshWhenSelected = false): number | null {
+    const markerHit = hitTest(raycaster);
+    if (markerHit) return markerHit.object.userData.highlightId as number;
+    if (selectedId !== null && !allowMeshWhenSelected) return null;
+    return hitTestMeshId(raycaster);
   }
 
   function clear() {
@@ -339,8 +361,7 @@ export function createInteractiveHighlights(
       // camera bay ngược về pose cũ ngay sau cú bấm.
       if (selectedId !== null) return;
 
-      const hit = hitTest(raycaster);
-      const id = hit ? (hit.object.userData.highlightId as number) : null;
+      const id = hitTestId(raycaster);
 
       setHovered(id);
     },
@@ -355,8 +376,8 @@ export function createInteractiveHighlights(
 
     pick(raycaster: THREE.Raycaster) {
       if (!group.visible) return;
-      const hit = hitTest(raycaster);
-      if (hit) select(hit.object.userData.highlightId as number);
+      const id = hitTestId(raycaster, true);
+      if (id !== null) select(id);
     },
     authoringHit(raycaster: THREE.Raycaster) {
       if (!group.visible) return null;

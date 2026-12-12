@@ -256,6 +256,7 @@ export function createTourEngine(
     renderer.domElement,
     // Walking keeps the eye position under the visitor's control.
     (target) => cameraController.setDollyTarget(explore.isWalking() ? null : target),
+    () => glbRoot,
   );
   const detachPointerState = cameraController.attachPointerListeners(renderer.domElement);
 

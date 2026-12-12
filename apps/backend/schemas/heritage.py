@@ -209,6 +209,7 @@ class MetaverseSpawn(BaseModel):
 
 class MetaverseHighlightOut(InteractiveHighlightOut):
     lens_pos: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    mesh_name: str | None = None
     media_type: str | None = None
     media_alt: str | None = None
     media_credit: str | None = None

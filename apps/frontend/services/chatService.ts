@@ -5,7 +5,7 @@ import { isConversationId, requestConversationHistory } from "@/lib/conversation
 import { requestSceneChat } from "@/lib/scene-chat-request";
 import { safeSourceUrl } from "@/lib/safe-source-url";
 import { validateTourReply } from "@/lib/tour-chat-scope";
-import type { Message, Source, TourChatContext, TourReplyContext, SceneNavigationRequest, SceneNavigationOffer } from "@/features/chat/types";
+import type { Message, Source, TourChatContext, TourReplyContext, SceneNavigationOffer } from "@/features/chat/types";
 
 export interface ChatContextMessage {
   role: "user" | "assistant";
@@ -23,7 +23,6 @@ export interface ChatMessageRequest {
   heritage_context?: string | Record<string, unknown>;
   scene_context?: string | Record<string, unknown> | null;
   tour_context?: TourChatContext;
-  scene_navigation?: SceneNavigationRequest;
 }
 
 export interface ChatReply {

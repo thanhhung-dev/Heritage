@@ -13,21 +13,11 @@ progress for logs, the two baseline failures and remaining acceptance gates.
 Both legacy and refactored router paths mount `api/conversations.py` around
 `services/conversations.py`.
 
-## Scene navigation suggestions — 2026-12-09
+## Tour questions answer without a scene handoff
 
-Tour chat supports optional scene invitations via `scene_navigation` in the request and response. Older clients that omit `scene_navigation` retain their existing behavior without change.
+The chat no longer plans a move to another scene before answering. A question about an object elsewhere in the active tour goes through the ordinary internal-evidence and answer pipeline from the scene where it was asked. Missing evidence still leads to the existing fallback or abstention; scene metadata is never evidence. A selected highlight remains limited to its reviewed passages, and scene-specific conversation histories remain separate.
 
-- **Request (`scene_navigation`, optional; requires `tour_context`):**
-  - `action: "suggest"`: opt-in scene matching for a new question against published scenes (title, description, up to 4 interactive highlights) of the same `heritage_id`.
-  - `action: "reply"` with `question`: sent when the visitor replies while a previous scene suggestion is pending; a refusal/request to answer immediately continues the pending `question`, while a new topic replaces it.
-  - `action: "answer_here"` with `question`: bypasses scene planning and answers `question` immediately in the current scene without re-offering scenes.
-  - `action: "arrived"` with `question` and `target_scene_id` (must equal `tour_context.scene_id`): sent once after the visitor navigates to the selected scene and it becomes ready; bypasses scene planning and answers `question` in the destination scene's own conversation scope.
-- **Response (`scene_navigation`, optional `SceneNavigationOffer`):**
-  - Present on `answer_type: "suggestion"` when 1–3 real scenes (excluding the current scene) match the question using verbatim metadata quotes.
-  - Contains `question` and `destinations[]` (`scene_id`, canonical `scene_key`, `scene_title`, `reason`).
-  - Kept separate from `follow_up_questions` (which is empty on scene suggestions) and `sources` (always `[]`, because scene metadata is routing data, never historical evidence).
-  - Persisted on saved assistant messages and returned by conversation history endpoints; no database schema migration is required.
-  - Planner timeouts, invalid JSON, or missing metadata fall back transparently to the normal answer pipeline.
+The optional request field `scene_navigation` is accepted but ignored for older clients. New responses set `scene_navigation` to `null`; old saved responses may retain their original invitation in history, without interactive move/answer-here controls. No schema migration or change to old conversation data is needed.
 
 ## Scene conversation update — 2026-12-01
 
@@ -326,11 +316,14 @@ responses with no sources. The server permits the destination name only for
 navigation and falls back to safe wording if the model cites evidence, emits
 links/source labels, dates, or historical claims in that response.
 
-An area-locked tour turn in source-required mode makes one structured generation
-call, including greetings and explicit out-of-scope questions. Companion mode
-returns a pure greeting or a visitor-operations question (ticket price, opening
-hours, parking) without retrieval, web search, or a model call. A selected badge
-with no reviewed links or no usable linked evidence abstains without invoking the model.
+An area-locked tour turn in source-required mode uses structured generation,
+including greetings and explicit out-of-scope questions. Companion mode returns
+a pure greeting without retrieval or a model call. Visitor-operations questions
+(ticket price, opening hours, parking) retrieve internal evidence first and use
+web research only when that evidence is absent or insufficient. A scene question
+may retry at area scope before web research, but a selected badge never widens
+beyond its reviewed links. A selected badge with no reviewed links or no usable
+linked evidence abstains without invoking the model.
 The internal JSON contains `answer_type`, `answer`, `source_ids` and optional
 `follow_up_questions`. `answered` still requires citations belonging to the
 bounded active-area Passages. A partially supported answer remains `answered`:

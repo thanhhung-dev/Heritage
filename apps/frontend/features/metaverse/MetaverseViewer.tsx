@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LogoText } from "@/components/LogoText";
 import HeritageCanvas from "@/features/tour/three/HeritageCanvas";
 import ExploreTooltip from "@/features/tour/components/ExploreTooltip";
@@ -11,7 +10,7 @@ import { tapestryTourVarsStyle } from "@/styles/theme/heritageTheme";
 import type { HeritagePayload, HeritageInteractiveHighlight } from "@/types/heritage";
 import { resolveMetaverseSpawn } from "@/lib/metaverse-spawn";
 import { metaverseInteractions } from "@/lib/metaverse-interactions";
-import ArtifactDialog from "@/features/metaverse/ArtifactDialog";
+import HighlightPanel from "@/features/tour/components/HighlightPanel";
 import shellStyles from "@/app/(tour)/content/[slug]/content-shell.module.css";
 import styles from "@/features/metaverse/metaverse.module.css";
 
@@ -24,14 +23,11 @@ export default function MetaverseViewer({
   const { heritage } = payload;
   const points = useMemo(() => metaverseInteractions(payload), [payload]);
   const [selected, setSelected] = useState<HeritageInteractiveHighlight | null>(null);
-  const [listOpen, setListOpen] = useState(false);
   const [engine, setEngine] = useState<TourEngine | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [walking, setWalking] = useState(true);
   const [contextLost, setContextLost] = useState(false);
-  const spawn = useRef<ReturnType<TourEngine["getCameraPose"]> | null>(null);
 
   useEffect(() => {
     if (!engine) return;
@@ -44,7 +40,6 @@ export default function MetaverseViewer({
     } else {
       engine.useGLBCameraForScene({ sequence: 0, sceneCount: 1 });
     }
-    spawn.current = engine.getCameraPose();
     return engine.onContextLostChange((lost) => {
       if (lost) setContextLost(true);
     });
@@ -55,7 +50,6 @@ export default function MetaverseViewer({
     engine.setInteractiveHighlights(points);
     const unsubscribe = engine.onHighlightSelect((point) => {
       setSelected(point);
-      if (point) setListOpen(false);
     });
     return () => {
       unsubscribe();
@@ -64,7 +58,7 @@ export default function MetaverseViewer({
   }, [engine, points]);
 
   useEffect(() => {
-    if (!engine || !walking || contextLost || selected || listOpen) return;
+    if (!engine || contextLost) return;
     engine.enterExplore("walk");
     return () => {
       const pose = engine.getCameraPose();
@@ -72,7 +66,11 @@ export default function MetaverseViewer({
       engine.exitExplore();
       engine.restoreCameraPose(pose);
     };
-  }, [engine, walking, contextLost, selected, listOpen]);
+  }, [engine, contextLost]);
+
+  useEffect(() => {
+    if (selected) engine?.releaseWalkStick();
+  }, [engine, selected]);
 
   const closeArtifact = () => {
     engine?.selectHighlight(null);
@@ -85,7 +83,6 @@ export default function MetaverseViewer({
     setProgress(0);
     setContextLost(false);
     setSelected(null);
-    setListOpen(false);
     setAttempt((value) => value + 1);
   };
 
@@ -113,7 +110,6 @@ export default function MetaverseViewer({
       )}
       {!loading && (
         <header className={styles.header}>
-          <Link href="/" className={styles.button}>Về trang chủ</Link>
           <div><span className={styles.label}>Metaverse</span><h1>{heritage.title}</h1></div>
         </header>
       )}
@@ -165,29 +161,14 @@ export default function MetaverseViewer({
 
       {ready && (
         <>
-          <div className={styles.controls} aria-label="Điều khiển tham quan">
-            <button type="button" className={styles.button} aria-expanded={listOpen} aria-controls="metaverse-artifacts"
-              onClick={() => setListOpen((value) => !value)}>Hiện vật ({points.length})</button>
-            <button className={styles.button} onClick={() => {
-              engine.resetExplore();
-              if (spawn.current) engine.restoreCameraPose(spawn.current);
-            }}>Về điểm xuất phát</button>
-            <button className={styles.button} aria-pressed={!walking} onClick={() => setWalking((value) => !value)}>
-              {walking ? "Tạm dừng di chuyển" : "Tiếp tục di chuyển"}
-            </button>
-          </div>
-          {listOpen && <section id="metaverse-artifacts" className={styles.artifactList} aria-label="Danh sách hiện vật">
-            <h2>Khám phá hiện vật</h2>
-            {points.length === 0 ? <p>Địa điểm chưa có thông tin hiện vật.</p> :
-              <ul>{points.map((point, index) => <li key={point.id}>
-                <button type="button" className={styles.button} onClick={() => {
-                  engine.selectHighlight(point.id);
-                }}>{index + 1}. {point.popup_title || "Hiện vật"}</button>
-              </li>)}</ul>}
-          </section>}
-          {selected && <ArtifactDialog key={selected.id} point={selected} onClose={closeArtifact} />}
-          {walking && !selected && !listOpen && <ExploreTooltip key={attempt} />}
-          {walking && !selected && !listOpen && <MobileJoystick onChange={(x, y) => engine.setWalkStick(x, y)} onRelease={() => engine.releaseWalkStick()} />}
+          <HighlightPanel
+            highlight={selected}
+            highlights={points}
+            onClose={closeArtifact}
+            showCloseButton
+          />
+          {!selected && <ExploreTooltip key={attempt} />}
+          {!selected && <MobileJoystick onChange={(x, y) => engine.setWalkStick(x, y)} onRelease={() => engine.releaseWalkStick()} />}
         </>
       )}
     </main>

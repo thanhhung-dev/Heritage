@@ -1,11 +1,6 @@
 export type TourMode = "scene" | "standard" | "free" | "walk";
 export type NarrationStatus = "unavailable" | "not_started" | "partial" | "completed" | "skipped";
 
-export type SceneNavigationRequest =
-  | { action: "suggest" }
-  | { action: "reply" | "answer_here"; question: string }
-  | { action: "arrived"; question: string; target_scene_id: number };
-
 export interface SceneDestination {
   scene_id: number;
   scene_key: string;
@@ -62,5 +57,4 @@ export interface Message {
   replyContext?: TourReplyContext;
   followUpQuestions?: string[];
   sceneNavigation?: SceneNavigationOffer;
-  sceneNavigationRequest?: SceneNavigationRequest;
 }

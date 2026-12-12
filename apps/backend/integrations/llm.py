@@ -296,7 +296,6 @@ def generate_response_with_details(
     research_grade: bool = False,
     web_grade_schema: dict | None = None,
     follow_up_schema: dict | None = None,
-    navigation_schema: dict | None = None,
     generation_timeout: float | None = None,
     relation_groups: tuple[tuple[str, ...], ...] = (),
 ) -> GenerationResult:
@@ -304,8 +303,7 @@ def generate_response_with_details(
     model, _tokenizer, backend = get_model()
     passage_aliases: dict[str, str] | None = None
     answer_conversation = conversation and not (
-        rewrite or research_grade or web_grade_schema is not None or follow_up_schema is not None
-        or navigation_schema is not None)
+        rewrite or research_grade or web_grade_schema is not None or follow_up_schema is not None)
     if answer_conversation:
         context, passage_aliases = alias_passage_headers(context)
     elif research_grade and follow_up_schema is None and web_grade_schema is None:
@@ -315,10 +313,6 @@ def generate_response_with_details(
                           for group in relation_groups)
 
     def build_messages(source: str) -> list[dict]:
-        if navigation_schema is not None:
-            from apps.backend.services.tour_navigation import NAVIGATION_SYSTEM
-
-            return [{"role": "system", "content": NAVIGATION_SYSTEM}, {"role": "user", "content": question}]
         if follow_up_schema is not None:
             from apps.backend.services.tour_follow_ups import FOLLOW_UP_SYSTEM
 
@@ -351,9 +345,7 @@ def generate_response_with_details(
             return messages
         return chat_messages(source, question)
 
-    if navigation_schema is not None:
-        schema, max_tokens = navigation_schema, min(max_tokens, 512)
-    elif follow_up_schema is not None:
+    if follow_up_schema is not None:
         schema, max_tokens = follow_up_schema, min(max_tokens, 896)
     elif web_grade_schema is not None:
         schema, max_tokens = web_grade_schema, min(max_tokens, 768)
@@ -398,7 +390,7 @@ def generate_response_with_details(
                 messages, max_tokens=max_tokens, request_timeout=remaining, **options,
             )
         else:
-            if follow_up_schema is not None or navigation_schema is not None:
+            if follow_up_schema is not None:
                 raise ValueError("Optional follow-up planning requires cancellable llama_server inference")
             answer = _llama_cpp_generate(model, messages, max_tokens=max_tokens, **options)
 
@@ -434,7 +426,6 @@ def generate_response(
     research_grade: bool = False,
     web_grade_schema: dict | None = None,
     follow_up_schema: dict | None = None,
-    navigation_schema: dict | None = None,
     generation_timeout: float | None = None,
     relation_groups: tuple[tuple[str, ...], ...] = (),
 ) -> str:
@@ -444,7 +435,7 @@ def generate_response(
         selected_point_title=selected_point_title, viewing_context=viewing_context, research_grade=research_grade,
         resolved_question=resolved_question, dialogue_recall=dialogue_recall,
         web_grade_schema=web_grade_schema, follow_up_schema=follow_up_schema, generation_timeout=generation_timeout,
-        relation_groups=relation_groups, navigation_schema=navigation_schema,
+        relation_groups=relation_groups,
     ).answer
 
 

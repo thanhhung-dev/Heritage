@@ -175,42 +175,37 @@ class ChatConversationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
-    def test_scene_invitation_persists_and_arrival_uses_destination_history_without_moving_source(self):
+    def test_other_scene_subject_answers_directly_without_moving_conversation(self):
         from apps.backend.api.public.chat.schemas import TourReplyContext
 
         question = "Tháp Phước Duyên có ý nghĩa gì?"
-        catalog = [{"scene_id": 101, "scene_key": "s1", "scene_title": "Tháp Phước Duyên"}]
 
         async def context(request):
             return TourReplyContext(scene_id=request.tour_context.scene_id,
                 scene_key="s3" if request.tour_context.scene_id == 100 else "s1",
-                scene_title="Cảnh Thiên Mụ", mode="scene", navigation_scenes=catalog)
+                scene_title="Cảnh Thiên Mụ", mode="scene")
 
         def generate(**kwargs):
             if kwargs.get("navigation_schema"):
-                return json.dumps({"current_scene_matches": False, "decision": "suggest", "question": question,
-                    "destinations": [{"scene_id": 101, "match": "Tháp Phước Duyên"}]})
+                raise AssertionError("Scene planning must not run")
             return self.generate.return_value
 
         self.generate.side_effect = generate
         with patch.object(chat_api, "validated_tour_context", side_effect=context):
-            invitation = self.stream_turn(message=question, tour_context={"scene_id": 100},
-                                          scene_navigation={"action": "suggest"})[-1]
-            self.assertEqual(invitation["type"], "result", invitation)
-            source = invitation["data"]
-            self.assertEqual(source["answer_type"], "suggestion")
-            self.assertEqual(source["scene_navigation"]["destinations"][0]["scene_id"], 101)
+            first = self.stream_turn(message=question, tour_context={"scene_id": 100},
+                                     scene_navigation={"action": "suggest"})[-1]
+            self.assertEqual(first["type"], "result", first)
+            source = first["data"]
+            self.assertEqual(source["answer_type"], "answered")
+            self.assertIsNone(source["scene_navigation"])
             restored = self.client.get(f"/api/chat/conversations/{source['conversation_id']}/messages",
                                        headers=self.headers()).json()
-            self.assertEqual(restored["messages"][-1]["scene_navigation"], source["scene_navigation"])
-            arrival = self.stream_turn(message=question, tour_context={"scene_id": 101}, scene_navigation={
-                "action": "arrived", "question": question, "target_scene_id": 101,
-            })[-1]
-            self.assertEqual(arrival["type"], "result", arrival)
-            self.assertNotEqual(arrival["data"]["conversation_id"], source["conversation_id"])
-            self.assertEqual(arrival["data"]["reply_context"]["scene_id"], 101)
-            self.assertIsNone(arrival["data"]["scene_navigation"])
-            self.assertEqual(self.counts(), (2, 4, 1))
+            self.assertEqual(restored["messages"][-1]["answer_type"], "answered")
+            second = self.stream_turn(message=question, tour_context={"scene_id": 101})[-1]
+            self.assertEqual(second["type"], "result", second)
+            self.assertNotEqual(second["data"]["conversation_id"], source["conversation_id"])
+            self.assertEqual(second["data"]["reply_context"]["scene_id"], 101)
+            self.assertEqual(self.counts(), (2, 4, 2))
             denied = self.client.post(
                 "/api/chat/message/stream", headers=self.headers(), json={
                     "message": question, "heritage_id": 10, "active_area_id": "chua-thien-mu",
