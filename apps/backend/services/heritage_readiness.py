@@ -1,9 +1,9 @@
 """Publication checks inspect persisted viewer data without changing it."""
 from sqlalchemy import select
 
-from apps.backend.core.assets import asset_policy
-from apps.backend.models.model_asset import ModelAsset
-from apps.backend.models.scene import Scene
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.data.models.model_asset import ModelAsset, SceneModelAsset
+from apps.backend.data.models.scene import Scene
 from apps.backend.schemas.scene_config import CameraConfig, safe_asset_reference
 from apps.backend.schemas.scene_authoring import SceneWater
 from apps.backend.services.scene_authoring import load_authoring
@@ -25,7 +25,7 @@ def scene_model_source(heritage, scene, models):
     if usable_asset(heritage.exterior_model_url):
         return 'exterior'
     return 'scene' if any(usable_asset(model.file_url) and model.format in {'glb', 'splat', 'sog'}
-                          for model in models if model.scene_id == scene.id) else 'missing'
+                          for model in models) else 'missing'
 
 
 async def publication_readiness(db, heritage):
@@ -43,11 +43,19 @@ async def publication_readiness(db, heritage):
         scenes = (await db.scalars(select(Scene).where(Scene.heritage_id == heritage.id).order_by(Scene.sequence))).all()
         if not any(scene.sequence >= 0 for scene in scenes):
             issue('scenes', 'scene_required', 'Add at least one tour scene.')
-        models = (await db.scalars(select(ModelAsset).join(Scene).where(Scene.heritage_id == heritage.id))).all()
+        model_rows = (await db.execute(
+            select(SceneModelAsset.scene_id, ModelAsset)
+            .join(ModelAsset, ModelAsset.id == SceneModelAsset.model_asset_id)
+            .join(Scene, Scene.id == SceneModelAsset.scene_id)
+            .where(Scene.heritage_id == heritage.id)
+        )).all()
+        models_by_scene: dict[int, list[ModelAsset]] = {}
+        for linked_scene_id, model in model_rows:
+            models_by_scene.setdefault(linked_scene_id, []).append(model)
         settings = await load_authoring(db, [scene.id for scene in scenes])
         for scene in scenes:
             label = 'Overview' if scene.sequence == -1 else f'Scene {scene.sequence + 1}'
-            if scene_model_source(heritage, scene, models) == 'missing':
+            if scene_model_source(heritage, scene, models_by_scene.get(scene.id, ())) == 'missing':
                 issue('model', 'model_required', f'{label} needs a usable model.', scene)
             try:
                 authored_camera = settings.get(scene.id, {}).get('camera')

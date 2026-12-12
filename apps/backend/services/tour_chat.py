@@ -12,20 +12,21 @@ from collections.abc import Callable
 import httpx
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, append_graph_follow_up_hint, grounded_source_ids,
+    ConversationAnswer, append_graph_follow_up_hint, prompt_evidence,
     dialogue_turns, is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops,
     prior_user_questions, rewrite_followup, visible_answer,
 )
-from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.services.chat_intent import is_visit_advice
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
-from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
 from apps.backend.services.stage_time import stage_timer
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, is_overview_question,
 )
 from apps.backend.services.heritage_graph import grounded_follow_ups
-from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups
+from apps.backend.services.graph_index import evidence_relation_groups
 from apps.backend.services.tour_guide import GUIDE_STORIES, TourFocus, guide_stories
 from apps.backend.services.tour_scope import (
     allowed_output, allowed_tour_output, normalized,
@@ -132,7 +133,8 @@ async def _answer_in_area(
     if resolution and resolution.decision == "clarify":
         return response(resolution.clarification_question, "clarification")
     ops = is_visitor_ops(question)
-    force_web = web_search_requested(original_question) or ops
+    advice = is_visit_advice(original_question) or is_visit_advice(question)
+    force_web = web_search_requested(original_question) or web_search_requested(question) or advice
 
     scene_hint = request.scene_context
     if reply_context:
@@ -146,6 +148,8 @@ async def _answer_in_area(
 
     evidence = []
     graph_context = []
+    narrowed = False
+    widened = False
     if not social and destination is None and not unmapped_marker and not recall:
         search_question = question
         scene_title = scene_hint.get("title") if isinstance(scene_hint, dict) else None
@@ -155,6 +159,7 @@ async def _answer_in_area(
         elif ((scene_reference or (reply_context and reply_context.story_id))
               and isinstance(scene_title, str) and scene_title.strip() and allowed_output(scene_title)):
             search_question += f"\nCảnh đang xem: {scene_title[:200]}"
+            narrowed = True
             if reply_context and reply_context.highlight_title:
                 search_question += f"\nĐiểm được chọn: {reply_context.highlight_title}"
         try:
@@ -173,6 +178,32 @@ async def _answer_in_area(
             and (links is None or str(item.id) in links)
         ]
         graph_context = result.graph_context
+
+    async def widen_to_area() -> bool:
+        nonlocal evidence, graph_context, widened
+        if not narrowed or widened or selected_marker or social or destination is not None or recall:
+            return False
+        widened = True
+        broad_options: dict = {"active_area_id": area.id, "limit": 6 if is_overview_question(question) else 4}
+        if on_status is not None:
+            broad_options["on_status"] = on_status
+        try:
+            broad_result = await repository.search_evidence(question, **broad_options)
+        except Exception:
+            return False
+        existing_ids = {str(item.id) for item in evidence}
+        broad_items = [
+            item for item in broad_result.evidence
+            if getattr(item, "active_area_id", None) == area.id and str(item.id) not in existing_ids
+        ]
+        if not broad_items:
+            return False
+        evidence = broad_items
+        graph_context = broad_result.graph_context
+        return True
+
+    if not evidence and not force_web:
+        await widen_to_area()
 
     story = next((story for story in guide_stories(area.id, reply_context.scene_title, reply_context.highlight_title)
                   if story.id == reply_context.story_id), None) if reply_context else None
@@ -235,7 +266,7 @@ async def _answer_in_area(
     evidence = selected
     if selected_marker and not evidence and not social and destination is None and not dialogue:
         return response(scoped_missing(area), "insufficient_evidence")
-    if ops and not web_evidence and not social and destination is None and not recall:
+    if ops and not evidence and not web_evidence and not social and destination is None and not recall:
         return response(
             "Mình chưa tra được thông tin hiện hành về câu này. "
             "Bạn xem thông báo chính thức của điểm tham quan nhé.",
@@ -264,14 +295,12 @@ async def _answer_in_area(
             "selected_point_description": reply_context.highlight_description,
         }, ensure_ascii=False)
 
-    def grounded(answer):
-        cited = grounded_source_ids(answer.source_ids, ids)
+    def grounded(answer, reference_ids):
         spoken = visible_answer(answer.answer)
-        if (spoken and cited and not story_evidence_missing
-                and complete_relation_citations(set(cited), evidence)
-                and (not story or set(story.source_ids) <= set(cited))
+        if (spoken and reference_ids and not story_evidence_missing
+                and (not story or set(story.source_ids) <= set(reference_ids))
                 and allowed_tour_output(spoken, "answered", area)):
-            return spoken, cited
+            return spoken, reference_ids
         return None
 
     fingerprint = None
@@ -310,22 +339,22 @@ async def _answer_in_area(
             }
             started = time.perf_counter()
             cached = await answer_cache.load(fingerprint)
-            checked = grounded(cached) if cached and set(cached.source_ids) <= ids else None
-            if checked and not set(public_story.source_ids) <= set(checked[1]):
+            checked = grounded(cached, cached.source_ids) if cached and set(cached.source_ids) <= ids else None
+            if checked and not set(public_story.source_ids) <= set(cached.source_ids):
                 checked = None
             log.info("answer_cache_lookup outcome=%s seconds=%.4f",
                      "hit" if checked else "rejected" if cached else "miss", time.perf_counter() - started)
             if checked:
-                spoken, cited = checked
-                cited_internal = [item for item in evidence if str(item.id) in cited
+                spoken, source_ids = checked
+                internal_evidence = [item for item in evidence if str(item.id) in source_ids
                                   and item.to_source().get("source_type") != "web"]
                 questions = grounded_follow_ups(
-                    question, spoken, cited_internal, area_title=area.title,
+                    question, spoken, internal_evidence, area_title=area.title,
                     focus_title=focus.title if focus else "",
                     recent_suggestions=request.recent_suggestions,
                 )
                 return response(spoken, "answered",
-                                [item.to_source() for item in evidence if str(item.id) in cited],
+                                [item.to_source() for item in evidence if str(item.id) in source_ids],
                                 questions=questions)
         if bypass:
             log.info("answer_cache_bypass reason=%s", bypass)
@@ -355,17 +384,13 @@ async def _answer_in_area(
             "insufficient_evidence", story_complete=False,
         )
 
+    reference_ids = []
+
     def parse(raw, details):
+        nonlocal reference_ids
+        reference_ids = [str(item.id) for item in prompt_evidence(evidence, details)]
         if details.truncated is True:
             raise ValueError("Truncated answer")
-        payload = json.loads(raw)
-        if (
-            isinstance(payload, dict)
-            and payload.get("answer_type") == "insufficient_evidence"
-            and payload.get("source_ids")
-        ):
-            payload["answer_type"] = "answered"
-            raw = json.dumps(payload, ensure_ascii=False)
         return ConversationAnswer.model_validate_json(raw)
 
     try:
@@ -377,7 +402,7 @@ async def _answer_in_area(
 
     if social:
         if answer.answer_type == "conversation" and allowed_tour_output(answer.answer, "conversation", area):
-            return response(answer.answer, "conversation", questions=answer.follow_up_questions)
+            return response(answer.answer, "conversation")
         return response(
             f"Mình ở {area.title} với bạn. Bạn muốn hỏi gì ở đây?",
             "conversation",
@@ -386,7 +411,7 @@ async def _answer_in_area(
     if destination is not None:
         if (answer.answer_type == "out_of_scope"
                 and allowed_tour_output(answer.answer, "out_of_scope", area, destination=destination)):
-            return response(answer.answer, "out_of_scope", questions=answer.follow_up_questions)
+            return response(answer.answer, "out_of_scope")
         return response(scoped_refusal(area, destination), "out_of_scope")
     if story_evidence_missing and answer.answer_type != "conversation":
         return abstain("story_evidence_missing")
@@ -409,6 +434,25 @@ async def _answer_in_area(
             and answer_pack is not None and answer_pack.compacted
             and answer_deadline - asyncio.get_running_loop().time() > 15.0):
         context, accepted_graph = attach_graph(answer_pack.expanded_context)
+        fingerprint = None
+        try:
+            if on_status:
+                on_status("synthesizing")
+            answer = parse(*await asyncio.to_thread(infer))
+        except Exception:
+            return abstain("generation_or_contract_failed")
+
+    if (answer.answer_type == "insufficient_evidence" and not searched_web
+            and not social and destination is None and not recall
+            and answer_deadline - asyncio.get_running_loop().time() > 15.0
+            and await widen_to_area()):
+        broad_pack = compact_evidence(
+            evidence, question, focus="", area_title=area.title,
+            budget=answer_budget(question), id_fn=lambda item: str(item.id), required_ids=required_ids,
+        )
+        evidence = list(broad_pack.evidence)
+        ids = {str(item.id) for item in evidence}
+        context, accepted_graph = attach_graph(broad_pack.context)
         fingerprint = None
         try:
             if on_status:
@@ -452,36 +496,36 @@ async def _answer_in_area(
         return abstain("insufficient_evidence")
 
     if answer.answer_type == "answered":
-        checked = grounded(answer)
+        checked = grounded(answer, reference_ids)
         if not visible_answer(answer.answer):
             return abstain("empty_answer")
         if checked:
-            spoken, cited = checked
-            sources = [item.to_source() for item in evidence if str(item.id) in cited]
-            cited_internal = [item for item in evidence if str(item.id) in cited
+            spoken, source_ids = checked
+            sources = [item.to_source() for item in evidence if str(item.id) in source_ids]
+            internal_evidence = [item for item in evidence if str(item.id) in source_ids
                               and item.to_source().get("source_type") != "web"]
             questions = grounded_follow_ups(
-                question, spoken, cited_internal, area_title=area.title,
+                question, spoken, internal_evidence, area_title=area.title,
                 focus_title=focus.title if focus else "",
                 recent_suggestions=request.recent_suggestions,
             )
-            if (fingerprint is not None and set(public_story.source_ids) <= set(cited)
-                    and len(cited) <= 8 and all(len(value) <= 200 for value in cited)):
+            if (fingerprint is not None and set(public_story.source_ids) <= set(source_ids)
+                    and len(source_ids) <= 8 and all(len(value) <= 200 for value in source_ids)):
                 started = time.perf_counter()
-                stored = await answer_cache.save(fingerprint, CachedAnswer(version=1, answer=spoken, source_ids=cited))
+                stored = await answer_cache.save(fingerprint, CachedAnswer(version=1, answer=spoken, source_ids=source_ids))
                 log.info("answer_cache_write outcome=%s seconds=%.4f",
                          "stored" if stored else "skipped", time.perf_counter() - started)
             return response(
                 spoken, "answered", sources, questions=questions,
                 graph_context=accepted_graph, evidence=evidence,
             )
-        return abstain("citation_or_scope_failed")
+        return abstain("missing_evidence_or_invalid_scope")
     if answer.answer_type == "conversation":
         if not recall:
             return abstain("unexpected_conversation_outcome")
         if allowed_tour_output(answer.answer, "conversation", area):
-            return response(answer.answer, "conversation", questions=answer.follow_up_questions)
+            return response(answer.answer, "conversation")
         return response("Mình không nhớ lượt trước để nhắc lại.", "conversation")
     if not allowed_tour_output(answer.answer, "out_of_scope", area):
         return response(scoped_refusal(area), "out_of_scope")
-    return response(answer.answer, "out_of_scope", questions=answer.follow_up_questions)
+    return response(answer.answer, "out_of_scope")

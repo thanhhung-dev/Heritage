@@ -4,7 +4,7 @@ import type { CameraPath } from './camera-path';
 
 export function cameraEasing(t: number, easing: CameraKeyframe['easing']): number {
   if (easing === 'smoothstep') return t * t * (3 - 2 * t);
-  if (easing === 'easeInOut') return t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+  if (easing === 'easeInOut') return -(Math.cos(Math.PI * t) - 1) / 2;
   return t;
 }
 

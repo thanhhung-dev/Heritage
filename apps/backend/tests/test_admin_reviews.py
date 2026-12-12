@@ -3,9 +3,9 @@ import asyncio
 import unittest
 from uuid import uuid4
 from apps.backend.api.admin import audit, reviews
-from apps.backend.models.admin_audit import AdminAuditEvent
-from apps.backend.models.admin_review import DocumentReview
-from apps.backend.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.admin_audit import AdminAuditEvent
+from apps.backend.data.models.admin_review import DocumentReview
+from apps.backend.data.models.knowledge import KnowledgeDocument
 from apps.backend.tests import test_admin_auth as fixtures
 
 

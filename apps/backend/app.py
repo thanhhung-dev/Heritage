@@ -18,6 +18,7 @@ from apps.backend.api.admin.reviews import router as admin_reviews_router, workf
 from apps.backend.api.admin.heritages import router as admin_heritages_router
 from apps.backend.api.admin.heritages import catalog_router as admin_catalog_router
 from apps.backend.api.admin.assets import router as admin_assets_router
+from apps.backend.api.admin.model_assets import router as admin_model_assets_router
 from apps.backend.api.admin.audio import router as admin_audio_router
 from apps.backend.api.admin.dashboard import router as admin_dashboard_router
 from apps.backend.api.admin.studio import router as admin_studio_router, content_router as admin_content_router
@@ -25,20 +26,20 @@ from apps.backend.api.member_library import router as member_library_router
 from apps.backend.api.admin.rag import router as admin_rag_router
 from apps.backend.api.admin.scenes import router as admin_scenes_router
 from apps.backend.api.admin.scene_config import router as admin_scene_config_router
-from apps.backend.core import embedding
-from apps.backend.ai.providers.reranker import warm_reranker
-from apps.backend.core.llm import warm_llama_prefix
-from apps.backend.core.assets import configure_asset_policy
-from apps.backend.core.config import cors_origins, validate_startup_config
-from apps.backend.core.email import EmailConfig, init_email_service
-from apps.backend.core.observability import (
+from apps.backend.integrations import embedding
+from apps.backend.integrations.providers.reranker import warm_reranker
+from apps.backend.integrations.llm import warm_llama_prefix
+from apps.backend.integrations.assets import configure_asset_policy
+from apps.backend.shared.config import cors_origins, validate_startup_config
+from apps.backend.integrations.email import EmailConfig, init_email_service
+from apps.backend.shared.observability import (
     configure_logging,
     correlation_middleware,
     metrics_response,
     setup_tracing,
     shutdown_tracing,
 )
-from apps.backend.db.base import configure_database, dispose_database
+from apps.backend.data.db.base import configure_database, dispose_database
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 log = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ app.include_router(admin_workflow_router)
 app.include_router(admin_heritages_router)
 app.include_router(admin_catalog_router)
 app.include_router(admin_assets_router)
+app.include_router(admin_model_assets_router)
 app.include_router(admin_audio_router)
 app.include_router(admin_dashboard_router)
 app.include_router(admin_studio_router)

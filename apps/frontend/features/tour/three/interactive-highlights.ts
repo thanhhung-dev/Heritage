@@ -1,14 +1,21 @@
 import * as THREE from "three";
 import type { HeritageInteractiveHighlight } from "@/types/heritage";
+import { matchHighlightByMeshName } from "@/lib/metaverse-interactions";
 import { toVector3, type DollyTarget } from "./camera-controller";
 import { camLog } from "./camera-debug";
 
-const BADGE_SIZE = 0.37;
+const BADGE_SIZE = 0.55;
+// Chuẩn hóa lens_scale theo khung nhìn FOV 50°, sâu 50 đơn vị. Mọi cảnh dùng
+// chung mốc này để cùng scale có cùng kích thước màn hình, kể cả khi áp sát.
+const BADGE_REFERENCE_VIEW_HEIGHT = 2 * 50 * Math.tan(THREE.MathUtils.degToRad(50 / 2));
+const MIN_BADGE_RING_DIAMETER_PX = 24;
+const BADGE_RING_RATIO = 500 / 1024;
+const FALLBACK_VIEWPORT_HEIGHT = 1080;
 const HOVER_SCALE = 1.12;
 const ANIM_SPEED = 12;
 const SCALE_EPSILON_SQ = 1e-6;
 
-const HOVER_APPROACH = 0.9;
+const HOVER_APPROACH = 0.75;
 const HOVER_MIN_DISTANCE = 0.6;
 
 function createBadgeTexture(number: number, hovered = false) {
@@ -80,6 +87,7 @@ export function createInteractiveHighlights(
   scene: THREE.Scene,
   canvas?: HTMLCanvasElement,
   onHoverTarget?: (target: DollyTarget | null) => void,
+  getModelRoot?: () => THREE.Object3D | null,
 ) {
   const group = new THREE.Group();
   group.name = "interactive_hotspots";
@@ -93,9 +101,11 @@ export function createInteractiveHighlights(
   >();
   const baseScales = new Map<number, THREE.Vector3>();
   const targetScales = new Map<number, THREE.Vector3>();
+  const animatedScales = new Map<number, THREE.Vector3>();
   const normalTextures = new Map<number, THREE.CanvasTexture>();
   const hoverTextures = new Map<number, THREE.CanvasTexture>();
   const cameraRotation = new THREE.Quaternion();
+  const cameraSpacePosition = new THREE.Vector3();
   const listeners = new Set<
     (item: HeritageInteractiveHighlight | null) => void
   >();
@@ -104,13 +114,14 @@ export function createInteractiveHighlights(
   let hoveredId: number | null = null;
   let hoveredPoint: THREE.Vector3 | null = null;
   let selectedId: number | null = null;
+  let concealOnSelect = true;
 
   function getItem(id: number | null) {
     return items.find((item) => item.id === id) ?? null;
   }
 
   function refreshTargets() {
-    const panelOpen = selectedId !== null;
+    const panelOpen = concealOnSelect && selectedId !== null;
 
     markers.forEach((_, key) => {
       const baseScale = baseScales.get(key);
@@ -194,6 +205,26 @@ export function createInteractiveHighlights(
       );
   }
 
+  function hitTestMeshId(raycaster: THREE.Raycaster): number | null {
+    if (!getModelRoot || !items.some((item) => item.mesh_name?.trim())) return null;
+    const root = getModelRoot();
+    if (!root) return null;
+    const hits = raycaster.intersectObject(root, true);
+    for (const hit of hits) {
+      if (!hit.object.visible) continue;
+      const matched = matchHighlightByMeshName(hit.object, items);
+      if (matched) return matched.id;
+    }
+    return null;
+  }
+
+  function hitTestId(raycaster: THREE.Raycaster, allowMeshWhenSelected = false): number | null {
+    const markerHit = hitTest(raycaster);
+    if (markerHit) return markerHit.object.userData.highlightId as number;
+    if (selectedId !== null && !allowMeshWhenSelected) return null;
+    return hitTestMeshId(raycaster);
+  }
+
   function clear() {
     markers.forEach((marker) => {
       marker.material.map?.dispose();
@@ -206,6 +237,7 @@ export function createInteractiveHighlights(
     markers.clear();
     baseScales.clear();
     targetScales.clear();
+    animatedScales.clear();
     normalTextures.clear();
     hoverTextures.clear();
     group.clear();
@@ -259,6 +291,7 @@ export function createInteractiveHighlights(
 
         baseScales.set(item.id, marker.scale.clone());
         targetScales.set(item.id, marker.scale.clone());
+        animatedScales.set(item.id, marker.scale.clone());
         marker.userData.highlightId = item.id;
 
         hotspot.add(marker);
@@ -276,6 +309,12 @@ export function createInteractiveHighlights(
       if (!group.visible) return false;
 
       camera.getWorldQuaternion(cameraRotation);
+      const projectionScale = camera instanceof THREE.PerspectiveCamera
+        ? 2 / (camera.projectionMatrix.elements[5] * BADGE_REFERENCE_VIEW_HEIGHT)
+        : null;
+      const viewportHeight = canvas?.clientHeight || FALLBACK_VIEWPORT_HEIGHT;
+      const minimumScale = MIN_BADGE_RING_DIAMETER_PX * BADGE_REFERENCE_VIEW_HEIGHT
+        / (viewportHeight * BADGE_SIZE * BADGE_RING_RATIO);
 
       let animating = false;
 
@@ -283,11 +322,25 @@ export function createInteractiveHighlights(
         marker.quaternion.copy(cameraRotation);
 
         const target = targetScales.get(key);
-        if (!target) return;
+        const animatedScale = animatedScales.get(key);
+        const baseScale = baseScales.get(key);
+        if (!target || !animatedScale || !baseScale) return;
 
-        marker.scale.lerp(target, Math.min(1, delta * ANIM_SPEED));
+        // Chỉ lerp trạng thái hover/ẩn. Bù camera ngay trong frame hiện tại để
+        // camera bay hoặc zoom không làm badge phình/co trễ theo animation.
+        animatedScale.lerp(target, Math.min(1, delta * ANIM_SPEED));
+        marker.scale.copy(animatedScale);
+        if (projectionScale !== null) {
+          // Dữ liệu cũ có scale 0.4–1 cho model nhỏ. Giữ vòng số đủ đọc, nhưng
+          // tính sàn từ baseScale để animation ẩn vẫn thu được hoàn toàn về 0.
+          const smallerSide = Math.min(Math.abs(baseScale.x), Math.abs(baseScale.y));
+          const visibilityScale = smallerSide > 0 ? Math.max(1, minimumScale / smallerSide) : 1;
+          marker.getWorldPosition(cameraSpacePosition);
+          cameraSpacePosition.applyMatrix4(camera.matrixWorldInverse);
+          marker.scale.multiplyScalar(visibilityScale * Math.max(0, -cameraSpacePosition.z) * projectionScale);
+        }
 
-        if (marker.scale.distanceToSquared(target) > SCALE_EPSILON_SQ) {
+        if (animatedScale.distanceToSquared(target) > SCALE_EPSILON_SQ) {
           animating = true;
         }
       });
@@ -308,8 +361,7 @@ export function createInteractiveHighlights(
       // camera bay ngược về pose cũ ngay sau cú bấm.
       if (selectedId !== null) return;
 
-      const hit = hitTest(raycaster);
-      const id = hit ? (hit.object.userData.highlightId as number) : null;
+      const id = hitTestId(raycaster);
 
       setHovered(id);
     },
@@ -324,11 +376,19 @@ export function createInteractiveHighlights(
 
     pick(raycaster: THREE.Raycaster) {
       if (!group.visible) return;
-
-      const hit = hitTest(raycaster);
-      if (hit) {
-        select(hit.object.userData.highlightId as number);
-      }
+      const id = hitTestId(raycaster, true);
+      if (id !== null) select(id);
+    },
+    authoringHit(raycaster: THREE.Raycaster) {
+      if (!group.visible) return null;
+      const hit = raycaster.intersectObjects([...markers.values()], false)[0];
+      const id = hit?.object.userData.highlightId as number | undefined;
+      if (id == null || !hit.object.parent) return null;
+      return { id, object: hit.object.parent };
+    },
+    setConcealOnSelect(conceal: boolean) {
+      concealOnSelect = conceal;
+      refreshTargets();
     },
 
     subscribe(listener: (item: HeritageInteractiveHighlight | null) => void) {

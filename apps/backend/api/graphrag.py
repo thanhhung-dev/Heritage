@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from apps.backend.core.observability import correlation_id, rag_observation
+from apps.backend.shared.observability import correlation_id, rag_observation
 from apps.backend.services.graphrag import run_global_query
 
 router = APIRouter()

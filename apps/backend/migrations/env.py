@@ -24,8 +24,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from apps.backend.db.base import Base
-from apps.backend.models import *
+from apps.backend.data.db.base import Base
+from apps.backend.data.models import *
 
 target_metadata = Base.metadata
 

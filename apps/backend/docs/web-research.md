@@ -1,5 +1,22 @@
 # Web research scope
 
+Visit advice, including allocating 45 minutes to a visit, retrieves internal
+evidence and requests web research before generating the answer. Web research is
+requested even when internal evidence is available; advice does not wait for an
+`insufficient_evidence` answer to trigger it. Mixed advice/factual questions use
+the same path. Area boundaries, reviewed passage restrictions, `use_rag`, web
+availability and evidence validation still apply. A failed web lookup must not
+be presented as successful verification.
+
+Current visitor information (opening hours, ticket prices and visit rules)
+retrieves internal OpenSearch evidence first, including for pure visitor questions.
+If no relevant evidence is found, or the answer model reports insufficient
+evidence, web research supplements it. A question about the current scene may
+retry within the same area without the scene hint before consulting the web;
+a selected highlight never widens beyond its reviewed passage links. Explicit
+requests to search the web still trigger research before answering. Visit advice
+retains its separate internal-plus-web path above.
+
 Tavily searches across the public web by default. The previous six-domain whitelist
 is no longer applied to search results or extracted pages.
 

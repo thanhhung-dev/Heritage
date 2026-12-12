@@ -72,6 +72,7 @@ export interface HeritageVoiceClip {
   video_url: string | null;
   audio_url: string | null;
   captions_url?: string | null;
+  captions_vtt?: string | null;
   bubble_text: string | null;
   sort_order: number;
   voice: HeritageVoice;
@@ -114,6 +115,8 @@ export interface HeritageInteractiveHighlight {
   lens_pos: number[] | Record<string, number> | null;
   lens_rot: number[] | Record<string, number> | null;
   lens_scale: number[] | Record<string, number> | null;
+  /** Tên node/mesh 3D trong GLB (dùng cho Metaverse click trực tiếp lên cổ vật). */
+  mesh_name?: string | null;
   sort_order: number;
 }
 
@@ -142,6 +145,9 @@ export interface HeritageSceneHighlight {
   rotation: number[] | Record<string, number>;
   scale: number[] | Record<string, number>;
   animation_type: string | null;
+  /** Authored narration interval; older payloads omit these fields. */
+  start_seconds?: number;
+  end_seconds?: number | null;
 }
 
 

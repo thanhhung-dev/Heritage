@@ -1,6 +1,6 @@
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Response
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_audit import AuditPage
 from apps.backend.services.admin_audit import list_events
 

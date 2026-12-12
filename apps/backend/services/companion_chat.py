@@ -10,17 +10,18 @@ import unicodedata
 import httpx
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, dialogue_turns, evidence_cite_id, grounded_source_ids,
-    is_dialogue_question, is_scene_deictic, is_social_turn, is_visitor_ops, prior_user_questions,
+    ConversationAnswer, dialogue_turns, evidence_cite_id, prompt_evidence,
+    is_dialogue_question, is_scene_deictic, is_social_turn, prior_user_questions,
     retrieval_question, rewrite_followup, visible_answer,
 )
-from apps.backend.common.config import chat_requires_sources
+from apps.backend.shared.common.config import chat_requires_sources
+from apps.backend.services.chat_intent import is_visit_advice
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
 )
-from apps.backend.services.answer_cache import CachedAnswer, RedisAnswerStore
-from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups, is_relation_question
+from apps.backend.integrations.answer_cache import CachedAnswer, RedisAnswerStore
+from apps.backend.services.graph_index import evidence_relation_groups, is_relation_question
 from apps.backend.services.heritage_graph import grounded_follow_ups
 from apps.backend.services.tour_guide import guide_stories
 from apps.backend.services.stage_time import stage_timer
@@ -84,7 +85,7 @@ async def answer_as_companion(
     if not question:
         raise CompanionChatError(400, "message trống")
 
-    force_web = web_search_requested(question) or is_visitor_ops(question)
+    force_web = web_search_requested(question)
     history = [item.model_dump() for item in request.conversation_context]
     area_id = request.active_area_id
     area = resolve_area(area_id) if area_id else None
@@ -109,7 +110,8 @@ async def answer_as_companion(
                 'active_area_id': area_id, 'reply_context': snapshot, 'follow_up_questions': [],
                 'resolution_status': 'not_found'}
 
-    if is_social_turn(question):
+    turns = dialogue_turns(history)
+    if not turns and is_social_turn(question):
         return {"answer": "Mình là trợ lý AI HeritageGraph.", "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "unverified"}
@@ -121,7 +123,8 @@ async def answer_as_companion(
     fingerprint = None
     public_story = None
     recall = is_dialogue_question(question)
-    if dialogue_turns(history):
+    social_turn = False
+    if turns:
         try:
             with stage_timer("rewrite"):
                 resolution = await asyncio.to_thread(
@@ -133,7 +136,8 @@ async def answer_as_companion(
             log.warning("companion_resolution_failed reason=llm_unavailable error_type=%s", type(error).__name__)
             raise CompanionChatError(503, "Model trả lời hiện chưa sẵn sàng. Bạn thử gửi lại sau ít giây nhé.") from None
         except Exception as error:
-            log.warning("companion_resolution_failed reason=invalid_resolution error_type=%s", type(error).__name__)
+            log.warning("companion_resolution_failed reason=invalid_resolution error_type=%s detail=%s",
+                        type(error).__name__, str(error)[:200])
             raise CompanionChatError(503, "AI hiện chưa xác định được ngữ cảnh. Bạn thử gửi lại nhé.") from None
         if resolution.decision == "clarify":
             return {"answer": resolution.clarification_question, "answer_type": "clarification", "sources": [],
@@ -141,17 +145,10 @@ async def answer_as_companion(
                     "resolution_status": "not_found"}
         question = resolution.standalone_question
         recall = resolution.decision == "recall"
+        social_turn = resolution.decision == "social"
 
-    visitor_ops = is_visitor_ops(question)
-    force_web = force_web or visitor_ops
-
-    def cited_sources(answer):
-        ids = {evidence_cite_id(item) for item in evidence}
-        cited = grounded_source_ids(answer.source_ids, ids)
-        if (answer.answer_type != "answered" or not cited or not set(answer.source_ids) <= ids
-                or not complete_relation_citations(set(cited), evidence)):
-            return []
-        return [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
+    advice = is_visit_advice(original_question) or is_visit_advice(question)
+    force_web = force_web or advice
 
     plain_task = re.match(
         r"^(?:noi chuyen\b|dich (?:cau|doan|sang)\b|"
@@ -159,7 +156,7 @@ async def answer_as_companion(
         normalized(question),
     )
     retrieve = (repository is not None and not plain_task
-                and not is_social_turn(question) and not recall)
+                and not social_turn and not recall)
     if retrieve:
         if area and (destination := question_outside_area(question, area)):
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
@@ -170,6 +167,8 @@ async def answer_as_companion(
         scene_title = (reply_context.scene_title or "") if reply_context and is_scene_deictic(question) else ""
         effective_focus = focus or scene_title
         area_title = area.title if area else ""
+        narrowed = bool(scene_title) and not (reply_context and reply_context.highlight_id is not None)
+        widened = False
         if (answer_cache is not None and area and reply_context and request.tour_context
                 and request.heritage_id and not history and not force_web and not is_relation_question(question)
                 and request.heritage_context is None and request.scene_context is None):
@@ -202,7 +201,7 @@ async def answer_as_companion(
         search_text = retrieval_question(
             question, area_title=area_title, scene_title=scene_title, artifact_title=focus,
         )
-        if request.use_rag and not visitor_ops:
+        if request.use_rag:
             if on_status:
                 on_status("searching")
             options = {"active_area_id": area_id} if area_id else {}
@@ -230,6 +229,41 @@ async def answer_as_companion(
 
 
         searched_web = False
+
+        async def widen_to_area() -> bool:
+            nonlocal evidence, context, widened
+            if not narrowed or widened or not request.use_rag:
+                return False
+            widened = True
+            broad_text = retrieval_question(question, area_title=area_title)
+            broad_options = {"active_area_id": area_id} if area_id else {}
+            broad_options["limit"] = 6 if is_overview_question(question) else 4
+            try:
+                with stage_timer("retrieval_area_fallback"):
+                    broad_result = await repository.search_evidence(broad_text, **broad_options)
+            except Exception as error:
+                log.warning("companion_area_fallback_failed error_type=%s", type(error).__name__)
+                return False
+            existing_ids = {str(item.id) for item in evidence}
+            broad_items = [
+                item for item in broad_result.evidence
+                if (not area_id or getattr(item, "active_area_id", None) == area_id)
+                and str(item.id) not in existing_ids
+            ]
+            if not broad_items:
+                return False
+            broad_pack = compact_evidence(
+                broad_items, question, focus="", area_title=area_title,
+                budget=ASSESS_CONTEXT_BUDGET, expanded_budget=answer_budget(question),
+            )
+            if not broad_pack.evidence:
+                return False
+            evidence = list(broad_pack.evidence)
+            context = broad_pack.assessment_context
+            return True
+
+        if not evidence and not force_web:
+            await widen_to_area()
 
         async def lookup_web(reason: str) -> ResearchResult:
             nonlocal evidence, context, research_status, searched_web
@@ -282,6 +316,8 @@ async def answer_as_companion(
         else:
             research_status = "not_needed"
 
+    answer_evidence = []
+
     def infer():
         answer_context = '' if knowledge_fallback else context
         answer_history = [] if answer_context and not recall else history
@@ -299,15 +335,11 @@ async def answer_as_companion(
         return raw, generation_details()
 
     def parse(raw, details):
+        nonlocal answer_evidence
+        answer_evidence = prompt_evidence(evidence, details)
         if getattr(details, "truncated", False) is True:
             raise ValueError("Truncated answer")
-        payload = json.loads(raw)
-        if isinstance(payload, dict):
-            # Only citations backed by retrieved evidence can leave this service.
-            if not evidence or knowledge_fallback:
-                payload["source_ids"] = []
-            payload["follow_up_questions"] = []
-        return ConversationAnswer.model_validate(payload)
+        return ConversationAnswer.model_validate_json(raw)
 
     def unverified_answer(answer):
         kind = answer.answer_type if answer.answer_type in {'insufficient_evidence', 'out_of_scope'} else 'conversation'
@@ -316,13 +348,13 @@ async def answer_as_companion(
                 'resolution_status': ('not_found' if kind == 'insufficient_evidence' else
                                       'resolved' if kind == 'out_of_scope' else 'unverified')}
 
-    async def missing_answer(*, invalid_citations: bool = False):
+    async def missing_answer():
         nonlocal knowledge_fallback
         # Model memory cannot repair an incomplete chain of historical evidence.
         if any(getattr(item, 'relation_group', ()) for item in evidence):
             return unconfirmed_answer('Mình chưa xác nhận được đầy đủ các mắt xích của quan hệ này. '
                                       'Bạn muốn tìm hiểu riêng nhân vật hay sự kiện nào trước?')
-        if invalid_citations or chat_requires_sources():
+        if chat_requires_sources():
             return unconfirmed_answer('Mình chưa thể xác nhận chi tiết này từ tư liệu vừa tra được. '
                                       'Bạn muốn mình tập trung kiểm tra một ý cụ thể?')
         knowledge_fallback = True
@@ -350,6 +382,15 @@ async def answer_as_companion(
         return unverified_answer(answer)
 
     if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
+        if await widen_to_area():
+            if on_status:
+                on_status("synthesizing")
+            try:
+                answer = parse(*await asyncio.to_thread(infer))
+            except Exception as error:
+                log.warning("companion_generation_failed error_type=%s", type(error).__name__)
+                raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
+    if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
         research = await lookup_web('model_insufficient_evidence')
         if not research.evidence:
             return await missing_answer()
@@ -375,37 +416,25 @@ async def answer_as_companion(
         return await missing_answer()
 
 
-    cited = grounded_source_ids(answer.source_ids, {evidence_cite_id(item) for item in evidence})
-    if not complete_relation_citations(set(cited), evidence):
-        log.warning('companion_answer_contract_failed reason=incomplete_relation_citations')
-        return await missing_answer(invalid_citations=True)
-    sources = [item.to_source() for item in evidence if evidence_cite_id(item) in cited]
-    if evidence and not sources:
-        log.warning("companion_answer_contract_failed answer_type=%s cited_count=%d evidence_count=%d",
-                    answer.answer_type, len(answer.source_ids), len(evidence))
-        if retrieve:
-            return await missing_answer(invalid_citations=True)
-        return {"answer": visible_answer(answer.answer), "answer_type": "conversation", "sources": [],
-                "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
-                "resolution_status": "unverified"}
+    sources = [item.to_source() for item in answer_evidence]
     spoken = visible_answer(answer.answer) if sources else answer.answer
-    cited_internal = [item for item in evidence if evidence_cite_id(item) in cited
-                      and item.to_source().get("source_type") != "web"]
+    internal = [item for item in answer_evidence if item.to_source().get("source_type") != "web"]
+    evidence_ids = [evidence_cite_id(item) for item in answer_evidence]
     questions = grounded_follow_ups(
-        question, spoken, cited_internal, area_title=area.title if area else "",
+        question, spoken, internal, area_title=area.title if area else "",
         focus_title=(reply_context.highlight_title or "") if reply_context else "",
         recent_suggestions=request.recent_suggestions,
     ) if sources and area else []
     if (fingerprint is not None and public_story and answer_cache is not None
-            and research_status == "not_needed" and cited_sources(answer)
-            and set(public_story.source_ids) <= set(answer.source_ids)
-            and len(answer.source_ids) <= 8 and all(len(sid) <= 200 for sid in answer.source_ids)):
+            and research_status == "not_needed" and sources
+            and set(public_story.source_ids) == set(evidence_ids)
+            and len(evidence_ids) <= 8 and all(len(sid) <= 200 for sid in evidence_ids)):
         public_questions = grounded_follow_ups(
-            question, spoken, cited_internal, area_title=area.title,
+            question, spoken, internal, area_title=area.title,
             focus_title=(reply_context.highlight_title or "") if reply_context else "",
         ) if request.recent_suggestions else questions
         await answer_cache.save(fingerprint, CachedAnswer(
-            version=1, answer=spoken, source_ids=answer.source_ids, sources=sources,
+            version=1, answer=spoken, source_ids=evidence_ids, sources=sources,
             follow_up_questions=public_questions,
         ))
     if any(source.get("source_type") == "web" for source in sources):

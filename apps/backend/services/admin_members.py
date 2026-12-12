@@ -8,9 +8,9 @@ from sqlalchemy import delete, func, or_, select, text
 from uuid import uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from apps.backend.core.security import hash_password
-from apps.backend.models.admin import AccountRole, AdminAccount
-from apps.backend.models.member_workspace import MemberLibraryGrant, MemberWorkspace
+from apps.backend.shared.security import hash_password
+from apps.backend.data.models.admin import AccountRole, AdminAccount
+from apps.backend.data.models.member_workspace import MemberLibraryGrant, MemberWorkspace
 from apps.backend.services.member_capabilities import setup_email_ready
 from apps.backend.services.member_schema import workspace_ready
 from apps.backend.services.member_libraries import scope_key, validate_library_scopes

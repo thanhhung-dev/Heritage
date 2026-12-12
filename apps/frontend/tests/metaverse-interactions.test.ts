@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { metaverseInteractions } from "../lib/metaverse-interactions";
+import { matchHighlightByMeshName, metaverseInteractions } from "../lib/metaverse-interactions";
 import { TEST_TOUR } from "../features/tour/tour-data";
 import type { HeritageInteractiveHighlight } from "../types/heritage";
 
@@ -26,4 +26,21 @@ test("legacy data never borrows exhibits from Story scenes", () => {
   const payload = { ...TEST_TOUR.payload, heritage: { ...TEST_TOUR.payload.heritage } };
   delete payload.heritage.metaverse_config;
   assert.deepEqual(metaverseInteractions(payload), []);
+});
+
+test("matchHighlightByMeshName resolves clicked 3D mesh or ancestor group", () => {
+  const highlights: HeritageInteractiveHighlight[] = [
+    { ...point, id: 101, lens_pos: null, mesh_name: "Am_Tra_Cung_Dinh", popup_title: "Ấm trà cung đình" },
+    { ...point, id: 102, lens_pos: [2, 1, 0], mesh_name: null, popup_title: "Hotspot tọa độ" },
+  ];
+  const root = { name: "Scene", parent: null };
+  const artifactGroup = { name: "Am_Tra_Cung_Dinh", parent: root };
+  const childPrimitive = { name: "Am_Tra_Cung_Dinh_primitive0", parent: artifactGroup };
+  const unrelatedMesh = { name: "Floor_Mesh", parent: root };
+
+  assert.equal(matchHighlightByMeshName(artifactGroup, highlights)?.id, 101);
+  assert.equal(matchHighlightByMeshName(childPrimitive, highlights)?.id, 101);
+  assert.equal(matchHighlightByMeshName({ name: "am_tra_cung_dinh", parent: root }, highlights)?.id, 101);
+  assert.equal(matchHighlightByMeshName(unrelatedMesh, highlights), null);
+  assert.equal(matchHighlightByMeshName(artifactGroup, [highlights[1]]), null);
 });

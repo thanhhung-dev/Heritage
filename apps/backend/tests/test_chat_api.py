@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
 from apps.backend.api import chat as chat_api
-from apps.backend.core.search import SearchError
+from apps.backend.integrations.search import SearchError
 from apps.backend.services.passages import PassageRepository
 
 
@@ -21,9 +21,9 @@ from apps.backend.services.passages import PassageRepository
 def patched_llama_http(**kwargs):
     mock = Mock(**kwargs)
     with (
-        patch("apps.backend.core.llm.llama_http_post", mock),
-        patch("apps.backend.ai.providers.llm.llama_http_post", mock),
-        patch("apps.backend.core.llm._count_prompt_tokens", return_value=1000),
+        patch("apps.backend.integrations.llm.llama_http_post", mock),
+        patch("apps.backend.integrations.providers.llm.llama_http_post", mock),
+        patch("apps.backend.integrations.llm._count_prompt_tokens", return_value=1000),
     ):
         yield mock
 
@@ -31,9 +31,9 @@ def patched_llama_http(**kwargs):
 
 
 def model_answer(text, answer_type="answered", source_ids=None, follow_up_questions=None):
-    if source_ids is None:
-        source_ids = ["42"] if answer_type == "answered" else []
-    payload = {"answer_type": answer_type, "answer": text, "source_ids": source_ids}
+    payload = {"answer_type": answer_type, "answer": text}
+    if source_ids is not None:
+        payload["source_ids"] = source_ids
     if follow_up_questions is not None:
         payload["follow_up_questions"] = follow_up_questions
     return json.dumps(payload)
@@ -62,7 +62,7 @@ class ChatApiTests(unittest.TestCase):
     def test_grounded_qa_emits_metadata_without_changing_response(self):
         with (
             patch.object(chat_api, "generate_response", return_value=model_answer("Câu trả lời")),
-            patch.object(chat_api, "get_generation_details", return_value=Mock(model="qwen", token_usage=21)),
+            patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(model="qwen", token_usage=21, truncated=False)),
             patch.object(chat_api, "observe_grounded_qa") as observe,
         ):
             response = self.client.post("/api/chat", json={"message": "Câu hỏi"})
@@ -105,7 +105,7 @@ class ChatApiTests(unittest.TestCase):
                     self.assertEqual(response.json()["sources"], [])
                     generate.assert_not_called()
 
-    def test_mixed_question_keeps_only_cited_sources(self):
+    def test_mixed_question_returns_prompt_references(self):
         other = SimpleNamespace(id="91", text="Nguồn không được dùng.",
                                 to_source=lambda: {"passage_id": "91"})
         self.search.return_value.evidence.append(other)
@@ -115,7 +115,7 @@ class ChatApiTests(unittest.TestCase):
             response = self.client.post("/api/chat", json={"message": question})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["answer_type"], "answered")
-        self.assertEqual([s["passage_id"] for s in response.json()["sources"]], [42])
+        self.assertEqual([s["passage_id"] for s in response.json()["sources"]], [42, "91"])
         self.assertEqual(generate.call_args.kwargs["question"], question)
         self.assertIn("[Passage 42]", generate.call_args.kwargs["context"])
 
@@ -124,8 +124,6 @@ class ChatApiTests(unittest.TestCase):
             ("unstructured answer", 503),
             ("{}", 503),
             (model_answer("  ", source_ids=[]), 503),
-            (model_answer("Bịa", source_ids=["999"]), 200),
-            (model_answer("Bịa", source_ids=[]), 200),
         ):
             with self.subTest(raw=raw), patch.object(chat_api, "generate_response", return_value=raw):
                 response = self.client.post("/api/chat", json={"message": "Thiên Mụ ở đâu?"})
@@ -147,7 +145,7 @@ class ChatApiTests(unittest.TestCase):
         failing_client.start_as_current_observation.side_effect = RuntimeError("telemetry down")
         with (
             patch.object(chat_api, "generate_response", return_value=model_answer("Không đổi")),
-            patch("apps.backend.core.observability._langfuse_client", return_value=failing_client),
+            patch("apps.backend.shared.observability._langfuse_client", return_value=failing_client),
         ):
             response = self.client.post("/api/chat", json={"message": "Câu hỏi"})
         self.assertEqual(response.json()["answer"], "Không đổi")
@@ -298,7 +296,7 @@ class ChatApiTests(unittest.TestCase):
 
     def test_uncited_answers_do_not_attach_unrelated_sources(self):
         with patch.object(chat_api, "generate_response", return_value=model_answer(
-            "Mình chưa thể trả lời yêu cầu này.", source_ids=[])):
+            "Mình chưa thể trả lời yêu cầu này.", answer_type="insufficient_evidence")):
             response = self.client.post("/api/chat", json={"message": "Yêu cầu khác"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["answer_type"], "insufficient_evidence")
@@ -437,7 +435,7 @@ class ChatGenerationContractTests(unittest.TestCase):
                         response = client.post("/api/chat", json={"message": question})
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertEqual(response.json()["answer_type"], kind)
-                    self.assertEqual(response.json()["sources"], [{"passage_id": id_} for id_ in cited])
+                    self.assertEqual(response.json()["sources"], [{"passage_id": id_} for id_ in (ids if kind == "answered" else [])])
                     if not calls_model:
                         post.assert_not_called()
                         continue
@@ -447,7 +445,7 @@ class ChatGenerationContractTests(unittest.TestCase):
                     self.assertIn(f"Câu hỏi: {question}", payload["messages"][-1]["content"])
                     self.assertEqual(payload["response_format"]["type"], "json_object")
                     self.assertEqual(set(payload["response_format"]["schema"]["required"]),
-                                     {"answer_type", "answer", "source_ids"})
+                                     {"answer_type", "answer"})
                     self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
                     self.assertIn("HeritageGraph", payload["messages"][0]["content"])
 

@@ -2,6 +2,7 @@ import { createAuthoredCameraPath } from './authored-camera-path';
 import type { StudioEnvironmentConfig, StudioExploreAreaConfig, StudioCameraConfig } from '@/types/studio';
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type {
   ExploreArea,
   HeritageCamera,
@@ -10,6 +11,9 @@ import type {
   HeritageWater,
 } from "@/types/heritage";
 import { createEnvironment } from "./environment";
+import { createDragonLighting, type DragonLighting } from "./dragon-lights";
+import { isDragonModelUrl } from "./dragon-model";
+import { createDragonBreath } from "./dragon-breath";
 import { createWater } from "./water";
 import { createModelLoader, type ModelProgress } from "./model-loader";
 import { tickTextureSharpen, textureSharpenActive } from "./progressive-ktx2";
@@ -45,14 +49,74 @@ const PIXEL_RATIO_STEP = 0.2;
 /** Số frame gom lại mới đánh giá một lần (đủ dài để bỏ qua dao động từng frame). */
 const ADAPT_WINDOW = 40;
 
-/** Ngưỡng hạ: trung bình > 24 ms/frame (dưới ~42 fps). */
-const ADAPT_DOWN_SECONDS = 0.024;
+/** Ngưỡng hạ: trung bình > 26 ms/frame (dưới ~38 fps). */
+const ADAPT_DOWN_SECONDS = 0.026;
 
-/** Ngưỡng nâng: trung bình < 15 ms/frame (trên ~66 fps) mới dám thử lại. */
-const ADAPT_UP_SECONDS = 0.015;
+/** Ngưỡng nâng: trung bình < 14 ms/frame (trên ~71 fps) mới dám thử lại. */
+const ADAPT_UP_SECONDS = 0.014;
 
 /** Số frame chờ sau mỗi lần đổi tỉ lệ trước khi đánh giá tiếp (chống dao động). */
-const ADAPT_COOLDOWN = 60;
+const ADAPT_COOLDOWN = 180;
+
+/** Độ lệch nhỏ giữa `audio.currentTime` (trễ qua React render) và đồng hồ 60fps: bỏ qua để không kéo lùi camera. */
+export const PLAYBACK_JITTER_DEADZONE_SECONDS = 0.08;
+
+/** Độ lệch vượt ngưỡng này được coi là người dùng tua (seek) ⇒ nhảy ngay tới mốc mới. */
+export const PLAYBACK_SEEK_SNAP_SECONDS = 0.35;
+
+export interface PlaybackClockState {
+  clock: number;
+  drift: number;
+  playing: boolean;
+}
+
+/**
+ * Đồng bộ mốc `seconds` từ `<audio>` vào đồng hồ nội bộ mà không làm giật ngược
+ * camera mỗi lần sự kiện `timeupdate` (~4Hz) đến trễ sau chu kỳ render của React.
+ */
+export function syncPlaybackClockState(
+  state: PlaybackClockState,
+  seconds: number,
+  playing: boolean,
+  exact = false,
+): { snapped: boolean } {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const wasPlaying = state.playing;
+  state.playing = playing;
+
+  const replayedToStart = safeSeconds === 0 && state.clock > 0.05;
+  const diff = safeSeconds - state.clock;
+  if (exact || !playing || !wasPlaying || replayedToStart || Math.abs(diff) >= PLAYBACK_SEEK_SNAP_SECONDS) {
+    state.clock = safeSeconds;
+    state.drift = 0;
+    return { snapped: true };
+  }
+
+  state.drift = Math.abs(diff) <= PLAYBACK_JITTER_DEADZONE_SECONDS ? 0 : diff;
+  return { snapped: false };
+}
+
+/**
+ * Tiến đồng hồ phát mỗi frame render. Luôn đơn điệu tiến (rate >= 0.75) để camera
+ * không bao giờ giật lùi, đồng thời triệt tiêu dần độ trôi vừa phải với audio.
+ */
+export function stepPlaybackClockState(state: PlaybackClockState, delta: number): number {
+  if (!state.playing || delta <= 0) return state.clock;
+  if (state.drift === 0) {
+    state.clock += delta;
+    return state.clock;
+  }
+  const speed = Math.sign(state.drift) * Math.min(0.25, Math.max(Math.abs(state.drift) * 2, 0.08));
+  const correction = speed * delta;
+  if (Math.abs(correction) >= Math.abs(state.drift)) {
+    state.clock += delta + state.drift;
+    state.drift = 0;
+  } else {
+    state.clock += delta * (1 + speed);
+    state.drift -= correction;
+  }
+  return state.clock;
+}
 
 
 export function shouldEvaluateHover(
@@ -165,6 +229,7 @@ export function createTourEngine(
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   const environment = createEnvironment(scene, renderer, () => invalidate());
   const water = createWater(scene, {
+    renderer,
     linearFloat: renderer.extensions.has("OES_texture_float_linear"),
     onChange: () => invalidate(), onError,
   });
@@ -191,6 +256,7 @@ export function createTourEngine(
     renderer.domElement,
     // Walking keeps the eye position under the visitor's control.
     (target) => cameraController.setDollyTarget(explore.isWalking() ? null : target),
+    () => glbRoot,
   );
   const detachPointerState = cameraController.attachPointerListeners(renderer.domElement);
 
@@ -201,17 +267,13 @@ export function createTourEngine(
 
   const timedHighlights = createSceneHighlights(scene, loader, invalidate);
 
-  let playbackTime = 0;
-  let playbackClock = 0;
-  let playbackSynced = 0;
-  let playbackPlaying = false;
+  const playbackState: PlaybackClockState = {
+    clock: 0,
+    drift: 0,
+    playing: false,
+  };
   let sceneLookAround = false;
   let sceneLookAroundAllowed = false;
-
-  const syncPlayback = () => {
-    playbackClock = playbackTime;
-    playbackSynced = playbackTime;
-  };
 
   let glbCameras: THREE.Camera[] = [];
   /** Gốc model đã nạp — cần để tìm node đích và bắn tia khi đọc camera từ GLB. */
@@ -220,6 +282,51 @@ export function createTourEngine(
   const worlds = new Map<string, { root: THREE.Object3D; cameras: THREE.Camera[] }>();
   let activeWorldUrl: string | null = null;
   let worldToken = 0;
+  let bridgeRoot: THREE.Group | null = null;
+  let dragonLighting: DragonLighting | null = null;
+  let dragonBreath: ReturnType<typeof createDragonBreath> | null = null;
+  let dragonBreathRequested = false;
+
+  const syncDragonBreath = () => {
+    dragonBreath?.setActive(dragonBreathRequested && isDragonModelUrl(activeWorldUrl ?? ""));
+  };
+
+  const syncDragonCycle = () => {
+    const active = isDragonModelUrl(activeWorldUrl ?? "");
+    const amount = environment.nightAmount();
+    environment.setDragonCycle(active, amount);
+    dragonLighting?.setNightAmount(active ? amount : 0);
+  };
+
+  const ensureDragonLighting = () => {
+    if (!bridgeRoot) {
+      bridgeRoot = new THREE.Group();
+      bridgeRoot.name = "bridgeRoot";
+      scene.add(bridgeRoot);
+    }
+    if (!dragonLighting) dragonLighting = createDragonLighting(bridgeRoot, invalidate);
+    return dragonLighting;
+  };
+
+  const preloadDragonLighting = (url: string) => {
+    if (!isDragonModelUrl(url)) return Promise.resolve();
+    return ensureDragonLighting().load().catch((error: unknown) => {
+      console.warn(error);
+    });
+  };
+
+  const attachDragon = (model: THREE.Object3D) => {
+    const lighting = ensureDragonLighting();
+    dragonBreath ??= createDragonBreath(bridgeRoot!);
+    if (model.parent !== bridgeRoot) bridgeRoot!.add(model);
+    bridgeRoot!.visible = false;
+    lighting.setNightAmount(environment.nightAmount());
+    lighting.capture(model);
+    bridgeRoot!.visible = true;
+    void lighting.load().catch((error: unknown) => {
+      console.warn(error);
+    });
+  };
 
   let disposed = false;
 
@@ -263,6 +370,7 @@ export function createTourEngine(
    * shader) để chúng không kéo trung bình xuống.
    */
   let pixelRatio = maxPixelRatio;
+  let pendingPixelRatio: number | null = null;
   const adapt = { frames: 0, seconds: 0, cooldown: 0 };
   const trackFrame = (delta: number) => {
     if (delta <= 0 || delta > 0.25) return;
@@ -285,12 +393,12 @@ export function createTourEngine(
     }
     if (Math.abs(next - pixelRatio) < 1e-3) return;
     pixelRatio = next;
-    renderer.setPixelRatio(pixelRatio);
-    // `setPixelRatio` chỉ ghi nhận tỉ lệ, drawing buffer đổi ở lần `setSize` kế tiếp.
-    // Cố tình KHÔNG gọi `resize()`: hàm đó chỉnh lại khoảng cách camera theo tỉ lệ
-    // khung hình, mà ở đây khung hình không đổi — chỉ độ phân giải đổi.
-    syncDrawingBuffer();
+    // KHÔNG gọi `setSize` ngay sau `renderer.render`: đổi kích thước canvas sẽ xoá
+    // trắng buffer vừa vẽ và làm màn hình nháy đen. Trì hoãn sang ngay trước lần
+    // `renderer.render` kế tiếp để vẽ đè trong cùng một frame.
+    pendingPixelRatio = pixelRatio;
     adapt.cooldown = ADAPT_COOLDOWN;
+    invalidate();
   };
 
   resize();
@@ -312,27 +420,42 @@ export function createTourEngine(
     entry: { root: THREE.Object3D; cameras: THREE.Camera[] },
     placeCamera: boolean,
   ) {
+    const dragon = isDragonModelUrl(url);
     if (glbRoot && glbRoot !== entry.root) glbRoot.visible = false;
-    if (!entry.root.parent) scene.add(entry.root);
+    if (!dragon && bridgeRoot) bridgeRoot.visible = false;
+    if (dragon) attachDragon(entry.root);
+    else if (entry.root.parent === bridgeRoot) scene.attach(entry.root);
+    else if (!entry.root.parent) scene.add(entry.root);
     entry.root.visible = true;
     glbRoot = entry.root;
     explore.setCollisionRoot(entry.root);
     glbCameras = entry.cameras;
     activeWorldUrl = url;
+    syncDragonBreath();
+    syncDragonCycle();
     if (placeCamera) {
-      cameraController.fit(entry.root);
+      cameraController.fit(entry.root, dragon);
       cameraPathTime = Number.NaN;
       cameraPathNeedsSync = false;
     } else {
-      cameraController.adoptBounds(entry.root);
+      cameraController.adoptBounds(entry.root, dragon);
     }
     invalidate();
+  }
+
+  async function compileWorldShaders(url: string) {
+    if (isDragonModelUrl(url) && dragonLighting) {
+      await dragonLighting.prepareNight(() => renderer.compileAsync(scene, camera));
+      if (disposed) return;
+    }
+    await renderer.compileAsync(scene, camera);
   }
 
   async function load() {
     // Splash chỉ chờ khung mesh. Texture tiếp tục sau, thanh trên cùng báo.
     notifyRefining(true);
     try {
+      const lightsReady = preloadDragonLighting(modelUrl);
       const gltf = await loader.load(
         modelUrl,
         () => onStatus("Đang giải mã khung model…"),
@@ -340,10 +463,12 @@ export function createTourEngine(
         () => notifyRefining(false),
         true,
       );
+      await lightsReady;
       if (disposed) return;
       showWorld(modelUrl, rememberWorld(modelUrl, gltf), true);
+      await compileWorldShaders(modelUrl).catch(() => undefined);
+      if (disposed) return;
       onStatus(null);
-      void renderer.compileAsync(scene, camera).catch(() => undefined);
     } catch (error) {
       notifyRefining(false);
       if (!disposed) onError(error);
@@ -353,6 +478,7 @@ export function createTourEngine(
 
 
   const clock = new THREE.Clock();
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let lastDebugAt = 0;
   let lastWriter = "";
 
@@ -371,7 +497,7 @@ export function createTourEngine(
   renderer.setAnimationLoop(() => {
     const delta = Math.min(clock.getDelta(), 0.1);
 
-    if (playbackPlaying) playbackClock += delta;
+    const playbackClock = stepPlaybackClockState(playbackState, delta);
 
     const cameraFlying = cameraController.update(delta);
     const dollyMoved = cameraController.updateDolly(delta);
@@ -381,7 +507,7 @@ export function createTourEngine(
 
     const walking = explore.isWalking();
     const walkMoved = walking ? explore.updateWalk(delta) : false;
-    const looking = sceneLookAround && sceneLookAroundAllowed && !playbackPlaying && !cameraDriven && !walking;
+    const looking = sceneLookAround && sceneLookAroundAllowed && !playbackState.playing && !cameraDriven && !walking;
     cameraController.setLookAround(looking);
     // Chỉ mở xoay khi scene cho hiện gợi ý nhìn quanh, không phải mỗi khi Pause.
     if (sceneLookAround) controls.enableRotate = looking;
@@ -390,7 +516,7 @@ export function createTourEngine(
     // Ăn pose mà OrbitControls vừa tính (damping, quay tay) để frame sau không giật
     // về pose cũ khi camera đang/đã dí gần badge.
     cameraController.syncPose();
-    const highlightsChanged = timedHighlights.update(playbackClock);
+    const highlightsChanged = timedHighlights.update(playbackClock, camera);
 
     if (cameraDebugEnabled() && (cameraDriven || cameraChanged || orbitClamped)) {
       // Hai nguồn cùng ghi pose trong một frame ⇒ chắc chắn giật.
@@ -421,12 +547,19 @@ export function createTourEngine(
     const badgesAnimating = highlights.update(camera, delta);
     const cloudsMoved = environment.update(delta);
     const waterMoved = water.update(delta);
+    const ledsChanged = dragonLighting?.update(delta, !document.hidden && !reducedMotion.matches) ?? false;
+    const breathChanged = dragonBreath?.update(delta, !document.hidden && !reducedMotion.matches, renderer.domElement.height, renderer.domElement.clientWidth) ?? false;
 
     // `walkMoved` phải có mặt ở đây: khi đi bộ ta đã BỎ `controls.update()` nên
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || sharpening) {
+    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || ledsChanged || breathChanged || sharpening) {
+      if (pendingPixelRatio !== null) {
+        renderer.setPixelRatio(pendingPixelRatio);
+        pendingPixelRatio = null;
+        syncDrawingBuffer();
+      }
       renderer.render(scene, camera);
       tickTextureSharpen(renderer);
       needsRender = textureSharpenActive();
@@ -469,7 +602,58 @@ export function createTourEngine(
     }
     invalidate();
   };
-
+  let authoringMove: ((id: number, position: [number, number, number]) => void) | null = null;
+  let authoringDrag: { id: number; object: THREE.Object3D; plane: THREE.Plane; offset: THREE.Vector3 } | null = null;
+  const dragPoint = new THREE.Vector3();
+  const dragNormal = new THREE.Vector3();
+  const isGizmo = (object: THREE.Object3D) => {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      if ((current as THREE.Object3D & { isTransformControlsRoot?: boolean }).isTransformControlsRoot) return true;
+      current = current.parent;
+    }
+    return false;
+  };
+  const onAuthoringPointerDown = (event: PointerEvent) => {
+    if (!authoringMove || event.button !== 0 || event.isPrimary === false) return;
+    updateRaycaster(event);
+    const nearest = raycaster.intersectObjects(scene.children, true).find((hit) => hit.object.visible);
+    if (nearest && isGizmo(nearest.object)) return;
+    const marker = highlights.authoringHit(raycaster);
+    if (!marker) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    controls.enabled = false;
+    camera.getWorldDirection(dragNormal);
+    const origin = marker.object.getWorldPosition(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(dragNormal, origin);
+    const point = raycaster.ray.intersectPlane(plane, dragPoint) ?? origin;
+    authoringDrag = { id: marker.id, object: marker.object, plane, offset: origin.clone().sub(point) };
+    renderer.domElement.setPointerCapture(event.pointerId);
+  };
+  const finishAuthoringDrag = (event: PointerEvent) => {
+    const drag = authoringDrag;
+    if (!drag) return;
+    authoringDrag = null;
+    controls.enabled = true;
+    if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+    const position = drag.object.getWorldPosition(new THREE.Vector3());
+    if ([position.x, position.y, position.z].every(Number.isFinite)) authoringMove?.(drag.id, [position.x, position.y, position.z]);
+    invalidate();
+  };
+  const onAuthoringPointerMove = (event: PointerEvent) => {
+    if (!authoringDrag || !authoringMove) return;
+    updateRaycaster(event);
+    const point = raycaster.ray.intersectPlane(authoringDrag.plane, dragPoint);
+    if (!point) return;
+    point.add(authoringDrag.offset);
+    if (![point.x, point.y, point.z].every(Number.isFinite)) return;
+    authoringDrag.object.position.copy(point);
+    authoringMove(authoringDrag.id, [point.x, point.y, point.z]);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    invalidate();
+  };
   const onPointerDown = (event: PointerEvent) =>
     pointerStart.set(event.clientX, event.clientY);
 
@@ -488,6 +672,10 @@ export function createTourEngine(
   renderer.domElement.addEventListener("pointermove", onPointerMove);
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   renderer.domElement.addEventListener("pointerup", onPointerUp);
+  renderer.domElement.addEventListener("pointerdown", onAuthoringPointerDown, true);
+  renderer.domElement.addEventListener("pointermove", onAuthoringPointerMove, true);
+  renderer.domElement.addEventListener("pointerup", finishAuthoringDrag, true);
+  renderer.domElement.addEventListener("pointercancel", finishAuthoringDrag, true);
 
   let contextLost = false;
   const contextListeners = new Set<(lost: boolean) => void>();
@@ -678,6 +866,40 @@ export function createTourEngine(
       scene.add(object); invalidate();
       return () => { scene.remove(object); invalidate(); };
     },
+    attachTransformGizmo(target: THREE.Object3D, onChange: (position: THREE.Vector3) => void) {
+      const transform = new TransformControls(camera, renderer.domElement);
+      transform.setMode("translate");
+      transform.setSize(0.9);
+      transform.attach(target);
+      const helper = transform.getHelper();
+      scene.add(helper);
+      invalidate();
+
+      const onDraggingChanged = (event: { value: unknown }) => {
+        controls.enabled = !event.value && !authoringDrag;
+        if (!event.value) onChange(target.getWorldPosition(new THREE.Vector3()));
+      };
+      const onObjectChange = () => {
+        onChange(target.getWorldPosition(new THREE.Vector3()));
+        invalidate();
+      };
+      const onChangeRender = () => invalidate();
+
+      transform.addEventListener("dragging-changed", onDraggingChanged);
+      transform.addEventListener("objectChange", onObjectChange);
+      transform.addEventListener("change", onChangeRender);
+
+      return () => {
+        transform.removeEventListener("dragging-changed", onDraggingChanged);
+        transform.removeEventListener("objectChange", onObjectChange);
+        transform.removeEventListener("change", onChangeRender);
+        transform.detach();
+        scene.remove(helper);
+        transform.dispose();
+        controls.enabled = true;
+        invalidate();
+      };
+    },
     getWorldBounds() {
       return glbRoot ? new THREE.Box3().setFromObject(glbRoot) : null;
     },
@@ -687,7 +909,7 @@ export function createTourEngine(
       sceneLookAroundAllowed = allowed;
       if (!active || !allowed) cameraController.setLookAround(false);
       if (!explore.isActive()) {
-        controls.enableRotate = !active || (allowed && !playbackPlaying);
+        controls.enableRotate = !active || (allowed && !playbackState.playing);
       }
       invalidate();
     },
@@ -708,11 +930,17 @@ export function createTourEngine(
     /** Bầu trời + đèn + sương mù của cảnh hiện tại (preset `threeJS_skySet`). */
     setSky(preset: HeritageSkyPreset | null, advanced:StudioEnvironmentConfig|null = null) {
       const loading=environment.apply(preset,advanced);
+      syncDragonCycle();
       invalidate();
       return loading;
     },
     setWater(config: HeritageWater | null) {
       water.apply(config);
+      invalidate();
+    },
+    setDragonBreath(active: boolean) {
+      dragonBreathRequested = active;
+      syncDragonBreath();
       invalidate();
     },
     /**
@@ -727,9 +955,10 @@ export function createTourEngine(
     },
     /** Tải trước file kia sau khi set gốc đã hiện, để lần vào trong không chờ. */
     preloadWorld(url: string) {
-      if (!url || worlds.has(url)) return Promise.resolve();
-      return loader.load(url).then((gltf) => {
-        if (!disposed) rememberWorld(url, gltf);
+      const next = url;
+      if (!next || worlds.has(next)) return Promise.resolve();
+      return loader.load(next).then((gltf) => {
+        if (!disposed) rememberWorld(next, gltf);
       }).catch(() => undefined);
     },
     /**
@@ -749,6 +978,7 @@ export function createTourEngine(
       }
       const run = async () => {
         try {
+          const lightsReady = preloadDragonLighting(next);
           const gltf = await loader.load(
             next,
             undefined,
@@ -758,10 +988,11 @@ export function createTourEngine(
             } : undefined,
             coarseFirst,
           );
+          await lightsReady;
           if (disposed || token !== worldToken) return false;
           showWorld(next, rememberWorld(next, gltf), false);
           if (coarseFirst) notifyWorldLoading(false);
-          void renderer.compileAsync(scene, camera).catch(() => undefined);
+          void compileWorldShaders(next).catch(() => undefined);
           return true;
         } catch {
           if (!disposed && token === worldToken) {
@@ -898,7 +1129,7 @@ export function createTourEngine(
      * buông chuyến bay ra là path tiếp quản, không nhảy.
      */
     applyCameraPathStart(duration = 0) {
-      return flyToPathTime(duration <= 0 ? playbackClock : 0, duration);
+      return flyToPathTime(duration <= 0 ? playbackState.clock : 0, duration);
     },
     /**
      * Quay lại quỹ đạo tại ĐÚNG thời điểm audio đang phát.
@@ -907,7 +1138,7 @@ export function createTourEngine(
      * chạy dở, nên phải bám đồng hồ playback hiện tại.
      */
     resumeCameraPath(duration = 1.2) {
-      return flyToPathTime(playbackClock, duration);
+      return flyToPathTime(playbackState.clock, duration);
     },
     /** Trả quyền camera lại cho preset/người dùng (khi rời cảnh hoặc vào Explore). */
     stopCameraPath() {
@@ -917,7 +1148,7 @@ export function createTourEngine(
     hasCameraPath: () => cameraPath !== null,
     /** Thời lượng clip quỹ đạo (giây) — 0 khi cảnh không có path. */
     getCameraPathDuration: () => cameraPath?.duration ?? 0,
-    getPlaybackTime: () => playbackClock,
+    getPlaybackTime: () => playbackState.clock,
     isCameraFlying: cameraController.isFlying,
     /**
      * Đặt camera theo camera nướng sẵn trong GLB, chọn theo TÊN (`camera_node_name`).
@@ -961,13 +1192,19 @@ export function createTourEngine(
       return applyGLBCamera(source, duration);
     },
     setInteractiveHighlights(items: HeritageInteractiveHighlight[]) {
-      // Danh sách điểm đổi ⇒ chuyến dí cũ (nếu có) hết hiệu lực.
+      if (authoringDrag) return;
       cameraController.clearDollyTarget();
       highlights.set(items);
       invalidate();
     },
     selectHighlight(id: number | null) {
       highlights.select(id);
+      invalidate();
+    },
+    setHighlightAuthoring(onMove: ((id: number, position: [number, number, number]) => void) | null) {
+      authoringMove = onMove;
+      highlights.setConcealOnSelect(onMove != null);
+      if (onMove) highlights.show(true);
       invalidate();
     },
     onHighlightSelect: highlights.subscribe,
@@ -1007,11 +1244,9 @@ export function createTourEngine(
         worldProgressListeners.delete(listener);
       };
     },
-    setPlaybackTime: (seconds: number, playing = false) => {
-      playbackTime = seconds;
-      playbackClock = seconds;
-      playbackSynced = seconds;
-      playbackPlaying = playing;
+    setPlaybackTime: (seconds: number, playing = false, exact = false) => {
+      const { snapped } = syncPlaybackClockState(playbackState, seconds, playing, exact);
+      if (snapped) invalidate();
     },
     dispose() {
       disposed = true;
@@ -1026,12 +1261,19 @@ export function createTourEngine(
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointerdown", onAuthoringPointerDown, true);
+      renderer.domElement.removeEventListener("pointermove", onAuthoringPointerMove, true);
+      renderer.domElement.removeEventListener("pointerup", finishAuthoringDrag, true);
+      renderer.domElement.removeEventListener("pointercancel", finishAuthoringDrag, true);
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
       detachPointerState();
       highlights.dispose();
       timedHighlights.dispose();
       boundary.dispose();
+      dragonLighting?.dispose();
+      dragonBreath?.dispose();
+      bridgeRoot?.removeFromParent();
       environment.dispose();
       water.dispose();
       controls.dispose();

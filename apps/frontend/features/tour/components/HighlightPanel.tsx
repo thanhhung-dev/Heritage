@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { useHeritageTour } from "@/context/heritage-tour";
+import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
+import { HeritageTourContext } from "@/context/heritage-tour";
 import type { HeritageInteractiveHighlight } from "@/types/heritage";
 import styles from "../styles.module.css";
 
@@ -27,13 +27,16 @@ const NUDGE_INTERVAL_MS = 10_000;
  *   │  └─ nhóm nút Read More / Read Less
  *   └─ orbTracker              ← ghim tuyệt đối ở đáy panel, ngoài vùng cuộn
  */
-export default function HighlightPanel({ highlight, highlights = [], muted = false, onClose }: {
+export default function HighlightPanel({ highlight, highlights = [], muted = false, onClose, showCloseButton = false }: {
   highlight: HeritageInteractiveHighlight | null;
   highlights?: HeritageInteractiveHighlight[];
   muted?: boolean;
   onClose: () => void;
+  showCloseButton?: boolean;
 }) {
-  const { chatOpen, setChatOpen } = useHeritageTour();
+  const tour = useContext(HeritageTourContext);
+  const chatOpen = tour?.chatOpen ?? false;
+  const setChatOpen = tour?.setChatOpen;
   const closeRef = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -59,7 +62,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   }, [chatOpen]);
   useEffect(() => {
     if (highlightId === undefined) return;
-    setChatOpen(false);
+    setChatOpen?.(false);
     setCollapsed(false);
     setExpandedImage(false);
     setReadMore(false);
@@ -143,13 +146,18 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
         aria-label={isCollapsed ? "Expand info panel" : "Collapse info panel"}
         aria-expanded={!isCollapsed} aria-controls="playpenInfoInner" onClick={() => {
           videoRef.current?.pause(); audioRef.current?.pause();
-          if (isCollapsed) setChatOpen(false);
+          if (isCollapsed) setChatOpen?.(false);
           setCollapsed(!isCollapsed);
         }}>
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseIn}`} src={`${ICONS}/icon_collapse_in.svg`} alt="" width={40} height={40} unoptimized />
         <Image className={`${styles.infoCollapseIcon} ${styles.collapseOut}`} src={`${ICONS}/icon_collapse_out.svg`} alt="" width={40} height={40} unoptimized />
       </button>
-      
+      {showCloseButton && (
+        <button ref={closeRef} type="button" className={styles.hotspotPopupClose} hidden={isCollapsed}
+          aria-label="Đóng thông tin hiện vật" onClick={close}>
+          <Image src={`${ICONS}/icon_close.svg`} alt="" width={18} height={18} unoptimized />
+        </button>
+      )}
       <h2 id="hotspot-popup-title" className={styles["playpenInfo-Title"]} hidden={isCollapsed}>{title}</h2>
       <div id="playpenInfoInner" className={styles.infoInner} hidden={isCollapsed}>
         {mediaUrl && !mediaFailed && mediaType === "image" && (

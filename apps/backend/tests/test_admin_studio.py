@@ -3,12 +3,12 @@ import unittest
 from sqlalchemy import MetaData, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from apps.backend.api.admin import studio
-from apps.backend.models.admin_scene_workspace import AdminSceneWorkspace
-from apps.backend.models.media_item import MediaItem
-from apps.backend.models.scene_highlight import SceneHighlight
-from apps.backend.models.admin_asset import AdminAssetUpload
-from apps.backend.models.interactive import Interactive
-from apps.backend.models.interactive_highlight import InteractiveHighlight
+from apps.backend.data.models.admin_scene_workspace import AdminSceneWorkspace
+from apps.backend.data.models.media_item import MediaItem
+from apps.backend.data.models.scene_highlight import SceneHighlight
+from apps.backend.data.models.admin_asset import AdminAssetUpload
+from apps.backend.data.models.interactive import Interactive
+from apps.backend.data.models.interactive_highlight import InteractiveHighlight
 from apps.backend.tests import test_admin_audio as fixtures
 
 class StudioTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class StudioTests(unittest.TestCase):
     def setUp(self):
         fixtures.AudioTests.setUp(self)
         async def tables():
-            from apps.backend.db.base import Base
+            from apps.backend.data.db.base import Base
             metadata = MetaData()
             for name in ('scene','heritage','sky_preset'):
                 Base.metadata.tables[name].to_metadata(metadata)
@@ -102,6 +102,28 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(removed.status_code,200,removed.text)
         self.assertEqual(self.sql('SELECT id FROM interactive_highlight'),[])
 
+    def test_hotspot_corner_move_and_size_survive_reload(self):
+        data = self.payload()
+        pin = dict(id=-1, scene_id=1, interactive_id=0, title='Moved pin', category='history', popup_text='Text',
+            artifact_key='moved-pin', pin_pos={'x':1,'y':2,'z':3}, cam_pos={'x':2,'y':3,'z':4},
+            cam_target={'x':0,'y':1,'z':0}, media_url='', audio_url='', sort_order=1, visible=True, signature='new')
+        data['hotspots'] = [pin]
+        created = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(created.status_code, 200, created.text)
+        saved = created.json()['hotspots'][0]
+        data = self.payload()
+        data['hotspots'] = [{**saved, 'pin_pos': {'x': 4.5, 'y': 1.25, 'z': -2}, 'lens_scale': {'x': 2.5, 'y': 2.5, 'z': 2.5}}]
+        moved = self.client.put(self.url+'/studio', headers=self.admin, json=data)
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()['hotspots'][0]['pin_pos'], {'x': 4.5, 'y': 1.25, 'z': -2})
+        self.assertEqual(moved.json()['hotspots'][0]['lens_scale'], {'x': 2.5, 'y': 2.5, 'z': 2.5})
+        reloaded = self.client.get(self.url+'/studio', headers=self.admin)
+        self.assertEqual(reloaded.json()['hotspots'][0]['pin_pos'], {'x': 4.5, 'y': 1.25, 'z': -2})
+        self.assertEqual(reloaded.json()['hotspots'][0]['lens_scale'], {'x': 2.5, 'y': 2.5, 'z': 2.5})
+        data = self.payload()
+        data['hotspots'] = [{**reloaded.json()['hotspots'][0], 'lens_scale': {'x': 0, 'y': 1, 'z': 1}}]
+        self.assertEqual(self.client.put(self.url+'/studio', headers=self.admin, json=data).status_code, 422)
+
     def test_admin_preview_loads_real_unpublished_content(self):
         response=self.client.get(self.url+'/preview',headers=self.admin)
         self.assertEqual(response.status_code,200,response.text)
@@ -168,7 +190,8 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.sql('SELECT scene_id FROM admin_scene_workspace'), [])
 
     def test_storyboard_and_new_shot_reuse_model_references_and_consume_signature(self):
-        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/shared.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (1,1,'heritage/shared.glb','glb',0)")
+        self.sql("INSERT INTO scene_model_asset (scene_id,model_asset_id) VALUES (1,1)")
         saved = self.client.put(self.url+'/studio', headers=self.admin, json=self.payload())
         self.assertEqual(saved.status_code, 200, saved.text)
         data = dict(expected_signature=saved.json()['signature'], title='Second story shot', description='An authored scene')
@@ -176,7 +199,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         self.assertEqual(created.json()['scene']['sequence'], 1)
         self.assertEqual(created.json()['models'][0]['file_url'], 'heritage/shared.glb')
-        self.assertNotEqual(created.json()['models'][0]['id'], saved.json()['models'][0]['id'])
+        self.assertEqual(created.json()['models'][0]['id'], saved.json()['models'][0]['id'])
         self.assertEqual(created.json()['audio']['tracks'], [])
         self.assertEqual(self.client.post(self.url+'/studio/shots', headers=self.admin, json=data).status_code, 409)
         board = self.client.get(self.url+'/studio/storyboard', headers=self.admin)
@@ -200,8 +223,9 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(len(self.sql('SELECT id FROM model_asset')), 1)
 
     def test_model_inheritance_preserves_camera_paths_and_rejects_missing_shared_model(self):
-        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/override.glb','glb',0)")
-        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/path.glb','glb',10)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (1,1,'heritage/override.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (2,1,'heritage/path.glb','glb',10)")
+        self.sql("INSERT INTO scene_model_asset (scene_id,model_asset_id) VALUES (1,1),(1,2)")
         self.sql("UPDATE scene SET camera_path_url='heritage/path.glb' WHERE id=1")
         state = self.client.get(self.url+'/studio', headers=self.admin).json()
         data = dict(expected_signature=state['signature'])
@@ -234,8 +258,9 @@ class StudioTests(unittest.TestCase):
             self.assertIn(response.status_code, (401,403), response.text)
 
     def test_selecting_an_existing_higher_lod_replaces_world_associations(self):
-        self.sql("INSERT INTO model_asset (id,scene_id,file_url,format,lod_level) VALUES (10,1,'https://assets.example.com/old.glb','glb',0)")
-        self.sql("INSERT INTO model_asset (id,scene_id,file_url,format,lod_level) VALUES (11,1,'https://assets.example.com/new.glb','glb',2)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (10,1,'https://assets.example.com/old.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (11,1,'https://assets.example.com/new.glb','glb',2)")
+        self.sql("INSERT INTO scene_model_asset (scene_id,model_asset_id) VALUES (1,10),(1,11)")
         class Store:
             def verify_model(self, key): return dict(file_url='https://assets.example.com/new.glb', size_bytes=120, etag='version')
             def inspect(self, key): return dict(camera_path_eligible=False, mesh_count=1, etag='version')
@@ -323,7 +348,8 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url+'/studio/model-upload', headers=self.admin, json=payload).status_code, 404)
 
     def test_removing_path_does_not_turn_camera_geometry_into_world_model(self):
-        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/path.glb','glb',10)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (1,1,'heritage/path.glb','glb',10)")
+        self.sql("INSERT INTO scene_model_asset (scene_id,model_asset_id) VALUES (1,1)")
         self.sql("UPDATE scene SET camera_path_url='heritage/path.glb' WHERE id=1")
         data = self.payload()
         data['camera']['mode'] = 'ab'
@@ -333,7 +359,8 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(saved.json()['models'], [])
 
     def test_registered_world_cannot_bypass_camera_inspection_via_save(self):
-        self.sql("INSERT INTO model_asset (scene_id,file_url,format,lod_level) VALUES (1,'heritage/world.glb','glb',0)")
+        self.sql("INSERT INTO model_asset (id,heritage_id,file_url,format,lod_level) VALUES (1,1,'heritage/world.glb','glb',0)")
+        self.sql("INSERT INTO scene_model_asset (scene_id,model_asset_id) VALUES (1,1)")
         data = self.payload()
         data['camera']['mode'] = 'path'
         data['camera_path_url'] = 'heritage/world.glb'

@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
-from apps.backend.core.assets import asset_policy
-from apps.backend.core.r2 import R2Storage
-from apps.backend.models.heritage_voice import HeritageVoice
-from apps.backend.models.scene import Scene
-from apps.backend.models.voice import Voice
-from apps.backend.models.voice_clip import VoiceClip
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.data.models.heritage_voice import HeritageVoice
+from apps.backend.data.models.scene import Scene
+from apps.backend.data.models.voice import Voice
+from apps.backend.data.models.voice_clip import VoiceClip
 from apps.backend.schemas.admin_audio import SceneAudioOut, VoiceChoice, VoiceClipOut
 from apps.backend.services.admin_assets import heritage_public_base
 from apps.backend.services.admin_audit import record_event
@@ -23,6 +23,7 @@ CLIP_FIELDS = ('id', 'scene_id', 'voice_id', 'audio_url', 'captions_url', 'bubbl
 
 def clip_signature(row):
     value = {field: getattr(row, field) for field in CLIP_FIELDS}
+    value['captions_vtt'] = hashlib.sha256((getattr(row, 'captions_vtt', None) or '').encode()).hexdigest()
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
 
 
@@ -69,7 +70,7 @@ class AudioService(SceneService):
         values = {field: getattr(row, field) for field in CLIP_FIELDS}
         values['audio_url'] = asset_policy().resolve(values['audio_url'])
         values['captions_url'] = asset_policy().resolve(values['captions_url'])
-        return VoiceClipOut(**values,
+        return VoiceClipOut(**values, captions_vtt=getattr(row, 'captions_vtt', None),
             voice=VoiceChoice(id=voice.id, name=voice.name, title=voice.title), signature=clip_signature(row))
 
     async def state(self, scene_id):
@@ -86,23 +87,33 @@ class AudioService(SceneService):
             if value and asset_policy().resolve(value) is None:
                 raise HTTPException(422, 'Audio or caption host is outside the allowed asset hosts.')
 
+    async def publish_captions(self, row, content):
+        row.captions_vtt = content
+        try:
+            base = heritage_public_base()
+        except HTTPException:
+            return
+        key = f'storage/admin-captions/{uuid4()}.vtt'
+        url = base + '/' + key
+        if asset_policy().resolve(url) is None:
+            return
+        try:
+            if self.storage is None:
+                bucket = os.environ.get('R2_HERITAGE_BUCKET') or os.environ.get('R2_BUCKET')
+                if not bucket:
+                    return
+                self.storage = R2Storage(bucket=bucket)
+            await run_in_threadpool(self.storage.call, 'put_object', Key=key,
+                Body=content.encode('utf-8'), ContentType='text/vtt; charset=utf-8')
+        except Exception:
+            return
+        row.captions_url = url
+
     async def apply(self, row, data):
         for field in ('voice_id', 'audio_url', 'captions_url', 'bubble_text', 'sort_order'):
             setattr(row, field, getattr(data, field))
         if data.vtt_content is not None:
-            base = heritage_public_base()
-            key = f'storage/admin-captions/{uuid4()}.vtt'
-            url = base + '/' + key
-            if asset_policy().resolve(url) is None:
-                raise HTTPException(503, 'Caption asset host is not allowed.')
-            if self.storage is None:
-                bucket = os.environ.get('R2_HERITAGE_BUCKET') or os.environ.get('R2_BUCKET')
-                if not bucket:
-                    raise HTTPException(503, 'Configure the Heritage R2 bucket.')
-                self.storage = R2Storage(bucket=bucket)
-            await run_in_threadpool(self.storage.call, 'put_object', Key=key,
-                Body=data.vtt_content.encode('utf-8'), ContentType='text/vtt; charset=utf-8')
-            row.captions_url = url
+            await self.publish_captions(row, data.vtt_content)
 
     async def save_clip(self, scene_id, data, clip_id=None):
         await require_tables(self.db, 'admin_audit_event')

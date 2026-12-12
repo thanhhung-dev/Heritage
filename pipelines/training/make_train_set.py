@@ -6,7 +6,7 @@ VÌ SAO CẦN FILE NÀY
      file `_v3.jsonl` chỉ được dùng sau khi chủ động gộp hoặc trỏ config vào đó.
   2. bootstrap_v3.py ghi NER ra file RIÊNG (ner_train_v3.jsonl) để đo copy-rate
      cho sạch - phần thân bài QA không bị 48 mẫu JSON làm loãng số liệu. Nhưng
-     tách file KHÔNG có nghĩa là loại khỏi training: apps/backend/core/llm.py serve
+     tách file KHÔNG có nghĩa là loại khỏi training: apps/backend/integrations/llm.py serve
      MỘT adapter duy nhất cho cả trả lời QA và trích entity, nên nếu NER không
      vào train.jsonl thì model mất hẳn khả năng NER (base chỉ đạt F1 0.08, xem
      pipelines/evaluation/report_base.json). Ở đây gộp lại, có kiểm soát tỉ lệ.

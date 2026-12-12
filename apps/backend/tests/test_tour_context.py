@@ -33,7 +33,8 @@ class TourContextTests(unittest.TestCase):
         heritage = Table("heritage", metadata, Column("id", Integer, primary_key=True),
                          Column("slug", Text), Column("publish_state", Text))
         scene = Table("scene", metadata, Column("id", Integer, primary_key=True),
-                      Column("heritage_id", Integer), Column("sequence", Integer), Column("title", Text))
+                      Column("heritage_id", Integer), Column("sequence", Integer), Column("title", Text),
+                      Column("description", Text))
         interactive = Table("interactive", metadata, Column("id", Integer, primary_key=True),
                             Column("scene_id", Integer), Column("mode", Text))
         highlight = Table("interactive_highlight", metadata, Column("id", Integer, primary_key=True),
@@ -83,6 +84,17 @@ class TourContextTests(unittest.TestCase):
             ordinary = asyncio.run(resolve_tour_context(request(scene_id=32), db))
             self.assertEqual(ordinary.mode, "scene")
             self.assertIsNone(ordinary.highlight_id)
+            legacy = ChatRequest(
+                message="Cảnh khác", active_area_id="lang-tu-duc", heritage_id=7,
+                tour_context={"scene_id": 31}, scene_navigation={"action": "suggest"},
+            )
+            self.assertEqual(asyncio.run(resolve_tour_context(legacy, db)).scene_id, 31)
+            with engine.begin() as connection:
+                connection.execute(heritage.update().where(heritage.c.id == 7).values(publish_state="draft"))
+            with self.assertRaises(ValueError):
+                asyncio.run(resolve_tour_context(legacy, db))
+            with engine.begin() as connection:
+                connection.execute(heritage.update().where(heritage.c.id == 7).values(publish_state="published"))
             for context in ({"scene_id": 33}, {"mode": "walk", "highlight_id": 62},
                             {"mode": "free"}, {"scene_id": 32, "mode": "walk"},
                             {"story_id": "invented-story"}):
@@ -271,7 +283,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("LỊCH SỬ CÂU HỎI", prompt[-1]["content"])
         self.assertEqual(
             set(conversation_json_schema()["required"]),
-            {"answer_type", "answer", "source_ids"},
+            {"answer_type", "answer"},
         )
 
     async def test_resolution_retrieval_and_answer_share_one_deadline(self):
@@ -367,7 +379,7 @@ class GuideAnswerTests(unittest.IsolatedAsyncioTestCase):
 class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.enterContext(patch.dict("os.environ", {"CHAT_REQUIRE_SOURCES": "true"}))
-        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.integrations.answer_cache import RedisAnswerStore
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory
 
@@ -545,7 +557,7 @@ class TourAnswerCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejected_and_truncated_answers_never_populate_cache(self):
         for payload in (
-            {"answer_type": "answered", "answer": self.text, "source_ids": ["unknown"]},
+            {"answer_type": "answered", "answer": ""},
             {"answer_type": "insufficient_evidence", "answer": "Không biết.", "source_ids": []},
         ):
             self.generate.side_effect = None
@@ -607,6 +619,27 @@ class FollowupRewriteTests(unittest.TestCase):
             'context_refs': [], 'clarification_question': ''}))
         self.assertEqual(rewrite_followup(question, history, generate).standalone_question, question)
         self.assertEqual(rewrite_followup(question, [], Mock(side_effect=AssertionError('No extra inference'))).standalone_question, question)
+        non_area_q = 'Trống đồng Đông Sơn có niên đại khi nào?'
+        unchanged = Mock(return_value=json.dumps({
+            'decision': 'resolved', 'standalone_question': non_area_q,
+            'context_refs': [{'source': 'turn_0', 'quote': 'Truyện Kiều'}], 'clarification_question': '',
+        }))
+        unchanged_res = rewrite_followup(non_area_q, history, unchanged)
+        self.assertEqual(unchanged_res.decision, 'keep')
+        self.assertEqual(unchanged_res.standalone_question, non_area_q)
+
+        standalone_area_q = 'Lịch sử của Khiêm Lăng – Bí ẩn nơi an nghỉ cuối cùng trong Lăng Tự Đức có gì đáng chú ý?'
+        skipped = rewrite_followup(standalone_area_q, history, Mock(side_effect=AssertionError('No rewrite for standalone area question')))
+        self.assertEqual(skipped.decision, 'keep')
+        self.assertEqual(skipped.standalone_question, standalone_area_q)
+
+        punct_history = [{'role': 'user', 'content': 'Kể về Khiêm Lăng – Bí ẩn nơi an nghỉ'}]
+        punct_res = rewrite_followup('Nơi đó có gì?', punct_history, Mock(return_value=json.dumps({
+            'decision': 'resolved', 'standalone_question': 'Khiêm Lăng có gì?',
+            'context_refs': [{'source': 'turn_0', 'quote': 'Khiem Lang - Bi an'}], 'clarification_question': '',
+        })))
+        self.assertEqual(punct_res.decision, 'resolved')
+        self.assertEqual(punct_res.standalone_question, 'Khiêm Lăng có gì?')
 
     def test_resolution_rejects_invented_references_and_truncated_results(self):
         from apps.backend.ai.answering.conversation import rewrite_followup

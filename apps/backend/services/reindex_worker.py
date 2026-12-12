@@ -16,15 +16,15 @@ import sys
 from dotenv import load_dotenv
 from sqlalchemy import select, update
 
-from apps.backend.core.corpus import chunk_text_spans
-from apps.backend.core.document_text import extract_text
-from apps.backend.core.embedding import embed_texts
-from apps.backend.core.r2 import R2Storage, knowledge_prefix, safe_name
-from apps.backend.core.search import PassageStore
-from apps.backend.db.base import AsyncSessionLocal, configure_database, dispose_database
-from apps.backend.db.import_passages import import_passages
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.rag_pipeline import ReindexJob, now
+from apps.backend.ai.ingestion.wiki_corpus import chunk_text_spans
+from apps.backend.ai.ingestion.document_text import extract_text
+from apps.backend.integrations.embedding import embed_texts
+from apps.backend.integrations.r2 import R2Storage, knowledge_prefix, safe_name
+from apps.backend.integrations.search import PassageStore
+from apps.backend.data.db.base import AsyncSessionLocal, configure_database, dispose_database
+from apps.backend.data.db.import_passages import import_passages
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.rag_pipeline import ReindexJob, now
 from apps.backend.schemas.rag_pipeline import PipelineCreate
 from apps.backend.services.account_access import account_by, is_available, require_admin_role
 from apps.backend.services.review_gate import require_approved_revisions

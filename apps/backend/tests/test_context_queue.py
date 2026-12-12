@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from uuid import uuid4
 
-from apps.backend.services.context_store import history_if_fresh, reset_client, snapshot_document
+from apps.backend.integrations.context_store import history_if_fresh, reset_client, snapshot_document
 from apps.backend.workers.context import refresh
 
 

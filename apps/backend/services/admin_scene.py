@@ -5,8 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.backend.services.admin_audit import record_if_installed
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.scene import Scene
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.scene import Scene
 from apps.backend.schemas.admin_scene import SceneCreate, SceneOrder, SceneOut, SceneUpdate
 
 

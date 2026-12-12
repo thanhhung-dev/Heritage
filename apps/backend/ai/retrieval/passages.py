@@ -8,13 +8,13 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from apps.backend.ai.providers.embedding import embed_texts
-from apps.backend.ai.providers.reranker import (
+from apps.backend.integrations.providers.embedding import embed_texts
+from apps.backend.integrations.providers.reranker import (
     RerankError,
     RerankSettings,
     score_passages_async,
 )
-from apps.backend.core.observability import rag_observation
+from apps.backend.shared.observability import rag_observation
 from apps.backend.services.graph_index import (
     find_relation_paths,
     graph_for_passages,

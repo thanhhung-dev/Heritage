@@ -4,10 +4,10 @@ import math
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from apps.backend.core.assets import asset_policy
-from apps.backend.models.model_asset import ModelAsset
-from apps.backend.models.scene import Scene
-from apps.backend.models.sky_preset import SkyPreset
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.data.models.model_asset import ModelAsset, SceneModelAsset
+from apps.backend.data.models.scene import Scene
+from apps.backend.data.models.sky_preset import SkyPreset
 from apps.backend.schemas.heritage import ModelAssetOut, SkyPresetOut
 from apps.backend.schemas.scene_config import SceneConfigOut, SceneConfigUpdate, safe_asset_reference
 from apps.backend.services.admin_scene import SceneService
@@ -28,8 +28,12 @@ class SceneConfigService(SceneService):
         return await self.scene(heritage_id, scene_id)
 
     async def assets(self, scene_id):
-        return list((await self.db.scalars(select(ModelAsset).where(
-            ModelAsset.scene_id == scene_id).order_by(ModelAsset.lod_level, ModelAsset.id))).all())
+        return list((await self.db.scalars(
+            select(ModelAsset)
+            .join(SceneModelAsset, SceneModelAsset.model_asset_id == ModelAsset.id)
+            .where(SceneModelAsset.scene_id == scene_id)
+            .order_by(ModelAsset.lod_level, ModelAsset.id)
+        )).all())
 
     async def output(self, scene):
         policy = asset_policy()

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import authLogo from "@/access/icons/auth-logo.svg";
 import { adminLoginMessage, requestAdminLogin } from './admin-login';
@@ -13,7 +13,6 @@ import styles from "./admin-sign-in.module.css";
 import { AdminIcon } from '@/features/admin/AdminIcon';
 
 export function AdminSignIn() {
-  const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -35,7 +34,11 @@ export function AdminSignIn() {
     try {
       const result = await requestAdminLogin(cleanEmail, password);
       if (!saveAdminSession(result, remember)) { setError("This account does not have administrator access."); return; }
-      router.replace(params.get('next') ? adminReturnPath(params.get('next')) : adminLandingPath(result && typeof result==='object' && 'user' in result ? result.user : null));
+      const destination = params.get('next')
+        ? adminReturnPath(params.get('next'))
+        : adminLandingPath(result && typeof result === 'object' && 'user' in result ? result.user : null);
+      // Start the authenticated workspace with a fresh document and its stylesheets.
+      window.location.replace(destination);
     } catch (failure) {
       setError(adminLoginMessage(failure, language));
     } finally { setSubmitting(false); }

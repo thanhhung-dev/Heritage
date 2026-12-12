@@ -29,6 +29,7 @@ export type TimedHighlightData = HeritageSceneHighlight & {
 export interface TourPlayback {
   narrationUrl: string | null;
   captionsUrl: string | null;
+  captionsVtt?: string | null;
   timedHighlights: TimedHighlightData[];
   exploreArea: ExploreArea | null;
   exploreTitle: string | null;
@@ -52,7 +53,9 @@ export interface TourContent {
  */
 export async function fetchTourContent(routeSlug: string): Promise<TourContent> {
   const slug = decodeURIComponent(routeSlug);
-  return apiClient<TourContent>(`/heritages/${encodeURIComponent(slug)}/tour`);
+  return apiClient<TourContent>(`/heritages/${encodeURIComponent(slug)}/tour`, {
+    cache: "no-store",
+  });
 }
 
 /**

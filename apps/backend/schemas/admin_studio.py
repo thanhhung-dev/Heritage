@@ -24,6 +24,15 @@ class Hotspot(AdminWrite):
     sort_order: int = Field(ge=0,le=10000)
     visible: bool
     signature: str = Field(max_length=100)
+    lens_scale: Vector | None = None
+
+    @field_validator('lens_scale')
+    @classmethod
+    def positive_scale(cls, value):
+        if value is not None and min(value.x, value.y, value.z) <= 0:
+            raise ValueError('Hotspot size must be greater than 0.')
+        return value
+
 
     @field_validator('media_url','audio_url')
     @classmethod

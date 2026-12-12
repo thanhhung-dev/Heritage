@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from apps.backend.api.admin.dependencies import get_service
 from apps.backend.api.admin.documents.schemas import DocumentPatch, DocumentRegister
-from apps.backend.common.search.opensearch import PassageStore, SearchError
-from apps.backend.common.services.knowledge import document_out
+from apps.backend.integrations.common.search.opensearch import PassageStore, SearchError
+from apps.backend.services.common.knowledge import document_out
 
 router = APIRouter(prefix='/documents')
 

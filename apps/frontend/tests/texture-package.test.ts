@@ -6,6 +6,7 @@ import {
   ktx2PrefixLength,
   trimKtx2,
 } from "../features/tour/three/texture-package";
+import { setTextureMinLodPreservingBinding } from "../features/tour/three/progressive-ktx2";
 
 function ktx2(levels: { offset: number; length: number }[], width = 4096) {
   const bytes = new Uint8Array(1024);
@@ -63,4 +64,41 @@ test("preview GLB keeps mesh bytes and renames the trimmed image", () => {
   assert.equal(embeddedKtx2Images(json)[0]?.bufferView, 1);
   const binAt = 20 + jsonLength + 8;
   assert.deepEqual([...glb.subarray(binAt, binAt + 4)], [1, 2, 3, 4]);
+});
+
+test("texture sharpen updates float MIN_LOD and restores Three.js active texture binding", () => {
+  const activeBefore = { id: "three-cached-tex" } as unknown as WebGLTexture;
+  const texA = { id: "ktx2-a" } as unknown as WebGLTexture;
+  const texB = { id: "ktx2-b" } as unknown as WebGLTexture;
+  let bound: WebGLTexture | null = activeBefore;
+  const recorded: { tex: WebGLTexture | null; pname: number; param: number }[] = [];
+
+  const gl = {
+    TEXTURE_2D: 0x0de1,
+    TEXTURE_BINDING_2D: 0x8069,
+    TEXTURE_MIN_LOD: 0x813a,
+    getParameter(pname: number) {
+      assert.equal(pname, 0x8069);
+      return bound;
+    },
+    bindTexture(target: number, texture: WebGLTexture | null) {
+      assert.equal(target, 0x0de1);
+      bound = texture;
+    },
+    texParameterf(target: number, pname: number, param: number) {
+      assert.equal(target, 0x0de1);
+      recorded.push({ tex: bound, pname, param });
+    },
+  } as unknown as WebGL2RenderingContext;
+
+  setTextureMinLodPreservingBinding(gl, [
+    { handle: texA, lod: 2.375 },
+    { handle: texB, lod: -0.2 },
+  ]);
+
+  assert.equal(bound, activeBefore, "must restore active texture binding so Three.js state cache never flickers");
+  assert.deepEqual(recorded, [
+    { tex: texA, pname: 0x813a, param: 2.375 },
+    { tex: texB, pname: 0x813a, param: 0 },
+  ]);
 });

@@ -12,6 +12,28 @@ const reply = {
   follow_up_questions: [], needs_user_choice: false, abstained: false,
 };
 
+test("scene invitations survive transport and history while malformed destinations are rejected", async (t) => {
+  browser(t);
+  const navigation = { question: "Bia Khiêm Cung Ký có ý nghĩa gì?", destinations: [
+    { scene_id: 42, scene_key: "s2", scene_title: "Nhà bia", reason: "Liên quan: Bia Khiêm Cung Ký" },
+    { scene_id: 58, scene_key: "s5", scene_title: "Góc nhìn nhà bia", reason: "Liên quan: văn bia" },
+  ] };
+  const data = { ...reply, answer_type: "suggestion", sources: [], scene_navigation: navigation };
+  globalThis.fetch = async () => new Response(JSON.stringify(data));
+  const result = await sendChatMessage({ message: navigation.question, active_area_id: "lang-tu-duc" });
+  assert.deepEqual(result.sceneNavigation, navigation);
+  globalThis.fetch = async () => new Response(JSON.stringify({ id: conversationId, total_messages: 1,
+    messages: [{ ...data, id: messageId, role: "assistant", content: "Mời bạn chọn cảnh." }],
+  }));
+  assert.deepEqual((await getConversationHistory(conversationId)).messages[0].sceneNavigation, navigation);
+  for (const scene_key of ["https://evil.test", "../s2", "s02"]) {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ...data, scene_navigation: {
+      ...navigation, destinations: [{ ...navigation.destinations[0], scene_key }],
+    } }));
+    await assert.rejects(sendChatMessage({ message: "Câu hỏi", active_area_id: "lang-tu-duc" }), /cảnh/i);
+  }
+});
+
 test("persisted tour transport requires auth and real IDs, and never sends client history", async (t) => {
   const values = browser(t);
   globalThis.fetch = async (url, init) => {

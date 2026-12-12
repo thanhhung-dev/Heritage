@@ -45,13 +45,13 @@ yarn-error.log*
 credentials*.json
 service-account*.json
 
-apps/backend/models/*/
-apps/backend/models/*.safetensors
-apps/backend/models/*.gguf
-apps/backend/models/*.pt
-apps/backend/models/*.pth
-apps/backend/models/*.npz
-apps/backend/models/*.mlx
+apps/backend/data/models/*/
+apps/backend/data/models/*.safetensors
+apps/backend/data/models/*.gguf
+apps/backend/data/models/*.pt
+apps/backend/data/models/*.pth
+apps/backend/data/models/*.npz
+apps/backend/data/models/*.mlx
 *.safetensors
 *.gguf
 *.pt
@@ -115,3 +115,6 @@ _bmap-output
 infra/
 *.tfstate
 *.tfstate.*
+
+/output_ckp
+finetune_llm/evaluation

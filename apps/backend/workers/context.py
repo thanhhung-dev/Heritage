@@ -14,13 +14,13 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from apps.backend.core.config import validate_startup_config
-from apps.backend.core.observability import configure_logging
-from apps.backend.db.base import AsyncSessionLocal, configure_database, dispose_database
-from apps.backend.models.chat import ChatMessage, Conversation
+from apps.backend.shared.config import validate_startup_config
+from apps.backend.shared.observability import configure_logging
+from apps.backend.data.db.base import AsyncSessionLocal, configure_database, dispose_database
+from apps.backend.data.models.chat import ChatMessage, Conversation
 from apps.backend.schemas.chat import MAX_CONTEXT_MESSAGES
 from apps.backend.services.chat_context import bounded_history
-from apps.backend.services.context_store import RedisContextStore, redis_settings
+from apps.backend.integrations.context_store import RedisContextStore, redis_settings
 
 log = logging.getLogger(__name__)
 

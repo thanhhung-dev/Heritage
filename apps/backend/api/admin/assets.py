@@ -1,8 +1,8 @@
 import os
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
-from apps.backend.core.r2 import R2Storage
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_asset import AssetUploadCreate, AssetUploadTicket, StoredAsset
 from apps.backend.services.admin_assets import AssetService
 

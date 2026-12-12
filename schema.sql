@@ -184,12 +184,13 @@ CREATE TABLE voice_clip (
     scene_id BIGINT NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
     video_url TEXT,
     audio_url TEXT,
+    captions_url TEXT,
+    captions_vtt TEXT,
     bubble_text TEXT,
     sort_order INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT chk_voice_clip_sort_order CHECK (sort_order >= 0)
 );
-
 CREATE INDEX idx_voice_clip_scene_order ON voice_clip (scene_id, sort_order);
 CREATE INDEX idx_voice_clip_voice ON voice_clip (voice_id);
 

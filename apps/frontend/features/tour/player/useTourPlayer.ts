@@ -7,6 +7,7 @@ import { resolveWorldFiles } from "../three/world-model";
 import type { ExploreMode } from "../three/explore-controller";
 import type { TourEngine } from "../three/tour-engine";
 import { resolveSceneWater } from "@/lib/scene-water";
+import { dragonBreathEnabled } from "../three/dragon-breath";
 import { useNarration } from "./useNarration";
 import { useCaptions } from "./useCaptions";
 import { useTourAudio } from "./useTourAudio";
@@ -18,8 +19,8 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   allowLookAround?: boolean;
   interactiveRoute?: boolean;
 } = {}) {
-  const { engine, payload, currentSceneKey, currentScene, scenePlayback,
-    selectedHighlight, setSelectedHighlight, reportNarration } = useHeritageTour();
+  const { engine, hasModel, payload, currentSceneKey, currentScene, scenePlayback,
+    selectedHighlight, setSelectedHighlight, reportNarration, reportSceneReadiness } = useHeritageTour();
   const interactive = scenePlayback ? currentScene?.interactive[0] ?? null : null;
   const [isMuted, setIsMuted] = useState(false);
   const { playTransition, stopTransition, playExploreReveal, stopExploreReveal } = useTourAudio(
@@ -36,6 +37,10 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     || readyScene.engine !== engine || readyScene.playback !== scenePlayback;
   const [ccOn, setCcOn] = useState(true);
   const [sceneError, setSceneError] = useState<string | null>(null);
+  useEffect(() => {
+    reportSceneReadiness(currentSceneKey, !!currentScene && (!hasModel || !isSceneTransitioning), sceneError);
+    return () => reportSceneReadiness(currentSceneKey, false, null);
+  }, [currentSceneKey, currentScene, hasModel, isSceneTransitioning, sceneError, reportSceneReadiness]);
   const [zoomed, setZoomed] = useState(false);
   const highlightEntry = useRef<ReturnType<TourEngine["getCameraPose"]> | null>(null);
   const previewClock = useRef(false);
@@ -58,8 +63,28 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
   useEffect(() => {
     reportNarration(currentSceneKey, narration.narrationStatus);
   }, [currentSceneKey, narration.narrationStatus, reportNarration]);
-  const captions = useCaptions(captionsUrl ?? scenePlayback?.captionsUrl ?? null, narration.currentTime, ccOn);
+  const fallbackCaptionsVtt = useMemo(() => {
+    const clips = currentScene?.voice_clips ?? [];
+    const sorted = [...clips].sort((a, b) => a.sort_order - b.sort_order);
+    const narrationClip = sorted.find((clip) => clip.audio_url);
+    const hasCues = (value?: string | null) => Boolean(value && value.includes("-->"));
+    if (narrationClip && hasCues(narrationClip.captions_vtt)) return narrationClip.captions_vtt ?? null;
+    return sorted.find((clip) => hasCues(clip.captions_vtt))?.captions_vtt ?? null;
+  }, [currentScene]);
+  const captions = useCaptions(
+    captionsUrl ?? scenePlayback?.captionsUrl ?? null,
+    narration.currentTime,
+    ccOn,
+    scenePlayback?.captionsVtt ?? fallbackCaptionsVtt,
+  );
   const { pause, seek } = narration;
+
+  useEffect(() => {
+    engine?.setDragonBreath(!!currentScene && dragonBreathEnabled(
+      payload.heritage.slug, currentSceneKey, !!currentScene.use_interior_model,
+    ));
+    return () => engine?.setDragonBreath(false);
+  }, [engine, payload.heritage.slug, currentSceneKey, currentScene]);
 
   /**
    * OBB giới hạn vùng đi bộ. Ưu tiên dữ liệu của chính điểm tương tác (backend trả
@@ -75,23 +100,53 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     [interactive, scenePlayback],
   );
   useEffect(() => {
-    if (!engine) return;
+    if (!engine || isSceneTransitioning) return;
     const fallback = engine.defaultWorldUrl();
     const interior = payload.heritage.interior_model_url;
     const scenes = payload.overview ? [payload.overview, ...payload.scenes] : payload.scenes;
+    const uniqueUrls: string[] = [];
     for (const scene of scenes) {
       if (scene.use_interior_model) continue;
       const files = resolveWorldFiles(scene, fallback, interior);
-      const urls = [files.preview, files.full].filter(
-        (url, index, all) => url && url !== fallback && all.indexOf(url) === index,
-      );
-      let chain = Promise.resolve();
-      for (const url of urls) {
-        chain = chain.then(() => engine.preloadWorld(url));
+      for (const url of [files.preview, files.full]) {
+        if (url && url !== fallback && !uniqueUrls.includes(url)) {
+          uniqueUrls.push(url);
+        }
       }
-      void chain;
     }
-  }, [engine, payload]);
+    if (uniqueUrls.length === 0) return;
+
+    let cancelled = false;
+    let timerId: number | undefined;
+    let idleId: number | undefined;
+    const scheduleIdle = (work: () => void) => {
+      if (typeof window === "undefined") return;
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(work, { timeout: 1500 });
+      } else {
+        timerId = globalThis.setTimeout(work, 600) as unknown as number;
+      }
+    };
+
+    scheduleIdle(() => {
+      void (async () => {
+        for (const url of uniqueUrls) {
+          if (cancelled) break;
+          await engine.preloadWorld(url);
+        }
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      if (idleId !== undefined && typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== undefined) {
+        globalThis.clearTimeout(timerId);
+      }
+    };
+  }, [engine, payload, isSceneTransitioning]);
 
 
   useEffect(() => {
@@ -124,9 +179,10 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     // Bay từ góc hiện tại tới góc mở đầu; chỉ instant_move mới đặt ngay.
     // Metadata audio đến sau sẽ bật timeline mà không hủy chuyến bay này.
     if (scenePlayback && currentScene) {
-      // Timeline preset của cảnh TRƯỚC phải tắt trước: nó ghi pose mỗi frame nên
-      // nếu để chạy trong lúc chờ nạp path thì camera sẽ nhảy về quỹ đạo cũ.
+      // Timeline và path của cảnh TRƯỚC phải tắt trước: chúng ghi pose mỗi frame nên
+      // nếu để chạy trong lúc chờ nạp model/path mới thì camera sẽ nhảy về quỹ đạo cũ.
       engine?.stopCameraTimeline();
+      engine?.stopCameraPath();
       const camera = currentScene.camera;
       const changingScene = cameraEntry.current?.engine === engine && cameraEntry.current?.sceneKey !== currentSceneKey;
       if (engine && (cameraEntry.current?.engine !== engine || cameraEntry.current.sceneKey !== currentSceneKey)) {
@@ -254,7 +310,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
         (data.seconds!==null && (typeof data.seconds!=='number' || !Number.isFinite(data.seconds) || data.seconds<0 || data.seconds>86400)) || typeof data.playing!=='boolean')return;
       const ready=engine.hasCameraPath();
       const seconds=data.seconds===null?engine.getPlaybackTime():data.seconds;
-      if(ready){previewClock.current=true;pause();engine.stopCameraTimeline();engine.setPlaybackTime(seconds,data.playing);}
+      if(ready){previewClock.current=true;pause();engine.stopCameraTimeline();engine.setPlaybackTime(seconds,data.playing,data.seconds!==null);}
       window.parent.postMessage({type:'heritage-admin:preview-clock-result',requestId:data.requestId,sceneId:previewSceneId,ready,seconds},window.location.origin);
     };
     window.addEventListener('message',receive);
@@ -263,7 +319,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
 
   const hasAudio = narration.hasAudio;
   useEffect(() => {
-    if (previewClock.current || !hasAudio || !currentScene || !scenePlayback) return;
+    if (previewClock.current || !hasAudio || !currentScene || !scenePlayback || isSceneTransitioning) return;
     if (currentScene.camera.instant_move) return;
     // Cảnh có quỹ đạo camera riêng: clip tự bám `playbackClock` nên KHÔNG được
     // bật thêm timeline preset — hai nguồn cùng ghi pose mỗi frame là giật.
@@ -274,7 +330,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     if (engine?.startCameraTimeline(currentScene.camera, narration.duration)) {
       timelineSceneKey.current = currentSceneKey;
     }
-  }, [engine, hasAudio, narration.duration, currentScene, scenePlayback, currentSceneKey]);
+  }, [engine, hasAudio, narration.duration, currentScene, scenePlayback, currentSceneKey, isSceneTransitioning]);
 
   const applyInteractiveCamera = useCallback((duration = 1.2) => {
     if (interactive?.cam_pos && interactive.cam_target && currentScene) {

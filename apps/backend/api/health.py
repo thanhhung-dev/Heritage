@@ -4,7 +4,7 @@ import os
 import httpx
 from fastapi import APIRouter, HTTPException
 
-from apps.backend.core.config import GGUF_MODEL_PATH
+from apps.backend.shared.config import GGUF_MODEL_PATH
 
 router = APIRouter()
 

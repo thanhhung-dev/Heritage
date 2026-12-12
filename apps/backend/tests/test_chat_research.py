@@ -90,15 +90,24 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer'], 'Mình là trợ lý AI HeritageGraph.')
         self.assertEqual(result['answer_type'], 'conversation')
 
-    async def test_visitor_ops_skip_embedding_web_and_generation(self):
+    async def test_visitor_ops_prefer_internal_rag_before_web(self):
+        ticket = SimpleNamespace(
+            id='ticket-1', text='Vé lẻ Cung An Định: người lớn 50.000 đồng, trẻ em miễn phí.',
+            active_area_id='cung-an-dinh',
+            to_source=lambda: {'passage_id': 'ticket-1', 'active_area_id': 'cung-an-dinh'},
+        )
+        self.repository.search_evidence.return_value = SimpleNamespace(evidence=[ticket])
+        self.generate.return_value = json.dumps({
+            'answer_type': 'answered',
+            'answer': 'Giá vé lẻ Cung An Định là 50.000 đồng cho người lớn và miễn phí cho trẻ em.',
+            'source_ids': ['ticket-1'],
+        })
         with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as research:
-            result = await self.answer(ChatRequest(message='Giá vé bao nhiêu?'))
-        self.repository.search_evidence.assert_not_awaited()
+            result = await self.answer(ChatRequest(message='Giá vé ở đây bao nhiêu?', active_area_id='cung-an-dinh'))
+        self.repository.search_evidence.assert_awaited_once()
         research.assert_not_awaited()
-        self.generate.assert_not_called()
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
-        self.assertEqual(result['sources'], [])
-        self.assertIn('thông báo chính thức', result['answer'])
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual([source['passage_id'] for source in result['sources']], ['ticket-1'])
 
     async def test_scoped_rag_filters_other_area_passages(self):
         self.repository.search_evidence.return_value = SimpleNamespace(evidence=[SimpleNamespace(

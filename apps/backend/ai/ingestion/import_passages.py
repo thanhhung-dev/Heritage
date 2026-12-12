@@ -67,7 +67,7 @@ def prepare_passages(payload: object, *, reuse_embeddings=False) -> list[dict]:
 async def import_passages(payload: object, *, store=None, embedder=None,
                           reuse_embeddings=False) -> int:
     values = prepare_passages(payload, reuse_embeddings=reuse_embeddings)
-    from apps.backend.ai.providers.embedding import EMBEDDING_DIMENSION, EMBEDDING_ID, embed_texts
+    from apps.backend.integrations.providers.embedding import EMBEDDING_DIMENSION, EMBEDDING_ID, embed_texts
 
     if reuse_embeddings and any(row['embedding_model'] != EMBEDDING_ID for row in values):
         raise ValueError('Chỉ tái sử dụng vector cùng phiên bản BGE-M3.')
@@ -89,7 +89,7 @@ async def import_passages(payload: object, *, store=None, embedder=None,
                 or not any(vector)):
             raise ValueError('Embedding phải có 1024 số hữu hạn và khác vector zero.')
     if store is None:
-        from apps.backend.common.search.opensearch import PassageStore
+        from apps.backend.integrations.common.search.opensearch import PassageStore
 
         async with PassageStore() as owned:
             await owned.ensure_index()

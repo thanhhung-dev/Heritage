@@ -6,6 +6,27 @@ import type { HeritageWater, HeritageSkyPreset } from '@/types/heritage';
 import type { TourContent } from '@/lib/heritage';
 import type { StudioAssetPage, StudioNarrative, StudioStoryboard, StudioAssetInspection, StudioPreflight, StudioModelPurpose } from '@/types/studio';
 
+export interface LibraryModelAsset {
+  id: number;
+  heritage_id: number | null;
+  file_url: string;
+  format: 'glb' | 'splat' | 'sog';
+  lod_level: number;
+  compression: string | null;
+  file_size_bytes: number | null;
+  created_at: string | null;
+}
+
+export interface LibraryModelCreateInput {
+  heritage_id?: number | null;
+  upload_id?: string;
+  file_url?: string;
+  format?: 'glb' | 'splat' | 'sog';
+  lod_level?: number;
+  compression?: string | null;
+  file_size_bytes?: number | null;
+}
+
 export interface StudioState extends Pick<StudioSceneBundle, 'camera' | 'environment' | 'exploreArea' | 'hotspots'> {
   sky?: HeritageSkyPreset | null;
   water?: HeritageWater | null;
@@ -28,4 +49,12 @@ export const studioClient = {
   selectModel: (id: number, expected_signature: string, object_key: string, purpose: 'world' | 'camera_path') => adminApi<StudioState>(`/scenes/${id}/studio/model-reference`, { method: 'POST', ...jsonBody({ expected_signature, object_key, purpose }) }),
   inheritModel: (id: number, expected_signature: string) => adminApi<StudioState>(`/scenes/${id}/studio/inherit-model`, { method: 'POST', ...jsonBody({ expected_signature }) }),
   save: (id: number, data: unknown) => adminApi<StudioState>(`/scenes/${id}/studio`, { method: 'PUT', ...jsonBody(data) }),
+  listLibraryModels: (heritageId?: number, signal?: AbortSignal) =>
+    adminApi<LibraryModelAsset[]>('/model-assets' + (heritageId ? `?${new URLSearchParams({ heritage_id: String(heritageId) })}` : ''), { signal }),
+  createLibraryModel: (data: LibraryModelCreateInput, signal?: AbortSignal) =>
+    adminApi<LibraryModelAsset>('/model-assets', { method: 'POST', ...jsonBody(data), signal }),
+  attachLibraryModel: (modelId: number, sceneId: number, signal?: AbortSignal) =>
+    adminApi<void>(`/model-assets/${modelId}/scenes/${sceneId}`, { method: 'POST', signal }),
+  detachLibraryModel: (modelId: number, sceneId: number, signal?: AbortSignal) =>
+    adminApi<void>(`/model-assets/${modelId}/scenes/${sceneId}`, { method: 'DELETE', signal }),
 };

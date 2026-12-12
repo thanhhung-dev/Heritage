@@ -15,7 +15,7 @@ from apps.backend.services.companion_chat import answer_as_companion
 
 class RerankerReadinessTests(unittest.TestCase):
     def setUp(self):
-        self.provider = importlib.import_module('apps.backend.ai.providers.reranker')
+        self.provider = importlib.import_module('apps.backend.integrations.providers.reranker')
         self.provider._model.cache_clear()
         self.addCleanup(self.provider._model.cache_clear)
 

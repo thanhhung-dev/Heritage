@@ -24,8 +24,8 @@ from apps.backend.ai.answering.conversation import (
     is_social_turn,
     retrieval_question,
 )
-from apps.backend.core.llm import llama_abort_scope
-from apps.backend.core.prompt_budget import PromptBudgetError
+from apps.backend.integrations.llm import llama_abort_scope
+from apps.backend.ai.answering.prompt_budget import PromptBudgetError
 from apps.backend.services.evidence_context import compact_evidence
 from apps.backend.services.tour_scope import normalized, referenced_areas
 
@@ -84,6 +84,11 @@ coverage: sufficient = trả lời mọi ý đang hỏi; partial = trả lời t
 Không đòi thêm thông tin ngoài câu hỏi. Giữ đúng đối tượng và quan hệ đang hỏi.
 Trả JSON theo schema: mỗi source_id đúng một kết quả, không bỏ sót nguồn.
 /no_think"""
+
+
+def web_evidence_assessment_enabled() -> bool:
+    raw = os.environ.get("WEB_EVIDENCE_ASSESSMENT_ENABLED", "true").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True)
@@ -526,6 +531,10 @@ async def _assess_sources(
                                          left.sufficient_ids + right.sufficient_ids)
         log.warning('web_evidence_assessment_failed error_type=PromptBudgetError')
         return _SourceAssessment(available=False)
+    except TimeoutError:
+        log.warning("web_evidence_assessment_failed error_type=TimeoutError fallback=keep_candidates count=%d",
+                    len(evidence))
+        return _SourceAssessment(retained=tuple(evidence), available=True)
     except Exception as error:
         log.warning("web_evidence_assessment_failed error_type=%s", type(error).__name__)
         return _SourceAssessment(available=False)
@@ -618,19 +627,26 @@ async def research_heritage(
                 candidates.update((item.id, item) for item in internal_evidence)
             candidates.update((item.id, item) for item in result.evidence if item.id not in internal_ids)
             if candidates:
-                graded = await _assess_sources(answer_question, tuple(candidates.values()),
-                    area_title=area_title, generate=generate, generation_details=generation_details)
-                if not graded.available:
-                    return selected_result('unavailable')
-                assessed_internal = bool(internal_evidence)
-                accepted.clear()
-                accepted.update((item.id, item) for item in graded.retained)
-                sufficient_ids.clear()
-                sufficient_ids.update(graded.sufficient_ids)
-                log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
-                    len(candidates), len(accepted), len(candidates) - len(accepted),
-                    'web_evidence_retained' if accepted else 'no_web_evidence_retained')
-                if accepted:
+                if web_evidence_assessment_enabled():
+                    graded = await _assess_sources(answer_question, tuple(candidates.values()),
+                        area_title=area_title, generate=generate, generation_details=generation_details)
+                    if not graded.available:
+                        return selected_result('unavailable')
+                    assessed_internal = bool(internal_evidence)
+                    accepted.clear()
+                    accepted.update((item.id, item) for item in graded.retained)
+                    sufficient_ids.clear()
+                    sufficient_ids.update(graded.sufficient_ids)
+                    log.info('web_evidence_filter before=%d after=%d not_retained=%d reason=%s',
+                        len(candidates), len(accepted), len(candidates) - len(accepted),
+                        'web_evidence_retained' if accepted else 'no_web_evidence_retained')
+                    if accepted:
+                        return selected_result('not_found')
+                elif result.evidence:
+                    accepted.clear()
+                    accepted.update((item.id, item) for item in candidates.values())
+                    log.info('web_evidence_filter before=%d after=%d not_retained=0 reason=assessment_skipped',
+                        len(candidates), len(accepted))
                     return selected_result('not_found')
             if round_number == 2:
                 break
