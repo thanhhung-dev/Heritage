@@ -17,6 +17,20 @@ export interface DollyTarget {
   minDistance?: number;
 }
 
+/** Extra depth precision is opt-in for Cầu Rồng, not for large photogrammetry scans. */
+const LARGE_WORLD_RADIUS = 500;
+const LARGE_WORLD_NEAR_FLOOR = 0.5;
+const LARGE_WORLD_FAR_RATIO = 8000;
+
+export function resolveClipPlanes(radius: number, farNeeded: number, bridgeDepthPrecision = false): { near: number; far: number } {
+  if (!(radius > 0) || !(farNeeded > 0)) return { near: 0.01, far: Math.max(farNeeded, 1) };
+  if (!bridgeDepthPrecision || radius < LARGE_WORLD_RADIUS) {
+    return { near: Math.max(radius / 20000, 0.01), far: farNeeded };
+  }
+  const near = Math.max(radius / 20000, LARGE_WORLD_NEAR_FLOOR, farNeeded / LARGE_WORLD_FAR_RATIO);
+  return { near, far: farNeeded };
+}
+
 export function createCameraController(camera: THREE.PerspectiveCamera, controls: OrbitControls) {
   let lookAroundDistance: number | null = null;
   let lookAroundMinDistance = controls.minDistance;
@@ -299,12 +313,14 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
     const distance = sphere.radius / Math.sin(Math.min(verticalFov, horizontalFov) / 2) * 1.15;
     return { fullSphere, sphere, distance };
   };
-  const applyClip = (fullSphere: THREE.Sphere, sphere: THREE.Sphere, distance: number) => {
-    camera.near = Math.max(fullSphere.radius / 20000, 0.01);
-    camera.far = Math.max(
+  const applyClip = (fullSphere: THREE.Sphere, sphere: THREE.Sphere, distance: number, bridgeDepthPrecision: boolean) => {
+    const farNeeded = Math.max(
       distance + sphere.radius * 2,
       camera.position.distanceTo(fullSphere.center) + fullSphere.radius * 1.25,
     );
+    const clip = resolveClipPlanes(fullSphere.radius, farNeeded, bridgeDepthPrecision);
+    camera.near = clip.near;
+    camera.far = clip.far;
     controls.minDistance = sphere.radius * 0.05;
     controls.maxDistance = distance * 5;
     camera.updateProjectionMatrix();
@@ -554,11 +570,11 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
       restoreMinDistance();
       return restore(snapshot());
     },
-    fit(model: THREE.Object3D) {
+    fit(model: THREE.Object3D, bridgeDepthPrecision = false) {
       const { fullSphere, sphere, distance } = measureModel(model);
       controls.target.copy(sphere.center);
       camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), distance);
-      applyClip(fullSphere, sphere, distance);
+      applyClip(fullSphere, sphere, distance, bridgeDepthPrecision);
       controls.update();
       camLog(
         "fit",
@@ -570,9 +586,9 @@ export function createCameraController(camera: THREE.PerspectiveCamera, controls
      * Đổi file thế giới (ngoài ↔ trong) nhưng giữ pose cảnh đang bay.
      * `controls.update()` bị bỏ: nó sẽ kẹp camera về min/max và phá chuyến bay.
      */
-    adoptBounds(model: THREE.Object3D) {
+    adoptBounds(model: THREE.Object3D, bridgeDepthPrecision = false) {
       const { fullSphere, sphere, distance } = measureModel(model);
-      applyClip(fullSphere, sphere, distance);
+      applyClip(fullSphere, sphere, distance, bridgeDepthPrecision);
       const current = camera.position.distanceTo(controls.target);
       controls.minDistance = Math.min(controls.minDistance, Math.max(current, 0.05));
       controls.maxDistance = Math.max(controls.maxDistance, current);
