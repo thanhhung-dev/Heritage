@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useHeritageTour } from "@/context/heritage-tour";
 import { AUTH_CHANGE_EVENT, getAccessToken } from "@/lib/auth";
@@ -38,7 +38,11 @@ export function TourChatWidget() {
 function AreaTourChat() {
   const { payload, heritageSlug, currentSceneKey, currentScene, chatMode,
     selectedHighlight, narrationStatus, chatOpen, setChatOpen } = useHeritageTour();
-  const [openingQuestions, setOpeningQuestions] = useState<string[]>([]);
+  const [promptQuestion, setPromptQuestion] = useState<string | null>(null);
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || !document.hidden);
+  const requestedPrompt = useRef(false);
+  const openedChat = useRef(chatOpen);
+  const promptRequest = useRef<AbortController | null>(null);
   const area = resolveTourArea(heritageSlug);
   const hasIdentity = !!currentScene && currentScene.id > 0 && payload.heritage.id > 0;
   const chatContext = useMemo(() => ({
@@ -61,8 +65,7 @@ function AreaTourChat() {
   }), [
     area?.id, payload.heritage.id, heritageSlug,
     payload.heritage.title, payload.heritage.region,
-    currentScene?.id, currentSceneKey, currentScene?.slug,
-    currentScene?.title, currentScene?.description, currentScene?.sequence,
+    currentScene, currentSceneKey,
     hasIdentity, chatMode, selectedHighlight?.id, narrationStatus,
   ]);
   const chat = useConversationSession({
@@ -83,11 +86,37 @@ function AreaTourChat() {
   };
 
   useEffect(() => {
-    setOpeningQuestions([]);
-    if (!chatOpen || hasConversation || !area || !hasIdentity || !chat.ready || chat.loadingOlder
-        || !chatContext.tour_context) return;
+    const onVisibilityChange = () => setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
+  useEffect(() => () => {
+    promptRequest.current?.abort();
+    requestedPrompt.current = false;
+  }, []);
+
+  useEffect(() => {
+    if (!chatOpen) return;
+    openedChat.current = true;
+    promptRequest.current?.abort();
+    setPromptQuestion(null);
+  }, [chatOpen]);
+
+  useEffect(() => {
+    if (narrationStatus !== "skipped") return;
+    promptRequest.current?.abort();
+    setPromptQuestion(null);
+  }, [narrationStatus]);
+
+  useEffect(() => {
+    if (requestedPrompt.current || openedChat.current || chatOpen || hasConversation
+        || narrationStatus !== "partial" || chatMode !== "scene" || !pageVisible
+        || !area || !hasIdentity || !chat.ready || chat.loadingOlder || !chatContext.tour_context) return;
 
     const controller = new AbortController();
+    requestedPrompt.current = true;
+    promptRequest.current = controller;
     void getTourSuggestions({
       ...chatContext,
       active_area_id: area.id,
@@ -99,12 +128,12 @@ function AreaTourChat() {
       },
       recent_suggestions: [],
     }, controller.signal)
-      .then((questions) => setOpeningQuestions(questions))
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setOpeningQuestions([]);
-      });
-    return () => controller.abort();
-  }, [area, chat.completedStoryIds, chat.loadingOlder, chat.ready, chatContext, chatOpen, hasConversation, hasIdentity]);
+      .then((questions) => {
+        if (!controller.signal.aborted) setPromptQuestion(questions[0] ?? null);
+      })
+      .catch(() => {});
+  }, [area, chat.completedStoryIds, chat.loadingOlder, chat.ready, chatContext, chatOpen, chatMode,
+    hasConversation, hasIdentity, narrationStatus, pageVisible]);
 
   const overlayMessages = useMemo<ChatOverlayMessage[]>(() => chat.messages.map((message) => ({
     id: message.id, role: message.role, content: message.content,
@@ -117,14 +146,21 @@ function AreaTourChat() {
   })), [chat.messages]);
 
   return <ChatOverlayWidget
-    open={chatOpen} onOpenChange={setChatOpen}
+    open={chatOpen} onOpenChange={(open) => {
+      if (open) {
+        openedChat.current = true;
+        promptRequest.current?.abort();
+        setPromptQuestion(null);
+      }
+      setChatOpen(open);
+    }}
     messages={overlayMessages} input={chat.input} sending={chat.sending} progress={chat.progress} disabled={disabled}
     restoring={chat.restoring} warning={chat.warning}
     onRetryRestore={!chat.ready && !chat.restoring && area ? () => void chat.retryRestore() : undefined}
     hasOlder={chat.hasOlder} loadingOlder={chat.loadingOlder} onLoadOlder={() => void chat.loadOlder()}
     areaLabel={area?.title}
     sceneLabel={`${currentScene?.title ?? area?.title ?? ""} · ${chatMode === "scene" ? "Theo cảnh" : chatMode === "walk" ? "Đi bộ 3D" : "Khám phá 3D"}`}
-    suggestions={openingQuestions.map((question) => ({ label: question, value: question }))}
+    question={promptQuestion} suggestions={[]}
     error={area ? chat.error : "Tour này chưa có khu vực hướng dẫn được xác nhận. Chat tạm khóa để tránh trả lời sai phạm vi."}
     onInputChange={chat.setInput} onSend={send}
     onNewConversation={() => void chat.startNewConversation()}

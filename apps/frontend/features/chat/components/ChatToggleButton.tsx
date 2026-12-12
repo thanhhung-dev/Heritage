@@ -18,19 +18,22 @@ interface ChatToggleButtonProps {
   open: boolean;
   bouncing?: boolean;
   online: boolean;
+  question?: string | null;
   onClick: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function ChatToggleButton({ panelId, open, bouncing = false, online, onClick, buttonRef }: ChatToggleButtonProps) {
+export function ChatToggleButton({ panelId, open, bouncing = false, online, question, onClick, buttonRef }: ChatToggleButtonProps) {
+  const invitation = !open && online ? question : null;
   return (
     <button ref={buttonRef} className={styles.toggle} type="button" onClick={onClick}
-      title="Bấm để mở trợ lý AI"
-      data-chat-trigger data-open={open} data-bounce={bouncing && !open}
-      aria-label={open ? "Close heritage AI assistant" : "Open heritage AI assistant"}
+      title={invitation ?? "Bấm để mở trợ lý AI"}
+      data-chat-trigger data-open={open} data-bounce={bouncing && !open} data-has-question={Boolean(invitation)}
+      aria-label={open ? "Close heritage AI assistant" : invitation ? `Mở trợ lý AI: ${invitation}` : "Open heritage AI assistant"}
       aria-controls={panelId} aria-expanded={open} aria-hidden={open} tabIndex={open ? -1 : 0}>
       <span className={styles.triggerBot}><MilaAvatar /></span>
       <span className={styles.triggerLabel}>Ask AI</span>
+      {invitation && <span className={styles.triggerQuestion}>{invitation}</span>}
       <span className={styles.triggerClose} aria-hidden="true"><CloseOutlined /></span>
       <span className={`${styles.triggerStatus} ${!online ? styles.statusOffline : ""}`}
         role="img" aria-label={online ? "Online" : "Offline"} />

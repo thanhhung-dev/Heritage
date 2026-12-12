@@ -37,7 +37,11 @@ test("trigger keeps its original invitation without a question or when chat is o
   const opened = renderToStaticMarkup(React.createElement(ChatToggleButton, {
     panelId: "chat", open: true, online: true, question: "Câu hỏi không được hiện", onClick() {},
   }));
+  const offline = renderToStaticMarkup(React.createElement(ChatToggleButton, {
+    panelId: "chat", open: false, online: false, question: "Câu hỏi không được hiện", onClick() {},
+  }));
   assert.match(closed, /Ask AI/);
   assert.doesNotMatch(closed, /data-has-question="true"/);
   assert.doesNotMatch(opened, /Câu hỏi không được hiện/);
+  assert.doesNotMatch(offline, /Câu hỏi không được hiện/);
 });
