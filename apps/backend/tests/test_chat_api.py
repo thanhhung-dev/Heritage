@@ -59,6 +59,79 @@ class ChatApiTests(unittest.TestCase):
         self.repository = self.enterContext(patch.object(chat_api, "PassageRepository"))
         self.repository.return_value.search_evidence = self.search
 
+    def test_opening_suggestion_survives_slow_retrieval_and_generation(self):
+        evidence = SimpleNamespace(
+            id="p1", active_area_id="cung-an-dinh",
+            text="Cung An Định kết hợp những chi tiết kiến trúc Á và Âu.",
+        )
+
+        async def search(*args, **kwargs):
+            await asyncio.sleep(4.6)
+            return SimpleNamespace(evidence=[evidence])
+
+        def generate(**kwargs):
+            time.sleep(4.4)
+            return json.dumps({"intent": "explore", "candidates": [{
+                "question": "Kiến trúc Á và Âu ở Cung An Định kết hợp ra sao?",
+                "topic": "kiến trúc Á Âu", "source_ids": ["p1"],
+                "relevance": 3, "novelty": 3, "answered": False, "answerable": True,
+            }]})
+
+        self.search.side_effect = search
+        reply_context = SimpleNamespace(scene_id=511, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        with (
+            patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+            patch.object(chat_api, "generate_response", side_effect=generate),
+            patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+        ):
+            response = self.client.post("/api/chat/suggestions", json={
+                "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                "tour_context": {"scene_id": 511, "mode": "scene", "narration": "partial"},
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"], ["Kiến trúc Á và Âu ở Cung An Định kết hợp ra sao?"])
+
+    def test_opening_suggestion_requests_one_question_from_bounded_evidence(self):
+        evidence = [SimpleNamespace(
+            id=f"p{index}", active_area_id="cung-an-dinh",
+            text=f"Chi tiết {index} của Cung An Định được mô tả trong tư liệu. "
+                 + "Các hoa văn trên bức tường mang ý nghĩa riêng. " * 45,
+        ) for index in range(4)]
+        self.search.return_value = SimpleNamespace(evidence=evidence)
+        reply_context = SimpleNamespace(scene_id=512, scene_title="Cung An Định", mode="scene",
+                                        highlight_id=None, highlight_title=None, passage_links={})
+        question = "Hoa văn trên bức tường Cung An Định mang ý nghĩa gì?"
+
+        captured = {}
+
+        def generate(**kwargs):
+            captured.update(kwargs)
+            return json.dumps({"intent": "explore", "candidates": [{
+                "question": question, "topic": "hoa văn", "source_ids": ["p0"],
+                "relevance": 3, "novelty": 3, "answered": False, "answerable": True,
+            }]})
+
+        with (
+            patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=reply_context)),
+            patch.object(chat_api, "generate_response", side_effect=generate),
+            patch.object(chat_api, "get_generation_details", return_value=SimpleNamespace(truncated=False)),
+        ):
+            response = self.client.post("/api/chat/suggestions", json={
+                "message": "", "active_area_id": "cung-an-dinh", "heritage_id": 42,
+                "tour_context": {"scene_id": 512, "mode": "scene", "narration": "partial"},
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"], [question])
+        self.assertLessEqual(captured["max_tokens"], 256)
+        schema = captured["follow_up_schema"]
+        self.assertEqual(schema["properties"]["candidates"]["maxItems"], 1)
+        self.assertEqual(schema["$defs"]["Candidate"]["properties"]["source_ids"]["items"]["enum"],
+                         ["p0", "p1", "p2", "p3"])
+        sources = json.loads(captured["question"])["sources"]
+        self.assertEqual({source["id"] for source in sources}, {"p0", "p1", "p2", "p3"})
+        self.assertLessEqual(sum(len(source["text"]) for source in sources), 1400)
+
     def test_grounded_qa_emits_metadata_without_changing_response(self):
         with (
             patch.object(chat_api, "generate_response", return_value=model_answer("Câu trả lời")),
