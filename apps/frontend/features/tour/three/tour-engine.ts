@@ -516,7 +516,7 @@ export function createTourEngine(
     // Ăn pose mà OrbitControls vừa tính (damping, quay tay) để frame sau không giật
     // về pose cũ khi camera đang/đã dí gần badge.
     cameraController.syncPose();
-    const highlightsChanged = timedHighlights.update(playbackClock);
+    const highlightsChanged = timedHighlights.update(playbackClock, camera);
 
     if (cameraDebugEnabled() && (cameraDriven || cameraChanged || orbitClamped)) {
       // Hai nguồn cùng ghi pose trong một frame ⇒ chắc chắn giật.

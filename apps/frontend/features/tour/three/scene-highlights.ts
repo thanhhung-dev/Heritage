@@ -10,7 +10,9 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
   const group = new THREE.Group();
   scene.add(group);
   let revision = 0;
-  let entries: { model: THREE.Object3D; item: TimedSceneHighlight; rotationY: number; mixer: THREE.AnimationMixer | null; time: number }[] = [];
+  const cameraPosition = new THREE.Vector3();
+  const modelPosition = new THREE.Vector3();
+  let entries: { model: THREE.Object3D; item: TimedSceneHighlight; rotationY: number; billboard: boolean; mixer: THREE.AnimationMixer | null; time: number }[] = [];
   function clear() {
     entries.forEach(({ mixer, model }) => { mixer?.stopAllAction(); mixer?.uncacheRoot(model); });
     group.clear();
@@ -35,17 +37,27 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
         group.add(model);
         const mixer = item.animation_type === "LoopRepeat" && gltf.animations?.length ? new THREE.AnimationMixer(model) : null;
         gltf.animations?.forEach((clip) => mixer?.clipAction(clip).setLoop(THREE.LoopRepeat, Infinity).play());
-        entries.push({ model, item, rotationY: model.rotation.y, mixer, time: -1 });
+        let billboard = false;
+        model.traverse((object) => { billboard ||= object.userData.billboard === "cylindrical"; });
+        entries.push({ model, item, rotationY: model.rotation.y, billboard, mixer, time: -1 });
         invalidate();
       }));
     },
-    update(seconds: number) {
+    update(seconds: number, camera?: THREE.Camera) {
       let changed = false;
+      camera?.getWorldPosition(cameraPosition);
       for (const entry of entries) {
-        const { model, item, rotationY, mixer } = entry;
+        const { model, item, rotationY, billboard, mixer } = entry;
         const visible = seconds >= item.startSeconds && (item.endSeconds === null || seconds < item.endSeconds);
         const time = Math.max(0, seconds - item.startSeconds);
-        const rotation = rotationY + (item.animation_type === "rotate" ? Math.max(0, seconds - item.startSeconds) : 0);
+        let rotation = rotationY + (item.animation_type === "rotate" ? Math.max(0, seconds - item.startSeconds) : 0);
+        if (billboard && camera) {
+          // Rotate only around Y so photo visitors stay upright on the ground.
+          model.getWorldPosition(modelPosition);
+          const dx = cameraPosition.x - modelPosition.x;
+          const dz = cameraPosition.z - modelPosition.z;
+          rotation = dx * dx + dz * dz > 1e-12 ? Math.atan2(dx, dz) : model.rotation.y;
+        }
         changed ||= model.visible !== visible || (visible && (model.rotation.y !== rotation || (mixer !== null && entry.time !== time)));
         model.visible = visible;
         model.rotation.y = rotation;
