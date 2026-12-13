@@ -12,6 +12,7 @@ import { AdminApiError } from './api';
 import DraftPreviewPanel from './studio/DraftPreviewPanel';
 import StudioInspector, { type StudioInspectorTab } from './studio/StudioInspector';
 import StudioCameraPanel from './studio/StudioCameraPanel';
+import { bridgeWaterPreset } from '@/lib/scene-water';
 import StudioWaterPanel from './studio/StudioWaterPanel';
 import StudioViewport, { type StudioViewportHandle } from './studio/StudioViewport';
 import { captureStudioPose, resolveStudioWorld, type CameraEndpoint } from './studio/studio-editor';
@@ -336,6 +337,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
   const modelUrl = resolveStudioWorld({ models:bundle.models, exterior:heritage.exterior_model_url, interior:heritage.interior_model_url,
     useInterior:bundle.narrative?.use_interior_model, pathUrl:scene.camera_path_url });
 
+  const waterPreset = bundle.narrative?.use_interior_model ? null : bridgeWaterPreset(heritage.slug, modelUrl ?? '');
   return <div className={styles['studio']}>
     <header className={styles['topbar']}>
       <div className={styles['topbar-left']}><Link href={`/admin/tours?heritage=${heritage.id}`} className={styles['btn']}>← Tour Details</Link>
@@ -391,7 +393,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
         selectedHotspotId={selectedHotspotId ?? bundle.hotspots[0]?.id}
         onSelectHotspot={setSelectedHotspotId}
         onMoveHotspot={moveHotspot}
-        environment={bundle.environment} water={bundle.water ?? null} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
+        environment={bundle.environment} water={bundle.water ?? waterPreset} exploreArea={bundle.exploreArea} endpoint={endpoint} narrationUrl={narration} busy={busy}
         onEndpoint={setEndpoint} onReadyChange={setModelReady}
         onAudioDuration={seconds => {
           setAudioDuration(seconds);
@@ -415,7 +417,7 @@ function StudioWorkspace({ sceneId }: { sceneId: number }) {
             hasPath={Boolean(scene.camera_path_url)} hasAudio={Boolean(narration)} audioDuration={audioDuration} onOpenAudio={() => setActiveModule('audio')}
             activeId={activeKeyframe} onCapture={captureKeyframe}
             onSelect={frame => { setActiveKeyframe(frame.id); viewport.current?.seek(frame.time_sec); }} />
-          : activeModule === 'water' ? <StudioWaterPanel water={bundle.water ?? null} onChange={water => update({ water })} />
+          : activeModule === 'water' ? <StudioWaterPanel preset={waterPreset} water={bundle.water ?? null} onChange={water => update({ water })} />
           : activeModule === 'hotspots' ? <HotspotPanel inspectorMode sceneId={sceneId} hotspots={bundle.hotspots}
             selectedId={selectedHotspotId ?? bundle.hotspots[0]?.id} onSelect={setSelectedHotspotId} ready={modelReady}
             onCaptureCamera={() => { const pose = viewport.current?.readPose(); return pose ? { position: pose.position, target: pose.target } : null; }}

@@ -11,7 +11,8 @@ const BADGE_REFERENCE_VIEW_HEIGHT = 2 * 50 * Math.tan(THREE.MathUtils.degToRad(5
 const MIN_BADGE_RING_DIAMETER_PX = 24;
 const BADGE_RING_RATIO = 500 / 1024;
 const FALLBACK_VIEWPORT_HEIGHT = 1080;
-const HOVER_SCALE = 1.12;
+const HOVER_SCALE = 1.2;
+const HOVER_DURATION = 0.3;
 const ANIM_SPEED = 12;
 const SCALE_EPSILON_SQ = 1e-6;
 
@@ -29,53 +30,35 @@ function createBadgeTexture(number: number, hovered = false) {
     throw new Error("Không tạo được texture lens badge.");
   }
 
-  const GLOW_RADIUS = 490;
-
-  const glow = context.createRadialGradient(
-    C,
-    C,
-    0,
-    C,
-    C,
-    GLOW_RADIUS,
-  );
-
-  if (hovered) {
-    glow.addColorStop(0, "rgba(255, 220, 80, 0)");
-    glow.addColorStop(0.3, "rgba(255, 210, 70, 0)");
-    glow.addColorStop(0.4, "rgba(255, 200, 50, 0.1)");
-    glow.addColorStop(0.5, "rgba(255, 200, 50, 0.4)");
-    glow.addColorStop(0.6, "rgba(255, 180, 30, 0.1)");
-    glow.addColorStop(0.7, "rgba(255, 160, 0, 0)");
-    glow.addColorStop(1, "rgba(255, 160, 0, 0)");
-
-  } else {
-       glow.addColorStop(0, "rgba(255, 220, 80, 0)");
-    glow.addColorStop(0.3, "rgba(255, 210, 70, 0)");
-    glow.addColorStop(0.4, "rgba(252, 252, 252, 0.1)");
-    glow.addColorStop(0.5, "rgba(255, 255, 255, 0.61)");
-    glow.addColorStop(0.6, "rgba(249, 249, 249, 0.1)");
-    glow.addColorStop(0.7, "rgba(252, 252, 251, 0)");
-    glow.addColorStop(1, "rgba(253, 253, 253, 0)");
-  }
-
+  const radius = SIZE * BADGE_RING_RATIO / 2;
+  const rgb = hovered ? "255, 209, 138" : "255, 255, 255";
+  const spread = hovered ? 94 : 68;
+  const outer = radius + spread;
+  const glow = context.createRadialGradient(C, C, 0, C, C, outer);
+  const stop = (distance: number, alpha: number) =>
+    glow.addColorStop(distance / outer, `rgba(${rgb}, ${alpha})`);
+  stop(0, 0.06);
+  stop(radius - spread, 0.1);
+  stop(radius - spread * 0.45, 0.23);
+  stop(radius - 12, 0.65);
+  stop(radius, 1);
+  stop(radius + 12, 0.68);
+  stop(radius + spread * 0.45, 0.22);
+  stop(outer, 0);
   context.fillStyle = glow;
   context.fillRect(0, 0, SIZE, SIZE);
 
   context.beginPath();
-  context.arc(C, C, 250, 0, Math.PI * 2);
-  context.fillStyle = "rgba(252,250,248,0)";
-  context.fill();
-
-  context.strokeStyle = "rgba(255,255,255,0.95)";
-  context.lineWidth = 16;
+  context.arc(C, C, radius, 0, Math.PI * 2);
+  context.strokeStyle = hovered ? "#FFD18A" : "#FFFFFF";
+  context.lineWidth = 17;
   context.stroke();
 
   context.fillStyle = "#fff";
-  context.font = "600 352px Arial";
+  context.font = "700 180px Arial";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText(String(number), C, C + 16);
+  context.fillText(String(number), C, C + 6, 380);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -102,7 +85,7 @@ export function createInteractiveHighlights(
   const baseScales = new Map<number, THREE.Vector3>();
   const targetScales = new Map<number, THREE.Vector3>();
   const animatedScales = new Map<number, THREE.Vector3>();
-  const normalTextures = new Map<number, THREE.CanvasTexture>();
+  const hoverProgress = new Map<number, { value: number }>();
   const hoverTextures = new Map<number, THREE.CanvasTexture>();
   const cameraRotation = new THREE.Quaternion();
   const cameraSpacePosition = new THREE.Vector3();
@@ -162,16 +145,7 @@ export function createInteractiveHighlights(
         return;
       }
 
-      target.copy(baseScale).multiplyScalar(key === hoveredId ? HOVER_SCALE : 1);
-    });
-  }
-
-  function applyHoverTextures(id: number | null) {
-    markers.forEach((marker, key) => {
-      const material = marker.material;
-      material.map =
-        key === id ? (hoverTextures.get(key) ?? null) : (normalTextures.get(key) ?? null);
-      material.needsUpdate = true;
+      target.copy(baseScale);
     });
   }
 
@@ -181,7 +155,6 @@ export function createInteractiveHighlights(
 
     if (!item && hoveredId !== null) {
       hoveredId = null;
-      applyHoverTextures(null);
     }
 
     refreshTargets();
@@ -193,10 +166,6 @@ export function createInteractiveHighlights(
     hoveredId = id;
     camLog("badge", `hovered = ${id === null ? "null (rời badge)" : `id=${id}`}`);
     canvas?.style.setProperty("cursor", id === null ? "default" : "pointer");
-
-    refreshTargets();
-
-    applyHoverTextures(id);
 
     if (!onHoverTarget) return;
 
@@ -230,7 +199,7 @@ export function createInteractiveHighlights(
     return raycaster
       .intersectObjects([...markers.values()])
       .find(
-        ({ uv }) => uv && Math.hypot(uv.x - 0.5, uv.y - 0.5) < 496 / 1024,
+        ({ uv }) => uv && Math.hypot(uv.x - 0.5, uv.y - 0.5) < 250 / 1024,
       );
   }
 
@@ -298,14 +267,13 @@ export function createInteractiveHighlights(
       marker.material.dispose();
     });
 
-    normalTextures.forEach((texture) => texture.dispose());
     hoverTextures.forEach((texture) => texture.dispose());
 
     markers.clear();
     baseScales.clear();
     targetScales.clear();
     animatedScales.clear();
-    normalTextures.clear();
+    hoverProgress.clear();
     hoverTextures.clear();
     group.clear();
     items = [];
@@ -338,7 +306,8 @@ export function createInteractiveHighlights(
         const normalTexture = createBadgeTexture(index + 1, false);
         const hoverTexture = createBadgeTexture(index + 1, true);
 
-        normalTextures.set(item.id, normalTexture);
+        const progress = { value: 0 };
+        hoverProgress.set(item.id, progress);
         hoverTextures.set(item.id, hoverTexture);
 
         const marker = new THREE.Mesh(
@@ -353,6 +322,18 @@ export function createInteractiveHighlights(
           }),
         );
 
+        // Trộn hai texture có sẵn trên GPU, giữ số trắng trong suốt chuyển động.
+        marker.material.onBeforeCompile = (shader) => {
+          shader.uniforms.hoverMap = { value: hoverTexture };
+          shader.uniforms.hoverMix = progress;
+          shader.fragmentShader = shader.fragmentShader
+            .replace("#include <common>", `#include <common>
+              uniform sampler2D hoverMap;
+              uniform float hoverMix;`)
+            .replace("#include <map_fragment>", `
+              diffuseColor *= mix(texture2D(map, vMapUv), texture2D(hoverMap, vMapUv), smoothstep(0.0, 1.0, hoverMix));
+            `);
+        };
         marker.name = "lens_badge";
         marker.renderOrder = 100;
 
@@ -394,12 +375,22 @@ export function createInteractiveHighlights(
         const target = targetScales.get(key);
         const animatedScale = animatedScales.get(key);
         const baseScale = baseScales.get(key);
-        if (!target || !animatedScale || !baseScale) return;
+        const progress = hoverProgress.get(key);
+        if (!target || !animatedScale || !baseScale || !progress) return;
 
-        // Chỉ lerp trạng thái hover/ẩn. Bù camera ngay trong frame hiện tại để
+        const end = key === hoveredId ? 1 : 0;
+        if (progress.value !== end) {
+          // Đảo chiều từ mức hiện tại khi chuột rời vòng giữa hiệu ứng.
+          const step = delta / HOVER_DURATION;
+          progress.value = THREE.MathUtils.clamp(progress.value + (end ? step : -step), 0, 1);
+          animating = true;
+        }
+
+        // Chỉ lerp trạng thái ẩn. Bù camera ngay trong frame hiện tại để
         // camera bay hoặc zoom không làm badge phình/co trễ theo animation.
         animatedScale.lerp(target, Math.min(1, delta * ANIM_SPEED));
-        marker.scale.copy(animatedScale);
+        const eased = THREE.MathUtils.smoothstep(progress.value, 0, 1);
+        marker.scale.copy(animatedScale).multiplyScalar(1 + (HOVER_SCALE - 1) * eased);
         if (projectionScale !== null) {
           // Dữ liệu cũ có scale 0.4–1 cho model nhỏ. Giữ vòng số đủ đọc, nhưng
           // tính sàn từ baseScale để animation ẩn vẫn thu được hoàn toàn về 0.
@@ -419,6 +410,10 @@ export function createInteractiveHighlights(
     },
 
     select,
+
+    clearHover() {
+      if (selectedId === null) setHovered(null);
+    },
 
     hover(raycaster: THREE.Raycaster) {
       if (!group.visible) {

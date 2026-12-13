@@ -1,13 +1,19 @@
 'use client';
 import type { HeritageWater } from '@/types/heritage';
+import { riverWaterDraft } from '@/lib/scene-water';
 import StudioNumberField from './StudioNumberField';
 import styles from './studio.module.css';
 
-export default function StudioWaterPanel({ water, onChange }: { water: HeritageWater | null; onChange: (water: HeritageWater | null) => void }) {
+export default function StudioWaterPanel({ water, preset, onChange }: { preset: HeritageWater | null; water: HeritageWater | null; onChange: (water: HeritageWater | null) => void }) {
   return <aside className={styles['inspector']} aria-label="Water properties">
     <div className={styles['inspector-head']}><h2 className={styles['inspector-title']}>Water</h2><span className={styles['live-pill']}>Live</span></div>
     <section className={styles['section-box']}><label className={styles['check-field']}><input type="checkbox" checked={!!water}
-      onChange={event => onChange(event.target.checked ? { position: [0, 0, 0], size: [100, 100], color: '#397f89' } : null)} />Enable water</label>
+      onChange={event => onChange(event.target.checked ? (preset ? structuredClone(preset) : { position: [0, 0, 0], size: [100, 100], color: '#397f89' }) : null)} />
+      {preset ? 'Customize bridge water' : 'Enable water'}</label>
+      {preset && !water && <p className={styles['editor-note']}>Using the bridge default. Enable customization to edit it.</p>}
+      <button className={styles['btn']} type="button" onClick={() => onChange(riverWaterDraft(water ?? preset))}>
+        {water ? 'Apply river effect' : 'Add river water'}
+      </button>
       <p className={styles['editor-note']}>Position in model coordinates. Adjust Y elevation to align water with the riverbed.</p></section>
     {water && <>
       <section className={styles['section-box']}><h3 className={styles['section-label']}>Position & Size</h3>

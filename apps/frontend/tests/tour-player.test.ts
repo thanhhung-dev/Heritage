@@ -68,6 +68,50 @@ test("scene navigation only includes available scenes", () => {
   }
 });
 
+test("lens badge rời canvas trả camera về trừ khi đã click", () => {
+  const originalDocument = globalThis.document;
+  // Canvas2D chỉ tạo texture; raycast không cần GPU. Render thật kiểm tra bằng Chrome.
+  const context = {
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, fillText() {},
+  };
+  globalThis.document = { createElement: () => ({ width: 256, height: 256, getContext: () => context }) } as unknown as Document;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  let approaching = false;
+  const highlights = createInteractiveHighlights(scene, undefined, (target) => {
+    approaching = target !== null;
+  });
+  let selected: number | null = null;
+  highlights.subscribe((item) => { selected = item?.id ?? null; });
+  const base = TEST_TOUR.payload.scenes[1].interactive[0].highlights[0];
+  try {
+    highlights.set([
+      { ...base, id: 987, sort_order: 2, lens_pos: [0, 3, 0], lens_scale: [20, 20, 20] },
+      { ...base, id: 901, sort_order: 1, lens_pos: [0, 0, 0], lens_scale: [20, 20, 20] },
+    ]);
+    camera.position.set(5, 0, 0);
+    camera.lookAt(0, 0, 0);
+    highlights.show(true);
+    highlights.update(camera);
+    scene.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster(new THREE.Vector3(5, 0.2, 0.1), new THREE.Vector3(-1, 0, 0));
+    highlights.hover(ray);
+    assert.equal(approaching, true);
+    highlights.clearHover();
+    assert.equal(highlights.hoveredId(), null);
+    assert.equal(approaching, false, "rời canvas phải yêu cầu camera quay về");
+    highlights.hover(ray);
+    highlights.pick(ray);
+    highlights.clearHover();
+    assert.equal(approaching, true, "rời canvas sau click phải giữ góc đang chọn");
+    assert.equal(selected, 901);
+  } finally {
+    highlights.dispose();
+    globalThis.document = originalDocument;
+  }
+});
+
 test("lens badge chọn đúng ID sau khi camera quay và không chọn khi ẩn hoặc thay scene", () => {
   const originalDocument = globalThis.document;
   // Canvas2D chỉ tạo texture; raycast không cần GPU. Render thật kiểm tra bằng Chrome.
@@ -137,8 +181,10 @@ test("lens badge giữ kích thước chiếu khi camera gần/xa, đổi góc, 
   const projectedSize = (id: number) => {
     const marker = scene.getObjectByName(`hotspot_${id}`)?.children[0];
     assert.ok(marker);
-    const lower = marker.localToWorld(new THREE.Vector3(-0.185, -0.185, 0)).project(camera);
-    const upper = marker.localToWorld(new THREE.Vector3(0.185, 0.185, 0)).project(camera);
+    assert.ok(marker instanceof THREE.Mesh && marker.geometry instanceof THREE.PlaneGeometry);
+    const half = marker.geometry.parameters.width / 2;
+    const lower = marker.localToWorld(new THREE.Vector3(-half, -half, 0)).project(camera);
+    const upper = marker.localToWorld(new THREE.Vector3(half, half, 0)).project(camera);
     return { width: (upper.x - lower.x) * camera.aspect, height: upper.y - lower.y };
   };
   const close = (actual: number, expected: number) =>
@@ -202,7 +248,7 @@ test("lens badge giữ kích thước chiếu khi camera gần/xa, đổi góc, 
       highlights.select(null);
     }
 
-    // Hover vẫn phóng 1.12 lần, và vẫn đúng khi camera vừa tiến gần badge.
+    // Hover vẫn phóng 1.2 lần, và vẫn đúng khi camera vừa tiến gần badge.
     camera.position.set(0, 0, 50);
     camera.lookAt(0, 0, 0);
     camera.fov = 50;
@@ -212,12 +258,18 @@ test("lens badge giữ kích thước chiếu khi camera gần/xa, đổi góc, 
     ray.setFromCamera(new THREE.Vector2(0, 0), camera);
     highlights.hover(ray);
     assert.equal(hoverApproach, 0.75, "hover phải tiến gần 25% thay vì chỉ 10%");
-    for (let frame = 0; frame < 150; frame += 1) update();
-    close(projectedSize(11).height, reference.height * 1.12);
+    highlights.update(camera, 0.15);
+    close(projectedSize(11).height, reference.height * 1.1);
+    highlights.clearHover();
+    highlights.update(camera, 0.15);
+    close(projectedSize(11).height, reference.height);
+    highlights.hover(ray);
+    highlights.update(camera, 0.3);
+    close(projectedSize(11).height, reference.height * 1.2);
     camera.position.set(0, 0, 5);
     camera.lookAt(0, 0, 0);
     update();
-    close(projectedSize(11).height, reference.height * 1.12);
+    close(projectedSize(11).height, reference.height * 1.2);
 
     highlights.select(11);
     for (let frame = 0; frame < 150; frame += 1) update();

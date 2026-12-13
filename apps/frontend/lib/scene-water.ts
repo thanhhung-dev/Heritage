@@ -12,13 +12,29 @@ const DRAGON_WATER: HeritageWater = {
   seaState: "river", quality: "balanced",
 };
 
+// Model coordinates in metres. Banks run from Z=-950 to 850, above Y=2.
+const HAN_WATER: HeritageWater = {
+  ...DRAGON_WATER, position: [0, 0, -50], size: [600, 2000], unitScale: 1,
+};
+
+export function bridgeWaterPreset(slug: string, model: string): HeritageWater | null {
+  if (slug === 'cau-rong' && isDragonModelUrl(model)) return DRAGON_WATER;
+  const file = model.split(/[?#]/)[0].split('/').pop();
+  if ((slug === 'cau-song-han' || slug === 'han-river-bridge') &&
+      (file === 'Cau_Song_Han_City_Web_textured.glb' || file === 'Cau_Song_Han_City_Web.glb')) return HAN_WATER;
+  return null;
+}
+
+export function riverWaterDraft(layout: HeritageWater | null): HeritageWater {
+  return structuredClone<HeritageWater>({
+    ...DRAGON_WATER, position: layout?.position ?? [0, 0, 0],
+    size: layout?.size ?? [100, 100], unitScale: layout?.unitScale ?? 1,
+  });
+}
+
 export function resolveSceneWater(slug: string, scene: HeritageScene | null, fallbackModel = ""): HeritageWater | null {
   if (!scene) return null;
   if (scene.water) return structuredClone(scene.water);
-  if (slug !== "cau-rong" || scene.use_interior_model) return null;
-  const model = resolveWorldUrl(scene, fallbackModel);
-  if (!isDragonModelUrl(model)) return null;
-  // The existing API's null means unconfigured until the DB rollout.
-  // An editor draft can still explicitly turn water off with null.
-  return structuredClone(DRAGON_WATER);
+  if (scene.use_interior_model) return null;
+  return structuredClone(bridgeWaterPreset(slug, resolveWorldUrl(scene, fallbackModel)));
 }

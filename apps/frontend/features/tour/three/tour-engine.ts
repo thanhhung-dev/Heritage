@@ -28,6 +28,7 @@ import {
 import { createInteractiveHighlights } from "./interactive-highlights";
 import { cloneArtifactPreview } from "./artifact-preview";
 import { createArtifactRoomMotion } from "./artifact-room-motion";
+import { createHanRiverBridgeMotion, type HanRiverBridgeMode } from "./han-river-bridge-motion";
 import { attachPointerSelection } from "./pointer-selection";
 import { camLog, camWarn, cameraDebugEnabled, fmtVec } from "./camera-debug";
 import {
@@ -286,6 +287,7 @@ export function createTourEngine(
   /** Gốc model đã nạp — cần để tìm node đích và bắn tia khi đọc camera từ GLB. */
   let glbRoot: THREE.Object3D | null = null;
   const artifactRoomMotion = createArtifactRoomMotion();
+  const hanRiverBridgeMotion = createHanRiverBridgeMotion(invalidate);
   let floatingArtifacts: HeritageInteractiveHighlight[] = [];
   /** Mỗi URL một gốc. Đổi cảnh cùng file thì không tải lại — giống đổi set Tapestry. */
   const worlds = new Map<string, { root: THREE.Object3D; cameras: THREE.Camera[] }>();
@@ -438,6 +440,7 @@ export function createTourEngine(
     entry.root.visible = true;
     glbRoot = entry.root;
     artifactRoomMotion.set(glbRoot, floatingArtifacts);
+    hanRiverBridgeMotion.setRoot(glbRoot);
     explore.setCollisionRoot(entry.root);
     glbCameras = entry.cameras;
     activeWorldUrl = url;
@@ -567,12 +570,13 @@ export function createTourEngine(
     const waterMoved = water.update(delta);
     const ledsChanged = dragonLighting?.update(delta, !document.hidden && !reducedMotion.matches) ?? false;
     const breathChanged = dragonBreath?.update(delta, !document.hidden && !reducedMotion.matches, renderer.domElement.height, renderer.domElement.clientWidth) ?? false;
+    const hanBridgeMoved = hanRiverBridgeMotion.update(delta, !document.hidden && !reducedMotion.matches);
 
     // `walkMoved` phải có mặt ở đây: khi đi bộ ta đã BỎ `controls.update()` nên
     // `cameraChanged` luôn false, và bước đi không tự sinh frame nào khác — thiếu
     // nó thì người dùng bấm W mà hình đứng im.
     const sharpening = textureSharpenActive();
-    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || artifactsMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || ledsChanged || breathChanged || sharpening) {
+    if (cameraDriven || cameraChanged || orbitClamped || walkMoved || artifactsMoved || highlightsChanged || needsRender || badgesAnimating || cloudsMoved || waterMoved || ledsChanged || breathChanged || hanBridgeMoved || sharpening) {
       if (pendingPixelRatio !== null) {
         renderer.setPixelRatio(pendingPixelRatio);
         pendingPixelRatio = null;
@@ -608,7 +612,6 @@ export function createTourEngine(
    * khỏi con trỏ) sẽ bị raycast trượt và đảo chiều bay vào/ra liên tục.
    */
   const lastHoverPointer = new THREE.Vector2(Number.NaN, Number.NaN);
-  let lastSkipLogAt = 0;
   let pendingHover: { clientX: number; clientY: number } | null = null;
 
   const updateRaycaster = (event: { clientX: number; clientY: number }) => {
@@ -624,22 +627,22 @@ export function createTourEngine(
 
   function flushPointerHover() {
     const event = pendingHover;
-    if (!event) return;
+    // Giữ lần di chuột cuối để kiểm tra khi badge đã ngừng trượt trên màn hình.
+    if (!event || cameraController.isApproaching()) return;
     pendingHover = null;
     updateRaycaster(event);
-    // Chỉ đánh giá lại hover khi con trỏ THỰC SỰ di chuyển, và không đánh giá khi
-    // camera đang bay tới badge — badge trượt trên màn hình nên raycast không đáng
-    // tin, đánh giá lúc này sẽ hủy chuyến bay giữa chừng.
-    const approaching = cameraController.isApproaching();
-    if (shouldEvaluateHover(pointer, lastHoverPointer, approaching)) {
+    if (shouldEvaluateHover(pointer, lastHoverPointer, false)) {
       lastHoverPointer.copy(pointer);
       highlights.hover(raycaster);
-    } else if (approaching && performance.now() - lastSkipLogAt > 500) {
-      lastSkipLogAt = performance.now();
-      camLog("hover", "bỏ qua đánh giá hover: camera đang bay tới badge");
+      invalidate();
     }
-    invalidate();
   }
+  const onPointerLeave = () => {
+    pendingHover = null;
+    lastHoverPointer.set(Number.NaN, Number.NaN);
+    highlights.clearHover();
+    invalidate();
+  };
   const onPointerMove = (event: PointerEvent) => {
     // Keep only the newest position; raycast once in the engine's next frame.
     pendingHover = { clientX: event.clientX, clientY: event.clientY };
@@ -704,6 +707,7 @@ export function createTourEngine(
   });
 
   renderer.domElement.addEventListener("pointermove", onPointerMove);
+  renderer.domElement.addEventListener("pointerleave", onPointerLeave);
   renderer.domElement.addEventListener("pointerdown", onAuthoringPointerDown, true);
   renderer.domElement.addEventListener("pointermove", onAuthoringPointerMove, true);
   renderer.domElement.addEventListener("pointerup", finishAuthoringDrag, true);
@@ -978,6 +982,12 @@ export function createTourEngine(
       dragonBreathRequested = active;
       syncDragonBreath();
       invalidate();
+    },
+    setHanRiverBridgeScene(mode: HanRiverBridgeMode, getAudio?: () => HTMLAudioElement | null) {
+      hanRiverBridgeMotion.setMode(mode, getAudio);
+    },
+    setFireworksVolume(volume: number) {
+      hanRiverBridgeMotion.setFireworksVolume(volume);
     },
     /**
      * File thế giới mặc định của tour (set gốc, thường là bên ngoài).
@@ -1302,9 +1312,11 @@ export function createTourEngine(
       releaseCameraPath();
       observer.disconnect();
       renderer.setAnimationLoop(null);
+      hanRiverBridgeMotion.dispose();
       artifactRoomMotion.dispose();
       pendingHover = null;
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
+      renderer.domElement.removeEventListener("pointerleave", onPointerLeave);
       detachPointerSelection();
       renderer.domElement.removeEventListener("pointerdown", onAuthoringPointerDown, true);
       renderer.domElement.removeEventListener("pointermove", onAuthoringPointerMove, true);

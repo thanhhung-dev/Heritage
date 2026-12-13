@@ -8,6 +8,8 @@ import type { ExploreMode } from "../three/explore-controller";
 import type { TourEngine } from "../three/tour-engine";
 import { resolveSceneWater } from "@/lib/scene-water";
 import { dragonBreathEnabled } from "../three/dragon-breath";
+import { hanRiverBridgeMode } from "../three/han-river-bridge-motion";
+import { raceHighlights } from "../three/han-river-boat-race";
 import { useNarration } from "./useNarration";
 import { useCaptions } from "./useCaptions";
 import { useTourAudio } from "./useTourAudio";
@@ -77,7 +79,7 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     ccOn,
     scenePlayback?.captionsVtt ?? fallbackCaptionsVtt,
   );
-  const { pause, seek } = narration;
+  const { pause, seek, getNarrationAudio } = narration;
 
   useEffect(() => {
     engine?.setDragonBreath(!!currentScene && dragonBreathEnabled(
@@ -85,6 +87,16 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
     ));
     return () => engine?.setDragonBreath(false);
   }, [engine, payload.heritage.slug, currentSceneKey, currentScene]);
+
+  useEffect(() => {
+    const mode = hanRiverBridgeMode(payload.heritage.slug, currentSceneKey, payload.scenes);
+    engine?.setHanRiverBridgeScene(mode, getNarrationAudio);
+    return () => engine?.setHanRiverBridgeScene("off");
+  }, [engine, payload.heritage.slug, currentSceneKey, payload.scenes, getNarrationAudio]);
+
+  useEffect(() => {
+    engine?.setFireworksVolume(isMuted ? 0 : narration.isPlaying ? 0.09 : 0.18);
+  }, [engine, isMuted, narration.isPlaying]);
 
   /**
    * OBB giới hạn vùng đi bộ. Ưu tiên dữ liệu của chính điểm tương tác (backend trả
@@ -267,7 +279,8 @@ export function useTourPlayer({ narrationUrl = null, captionsUrl = null, interac
       if(!cancelled)setSceneError(error instanceof Error ? error.message : 'Unable to load this environment.');
     });
     engine?.setWater(resolveSceneWater(payload.heritage.slug, currentScene, engine?.defaultWorldUrl()));
-    void engine?.setSceneHighlights(scenePlayback?.timedHighlights ?? []).catch((error: unknown) => {
+    const highlights = scenePlayback ? raceHighlights(payload.heritage.slug, currentScene, scenePlayback.timedHighlights ?? []) : [];
+    void engine?.setSceneHighlights(highlights).catch((error: unknown) => {
       if (!cancelled) setSceneError(error instanceof Error ? error.message : "Không tải được highlight.");
     });
     // Đổi cảnh là thoát explore; cờ phải hạ theo để effect đồng bộ bên dưới vào

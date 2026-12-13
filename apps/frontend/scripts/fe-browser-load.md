@@ -93,3 +93,5 @@ Kiểm tra offline (không mở Chrome/gửi HTTP):
 ```bash
 node --test tests/fe-browser-load.test.mjs
 ```
+
+RAM trống lấy từ hệ điều hành, chưa phản ánh đầy đủ cache có thể thu hồi trên macOS. Chạm ngưỡng này là lý do dừng thận trọng, không chứng minh website quá tải.
