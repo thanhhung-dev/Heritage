@@ -236,6 +236,11 @@ async def _answer_in_area(
             web_evidence = research.evidence
             research_status = research.status
             searched_web = True
+            if research_status == "out_of_scope":
+                return response(scoped_refusal(area), "out_of_scope")
+            if research_status == "scope_unverified":
+                return response(f"Bạn muốn hỏi về nhân vật, hiện vật hoặc chi tiết nào tại {area.title}? "
+                                "Bạn nói rõ tên hoặc đối tượng giúp mình nhé.", "clarification")
         else:
             research_status = "not_needed"
     if unmapped_marker and not web_evidence and not recall:
@@ -391,7 +396,14 @@ async def _answer_in_area(
         reference_ids = [str(item.id) for item in prompt_evidence(evidence, details)]
         if details.truncated is True:
             raise ValueError("Truncated answer")
-        return ConversationAnswer.model_validate_json(raw)
+        parsed = ConversationAnswer.model_validate_json(raw)
+        if parsed.answer_type == "out_of_scope" and destination is None:
+            # An unsupported model refusal should trigger evidence lookup, not close the turn.
+            return parsed.model_copy(update={
+                "answer_type": "insufficient_evidence",
+                "answer": "Mình chưa xác nhận được thông tin phù hợp với câu hỏi này.",
+            })
+        return parsed
 
     try:
         if on_status:
@@ -472,6 +484,11 @@ async def _answer_in_area(
         )
         searched_web = True
         research_status = research.status
+        if research_status == "out_of_scope":
+            return response(scoped_refusal(area), "out_of_scope")
+        if research_status == "scope_unverified":
+            return response(f"Bạn muốn hỏi về nhân vật, hiện vật hoặc chi tiết nào tại {area.title}? "
+                            "Bạn nói rõ tên hoặc đối tượng giúp mình nhé.", "clarification")
         if research.evidence:
             merged = list(evidence)
             merged_context = context

@@ -179,15 +179,14 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         lookup.assert_awaited_once()
         self.assertEqual(result.status, 'available')
 
-    async def test_explicit_search_runs_with_empty_evidence(self):
+    async def test_explicit_search_stops_when_scope_cannot_be_verified(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Tìm trên web vợ vua Tự Đức', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
-        lookup.assert_awaited_once()
-        # Search still runs, but invalid grading cannot release unverified excerpts.
-        self.assertEqual(result.status, 'not_found')
+        lookup.assert_not_awaited()
+        self.assertEqual(result.status, 'scope_unverified')
 
     async def test_standalone_lookup_extracts_sources_without_a_tour_name(self):
         import httpx
@@ -266,15 +265,14 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repository.search_evidence.call_args.args[0], question)
 
 
-    async def test_empty_rag_searches_without_a_coverage_generation(self):
+    async def test_empty_standalone_rag_still_requires_scope_validation(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Vua Tự Đức có mấy người con nuôi?', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
-        # Empty standalone RAG skips planning, not the post-search evidence check.
-        self.assertEqual(result.status, 'not_found')
-        lookup.assert_awaited_once()
+        self.assertEqual(result.status, 'scope_unverified')
+        lookup.assert_not_awaited()
 
 
     def test_grounded_person_question_is_not_limited_to_places_and_artifacts(self):

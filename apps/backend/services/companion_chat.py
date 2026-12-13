@@ -1,4 +1,4 @@
-"""Companion chat with retrieval independent of the mandatory-citation policy."""
+"""Companion chat with evidence required for tour facts and visitor information."""
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +15,7 @@ from apps.backend.ai.answering.conversation import (
     retrieval_question, rewrite_followup, visible_answer,
 )
 from apps.backend.shared.common.config import chat_requires_sources
-from apps.backend.services.chat_intent import is_visit_advice
+from apps.backend.services.chat_intent import has_visitor_info, is_visit_advice
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens,
     compact_evidence, evidence_relevant, is_overview_question,
@@ -27,7 +27,7 @@ from apps.backend.services.tour_guide import guide_stories
 from apps.backend.services.stage_time import stage_timer
 from apps.backend.services.tour_scope import normalized, question_outside_area, resolve_area, scoped_refusal
 from apps.backend.services.web_research import (
-    WEB_LABEL, ResearchResult, research_heritage, search_assessment, web_search_requested,
+    WEB_LABEL, ResearchResult, assess_evidence, research_heritage, search_assessment, web_search_requested,
 )
 
 log = logging.getLogger(__name__)
@@ -110,6 +110,19 @@ async def answer_as_companion(
                 'active_area_id': area_id, 'reply_context': snapshot, 'follow_up_questions': [],
                 'resolution_status': 'not_found'}
 
+    def blocked_research(research):
+        if research.status == 'out_of_scope':
+            return {'answer': scoped_refusal(area) if area else
+                    'Mình hỗ trợ tìm hiểu văn hóa, lịch sử và di sản. Bạn muốn tìm hiểu di sản nào?',
+                    'answer_type': 'out_of_scope', 'sources': [], 'active_area_id': area_id,
+                    'reply_context': snapshot, 'follow_up_questions': [], 'resolution_status': 'resolved'}
+        if research.status == 'scope_unverified':
+            return {'answer': 'Bạn muốn hỏi về nhân vật, hiện vật hoặc chi tiết nào'
+                    + (f' tại {area.title}' if area else '') + '? Bạn nói rõ tên hoặc đối tượng giúp mình nhé.',
+                    'answer_type': 'clarification', 'sources': [], 'active_area_id': area_id,
+                    'reply_context': snapshot, 'follow_up_questions': [], 'resolution_status': 'not_found'}
+        return None
+
     turns = dialogue_turns(history)
     if not turns and is_social_turn(question):
         return {"answer": "Mình là trợ lý AI HeritageGraph.", "answer_type": "conversation", "sources": [],
@@ -123,8 +136,8 @@ async def answer_as_companion(
     fingerprint = None
     public_story = None
     recall = is_dialogue_question(question)
-    social_turn = False
-    if turns:
+    social_turn = is_social_turn(question)
+    if turns and not social_turn:
         try:
             with stage_timer("rewrite"):
                 resolution = await asyncio.to_thread(
@@ -148,6 +161,7 @@ async def answer_as_companion(
         social_turn = resolution.decision == "social"
 
     advice = is_visit_advice(original_question) or is_visit_advice(question)
+    visitor_info = has_visitor_info(original_question) or has_visitor_info(question)
     force_web = force_web or advice
 
     plain_task = re.match(
@@ -155,8 +169,9 @@ async def answer_as_companion(
         r"ke (?:chuyen cuoi|mot cau chuyen)\b|viet (?:ma|code|tho)\b)",
         normalized(question),
     )
-    retrieve = (repository is not None and not plain_task
-                and not social_turn and not recall)
+    factual_turn = not plain_task and not social_turn and not recall
+    require_evidence = bool(factual_turn and (area or visitor_info or chat_requires_sources()))
+    retrieve = repository is not None and factual_turn
     if retrieve:
         if area and (destination := question_outside_area(question, area)):
             return {"answer": scoped_refusal(area, destination), "answer_type": "out_of_scope",
@@ -164,13 +179,14 @@ async def answer_as_companion(
                     "follow_up_questions": [], "resolution_status": "resolved"}
         links = reply_context.passage_links if reply_context and reply_context.highlight_id else None
         focus = (reply_context.highlight_title or "") if reply_context and reply_context.highlight_id else ""
-        scene_title = (reply_context.scene_title or "") if reply_context and is_scene_deictic(question) else ""
-        effective_focus = focus or scene_title
+        scene_title = (reply_context.scene_title or "") if reply_context and is_scene_deictic(question) and not visitor_info else ""
+        effective_focus = "" if visitor_info else focus or scene_title
         area_title = area.title if area else ""
         narrowed = bool(scene_title) and not (reply_context and reply_context.highlight_id is not None)
         widened = False
         if (answer_cache is not None and area and reply_context and request.tour_context
-                and request.heritage_id and not history and not force_web and not is_relation_question(question)
+                and request.heritage_id and not history and not force_web and not visitor_info
+                and not is_relation_question(question)
                 and request.heritage_context is None and request.scene_context is None):
             public_story = next((story for story in guide_stories(
                 area.id, reply_context.scene_title, reply_context.highlight_title,
@@ -178,7 +194,7 @@ async def answer_as_companion(
                 and (reply_context.story_id is None or story.id == reply_context.story_id)), None)
             if public_story:
                 fingerprint = {
-                    "policy": "companion-public-v2",
+                    "policy": "companion-public-v3-evidence",
                     "question": unicodedata.normalize("NFC", question),
                     "heritage_id": request.heritage_id, "area": area.id, "use_rag": request.use_rag,
                     "snapshot": reply_context.model_dump(mode="json"),
@@ -265,6 +281,28 @@ async def answer_as_companion(
         if not evidence and not force_web:
             await widen_to_area()
 
+        visitor_checked_context = None
+        visitor_coverage = "none"
+
+        async def visitor_evidence_sufficient() -> bool:
+            nonlocal visitor_checked_context, visitor_coverage
+            if not context.strip():
+                return False
+            if context != visitor_checked_context:
+                # This gate runs independently of Tavily availability. A historical
+                # passage mentioning the place cannot stand in for ticket/hours evidence.
+                assessed_question = search_assessment(question, area_title=area_title).resolved_question
+                assessment = await assess_evidence(
+                    assessed_question, context=context, area_title=area_title,
+                    generate=generate, generation_details=generation_details,
+                )
+                visitor_checked_context = context
+                visitor_coverage = assessment.coverage
+            return visitor_coverage == "sufficient"
+
+        if visitor_info and not force_web:
+            force_web = not await visitor_evidence_sufficient()
+
         async def lookup_web(reason: str) -> ResearchResult:
             nonlocal evidence, context, research_status, searched_web
             internal_count = len(evidence)
@@ -307,14 +345,24 @@ async def answer_as_companion(
         if force_web or not evidence:
             research = await lookup_web('forced_web' if force_web else
                                         'retrieval_failed' if retrieval_failed else 'no_internal_evidence')
+            if blocked := blocked_research(research):
+                return blocked
             if not evidence:
-                if chat_requires_sources():
+                if require_evidence:
                     return unconfirmed_answer('Chi tiết này cần được kiểm tra thêm trong tư liệu của địa điểm. '
-                                              'Bạn muốn tập trung vào khía cạnh nào?')
+                                              'Mình chưa có nguồn phù hợp để xác nhận.')
                 knowledge_fallback = True
                 log.info('companion_knowledge_fallback reason=no_internal_or_web_evidence')
         else:
             research_status = "not_needed"
+
+        if visitor_info and not await visitor_evidence_sufficient():
+            return unconfirmed_answer('Mình chưa xác nhận được thông tin tham quan bạn hỏi từ nguồn '
+                                      'phù hợp với địa điểm, thời điểm và điều kiện được hỏi. '
+                                      'Bạn nên kiểm tra thông báo chính thức trước khi đi.')
+
+    if require_evidence and not (evidence and context.strip()):
+        return unconfirmed_answer('Mình chưa có đủ tư liệu phù hợp để xác nhận câu trả lời cho câu hỏi này.')
 
     answer_evidence = []
 
@@ -339,7 +387,14 @@ async def answer_as_companion(
         answer_evidence = prompt_evidence(evidence, details)
         if getattr(details, "truncated", False) is True:
             raise ValueError("Truncated answer")
-        return ConversationAnswer.model_validate_json(raw)
+        parsed = ConversationAnswer.model_validate_json(raw)
+        if parsed.answer_type == 'out_of_scope' and not (area and question_outside_area(question, area)):
+            # Only the scope gate or an explicit other destination can justify refusal.
+            return parsed.model_copy(update={
+                'answer_type': 'insufficient_evidence',
+                'answer': 'Mình chưa xác nhận được thông tin phù hợp với câu hỏi này.',
+            })
+        return parsed
 
     def unverified_answer(answer):
         kind = answer.answer_type if answer.answer_type in {'insufficient_evidence', 'out_of_scope'} else 'conversation'
@@ -354,9 +409,9 @@ async def answer_as_companion(
         if any(getattr(item, 'relation_group', ()) for item in evidence):
             return unconfirmed_answer('Mình chưa xác nhận được đầy đủ các mắt xích của quan hệ này. '
                                       'Bạn muốn tìm hiểu riêng nhân vật hay sự kiện nào trước?')
-        if chat_requires_sources():
+        if require_evidence:
             return unconfirmed_answer('Mình chưa thể xác nhận chi tiết này từ tư liệu vừa tra được. '
-                                      'Bạn muốn mình tập trung kiểm tra một ý cụ thể?')
+                                      'Mình cần thêm bằng chứng phù hợp để trả lời.')
         knowledge_fallback = True
         log.info('companion_knowledge_fallback reason=grounded_answer_unavailable')
         if on_status:
@@ -392,6 +447,8 @@ async def answer_as_companion(
                 raise CompanionChatError(503, "AI hiện chưa tạo được câu trả lời hoàn chỉnh. Bạn thử gửi lại nhé.") from None
     if retrieve and answer.answer_type == "insufficient_evidence" and not searched_web:
         research = await lookup_web('model_insufficient_evidence')
+        if blocked := blocked_research(research):
+            return blocked
         if not research.evidence:
             return await missing_answer()
         if on_status:
@@ -406,7 +463,7 @@ async def answer_as_companion(
                 "sources": [], "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
                 "resolution_status": "resolved"}
     if answer.answer_type == "conversation":
-        if any(getattr(item, 'relation_group', ()) for item in evidence):
+        if require_evidence or any(getattr(item, 'relation_group', ()) for item in evidence):
             return await missing_answer()
         return {"answer": answer.answer, "answer_type": "conversation", "sources": [],
                 "active_area_id": area_id, "reply_context": snapshot, "follow_up_questions": [],
@@ -417,6 +474,8 @@ async def answer_as_companion(
 
 
     sources = [item.to_source() for item in answer_evidence]
+    if require_evidence and not sources:
+        return await missing_answer()
     spoken = visible_answer(answer.answer) if sources else answer.answer
     internal = [item for item in answer_evidence if item.to_source().get("source_type") != "web"]
     evidence_ids = [evidence_cite_id(item) for item in answer_evidence]

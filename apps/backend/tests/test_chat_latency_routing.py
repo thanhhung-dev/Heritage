@@ -74,17 +74,22 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                     )
                     repository = SimpleNamespace(search_evidence=AsyncMock(return_value=
                         SimpleNamespace(evidence=[ticket], graph_context=[])))
-                    generate = Mock(return_value=json.dumps({
-                        'answer_type': 'answered', 'answer': 'Giá vé lẻ cho người lớn là 50.000 đồng.',
-                        'source_ids': ['ticket'],
-                    }))
+                    def infer(**kwargs):
+                        if kwargs.get('research_grade'):
+                            return json.dumps({'coverage': 'sufficient', 'queries': [],
+                                               'resolved_question': '', 'subject_names': []})
+                        return json.dumps({'answer_type': 'answered',
+                            'answer': 'Giá vé lẻ cho người lớn là 50.000 đồng.', 'source_ids': ['ticket']})
+                    generate = Mock(side_effect=infer)
                     with (patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as companion_web,
                           patch('apps.backend.services.tour_chat.research_heritage', AsyncMock()) as tour_web):
                         result = await self.answer(mode, ChatRequest(
                             message='Giá vé ở nơi đây của Cung An Định bao nhiêu?',
                             active_area_id='cung-an-dinh'), repository, generate)
                     repository.search_evidence.assert_awaited_once()
-                    generate.assert_called_once()
+                    answer_calls = [call for call in generate.call_args_list if not call.kwargs.get('research_grade')]
+                    self.assertEqual(len(answer_calls), 1)
+                    self.assertEqual(generate.call_count, 2 if mode == 'companion' or strict == 'false' else 1)
                     companion_web.assert_not_awaited()
                     tour_web.assert_not_awaited()
                     self.assertEqual(result['answer_type'], 'answered')
@@ -110,6 +115,9 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                         return ResearchResult((web,), 'available')
 
                     def generate(**kwargs):
+                        if kwargs.get('research_grade'):
+                            return json.dumps({'coverage': 'sufficient', 'queries': [],
+                                               'resolved_question': '', 'subject_names': []})
                         events.append('answer')
                         self.assertIn('[Passage WEB-hours]', kwargs['context'])
                         return json.dumps({'answer_type': 'answered',
@@ -134,8 +142,13 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                     SimpleNamespace(evidence=[internal], graph_context=[])))
                 web = WebEvidence('WEB-visit', 'Lăng Tự Đức mở cửa đến 17 giờ hôm nay.',
                     'Thông báo thử nghiệm', 'https://example.test/visit', 'lang-tu-duc')
-                generate = Mock(return_value=json.dumps({'answer_type': 'answered',
-                    'answer': 'Bạn có thể ưu tiên Bi Đình. Hôm nay mở đến 17 giờ. Bạn định đến lúc nào?'}))
+                def infer(**kwargs):
+                    if kwargs.get('research_grade'):
+                        return json.dumps({'coverage': 'sufficient', 'queries': [],
+                                           'resolved_question': '', 'subject_names': []})
+                    return json.dumps({'answer_type': 'answered',
+                        'answer': 'Bạn có thể ưu tiên Bi Đình. Hôm nay mở đến 17 giờ. Bạn định đến lúc nào?'})
+                generate = Mock(side_effect=infer)
                 with (patch('apps.backend.services.companion_chat.research_heritage',
                             AsyncMock(return_value=ResearchResult((web,), 'available'))) as companion_web,
                       patch('apps.backend.services.tour_chat.research_heritage',
@@ -145,7 +158,8 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                         repository, generate)
                 repository.search_evidence.assert_awaited_once()
                 self.assertEqual(companion_web.await_count + tour_web.await_count, 1)
-                generate.assert_called_once()
+                self.assertEqual(sum(not call.kwargs.get('research_grade')
+                                     for call in generate.call_args_list), 1)
 
     async def test_unavailable_web_does_not_skip_rag_or_publish_web_sources(self):
         for mode in ('companion', 'tour'):
@@ -188,6 +202,9 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                     return ResearchResult((web,), 'available')
 
                 def generate(**kwargs):
+                    if kwargs.get('research_grade'):
+                        return json.dumps({'coverage': 'sufficient' if 'WEB-ticket' in kwargs['context'] else 'partial',
+                                           'queries': [], 'resolved_question': '', 'subject_names': []})
                     events.append('answer')
                     if 'WEB-ticket' not in kwargs.get('context', ''):
                         return json.dumps({'answer_type': 'insufficient_evidence',
@@ -201,7 +218,8 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                     await self.answer(mode, ChatRequest(
                         message='Lăng Tự Đức có lịch sử thế nào và giá vé hôm nay bao nhiêu?',
                         active_area_id='lang-tu-duc'), repository, generate)
-                self.assertEqual(events, ['rag', 'answer', 'web', 'answer'])
+                self.assertEqual(events, ['rag', 'web', 'answer'] if mode == 'companion'
+                                 else ['rag', 'answer', 'web', 'answer'])
 
     async def test_narrow_scene_rag_widens_to_area_before_tavily(self):
         from apps.backend.api.public.chat.schemas import TourReplyContext
@@ -242,6 +260,9 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                     return ResearchResult(status='disabled')
 
                 def generate(**kwargs):
+                    if kwargs.get('research_grade'):
+                        return json.dumps({'coverage': 'sufficient' if '50.000' in kwargs['context'] else 'none',
+                                           'queries': [], 'resolved_question': '', 'subject_names': []})
                     events.append('answer')
                     if '50.000' not in kwargs.get('context', ''):
                         return json.dumps({
@@ -263,7 +284,8 @@ class ChatLatencyRoutingTests(unittest.IsolatedAsyncioTestCase):
                 with (patch('apps.backend.services.companion_chat.research_heritage', AsyncMock(side_effect=research)),
                       patch('apps.backend.services.tour_chat.research_heritage', AsyncMock(side_effect=research))):
                     result = await self.answer(mode, req, repository, generate, reply_context=reply_ctx)
-                self.assertEqual(events, ['rag_narrow', 'answer', 'rag_area', 'answer'])
+                self.assertEqual(events, ['rag_area', 'answer'] if mode == 'companion'
+                                 else ['rag_narrow', 'answer', 'rag_area', 'answer'])
                 self.assertEqual(result['answer_type'], 'answered')
                 self.assertEqual([s['passage_id'] for s in result['sources']], ['ticket-cung-an-dinh'])
 

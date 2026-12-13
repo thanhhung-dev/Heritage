@@ -50,14 +50,14 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lookup.call_args_list[0].args[0], [QUESTION])
         self.assertEqual(lookup.call_args_list[1].args[0], ['Lăng Tự Đức bảng giá vé tham quan'])
 
-    async def test_sufficient_first_source_skips_planning_and_second_search(self):
+    async def test_sufficient_first_source_only_needs_scope_and_source_grading(self):
         item = source('answer')
         generate = self.generate({'answer': 'sufficient'})
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((item,), 'available'))) as lookup:
             result = await self.research(generate)
         self.assertEqual(result.evidence, (item,))
         lookup.assert_awaited_once()
-        generate.assert_called_once()
+        self.assertEqual(generate.call_count, 2)
 
     async def test_partial_first_source_stops_without_second_round(self):
         item = source('partial', 'Lăng Tự Đức khởi công năm 1864.')
@@ -66,7 +66,7 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
             result = await self.research(generate)
         self.assertEqual(result.evidence, (item,))
         lookup.assert_awaited_once()
-        generate.assert_called_once()
+        self.assertEqual(generate.call_count, 2)
 
     async def test_equivalent_query_is_not_searched_twice(self):
         generate = self.generate({}, queries=(QUESTION.upper(),))
@@ -79,25 +79,25 @@ class BoundedResearchTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(status='unavailable'))) as lookup:
             result = await self.research(generate)
         lookup.assert_awaited_once()
-        generate.assert_not_called()
+        generate.assert_called_once()  # Scope is checked before the failed lookup.
         self.assertEqual(result.status, 'unavailable')
 
-    async def test_invalid_grading_does_not_trigger_another_paid_search(self):
+    async def test_invalid_scope_grading_does_not_trigger_a_paid_search(self):
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(
                 (source('a'),), 'available'))) as lookup:
             result = await self.research(Mock(return_value='invalid JSON'))
-        lookup.assert_awaited_once()
-        self.assertEqual(result.status, 'unavailable')
+        lookup.assert_not_awaited()
+        self.assertEqual(result.status, 'scope_unverified')
         self.assertEqual(result.evidence, ())
 
-    async def test_grading_timeout_retains_lookup_candidates(self):
+    async def test_scope_grading_timeout_stops_before_lookup(self):
         candidate = source('a')
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(
                 (candidate,), 'available'))) as lookup:
             result = await self.research(Mock(side_effect=TimeoutError))
-        lookup.assert_awaited_once()
-        self.assertEqual(result.status, 'available')
-        self.assertEqual(result.evidence, (candidate,))
+        lookup.assert_not_awaited()
+        self.assertEqual(result.status, 'scope_unverified')
+        self.assertEqual(result.evidence, ())
 
     async def test_two_empty_rounds_do_not_loop(self):
         with patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(status='not_found'))) as lookup:

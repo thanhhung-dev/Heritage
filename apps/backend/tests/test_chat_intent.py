@@ -2,6 +2,7 @@
 import unittest
 
 from apps.backend.services.chat_intent import (
+    has_visitor_info,
     is_visit_advice,
     is_visitor_ops,
 )
@@ -55,6 +56,10 @@ class VisitIntentTests(unittest.TestCase):
             'Ở đây mở mấy giờ?',
             'Mấy giờ thì đóng?',
             'Tôi nên mua vé ở đâu?',
+            'gia ve noi day',
+            'giá vé ở nơi đây',
+            'ở đây mở từ mấy h tới mấy h',
+            'o day dong cua luc may h?',
         ):
             with self.subTest(question=question):
                 self.assertTrue(is_visitor_ops(question))
@@ -69,6 +74,7 @@ class VisitIntentTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(is_visitor_ops(question))
                 self.assertFalse(is_visit_advice(question))
+                self.assertTrue(has_visitor_info(question))
 
 
 if __name__ == '__main__':

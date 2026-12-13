@@ -17,7 +17,8 @@ class ContextualSearchAssessmentTests(unittest.TestCase):
     def test_visitor_information_uses_area_even_with_selected_artifact(self):
         for question in ('Giá vé ở đây bao nhiêu tiền?', 'Ở đây mấy giờ mở cửa?',
                          'Gia ve o day bao nhieu?', 'Khu này mở cửa lúc nào?',
-                         'Ở đây mở cửa lúc nào?', 'Ở đây có bán vé tham quan nhà bia không?'):
+                         'Ở đây mở cửa lúc nào?', 'Ở đây có bán vé tham quan nhà bia không?',
+                         'ở đây mở từ mấy h tới mấy h'):
             with self.subTest(question=question):
                 query = self.assessment(question, area_title='Lăng Tự Đức',
                                         scene_title='Bi Đình', artifact_title='Bia Khiêm Cung Ký')
@@ -99,9 +100,10 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
                                            artifact_title='Bia Khiêm Cung Ký')
         source = web.WebEvidence('WEB-ticket', 'Thông tin vé tham quan Lăng Tự Đức.',
             'Vé tham quan', 'https://vi.wikipedia.org/wiki/Lang_Tu_Duc', 'lang-tu-duc')
-        generate = Mock(return_value=json.dumps({
-            'grades': [{'source_id': source.id, 'coverage': 'sufficient'}],
-        }))
+        generate = Mock(side_effect=lambda **kw: json.dumps(
+            {'grades': [{'source_id': source.id, 'coverage': 'sufficient'}]}
+            if kw.get('web_grade_schema') else
+            {'coverage': 'none', 'queries': [], 'resolved_question': question, 'subject_names': []}))
         with patch.object(web, '_lookup', AsyncMock(
                 return_value=web.ResearchResult((source,), 'available'))) as lookup:
             result = await web.research_heritage(question, 'Lăng Tự Đức', (),
@@ -129,7 +131,8 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
             'subject_names': ['Bi Đình', 'Khiêm Cung Ký'],
             'resolved_question': 'Văn bia ở Bi Đình Lăng Tự Đức ghi gì?',
         }, context='')
-        generate.assert_called_once()
+        self.assertEqual(generate.call_count, 2)  # Initial assessment and a plan after the empty lookup.
+        lookup.assert_awaited_once()
         self.assertEqual(lookup.call_args.args[0], ['Bi Đình Lăng Tự Đức nội dung văn bia'])
 
     async def test_no_retrieval_never_searches_even_when_forced(self):
@@ -221,7 +224,8 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
                     return_value=web.ResearchResult((wrong,), 'available'))):
                 result = await web.research_heritage('Tự Đức có mấy người con?', 'Lăng Tự Đức', (),
                     area_id='lang-tu-duc', context='', focus='', generate=lambda **kw: json.dumps(
-                        {'grades': [{'source_id': wrong.id, 'coverage': coverage}]}),
+                        {'grades': [{'source_id': wrong.id, 'coverage': coverage}]}
+                        if kw.get('web_grade_schema') else {'coverage': 'none', 'queries': []}),
                     generation_details=self.details,
                     assessment=web.EvidenceAssessment('none', ('Tự Đức con cái',),
                         'Tự Đức có mấy người con?', ('Tự Đức',)))
@@ -234,7 +238,8 @@ class QuestionScopeTests(unittest.IsolatedAsyncioTestCase):
                 return_value=web.ResearchResult((source,), 'available'))):
             result = await web.research_heritage('Tự Đức có con không?', 'Lăng Tự Đức', (),
                 area_id='lang-tu-duc', context='', focus='', generate=lambda **kw: json.dumps(
-                    {'grades': [{'source_id': source.id, 'coverage': 'sufficient'}]}),
+                    {'grades': [{'source_id': source.id, 'coverage': 'sufficient'}]}
+                    if kw.get('web_grade_schema') else {'coverage': 'none', 'queries': []}),
                 generation_details=self.details, assessment=web.EvidenceAssessment('none'))
         self.assertEqual(result.evidence, (source,))
 

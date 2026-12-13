@@ -1,0 +1,211 @@
+name: heritage-ec2
+
+x-backend: &backend
+  image: heritage-backend:ec2
+  build:
+    context: ../..
+    dockerfile: apps/backend/Dockerfile
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-heritage}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-heritage}
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    OPENSEARCH_URL: http://opensearch:9200
+    INFERENCE_BACKEND: llama_server
+    LLAMA_SERVER_URL: http://llm:8080
+    JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
+    EMBEDDING_DEVICE: cpu
+    PASSAGE_RERANK_DEVICE: cpu
+    PASSAGE_RERANK_CACHE_DIR: /opt/models/reranker
+  volumes:
+    - reranker_cache:/opt/models/reranker
+    - hf_cache:/root/.cache/huggingface
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_started
+      backend:
+        condition: service_healthy
+
+  frontend:
+    image: heritage-frontend:ec2
+    build:
+      context: ../../apps/frontend
+      dockerfile: ../../deploy/ec2/frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${DOMAIN:?Set DOMAIN}/api
+        NEXT_PUBLIC_APP_URL: https://${DOMAIN:?Set DOMAIN}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: https://${DOMAIN}/api
+      APP_URL: https://${DOMAIN}
+      INTERNAL_APP_URL: http://frontend:3000
+      R2_ENDPOINT_URL: ${R2_ENDPOINT_URL:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_KNOWLEDGE_BUCKET: ${R2_KNOWLEDGE_BUCKET:-}
+      R2_HERITAGE_BUCKET: ${R2_HERITAGE_BUCKET:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 600s
+
+  context-worker:
+    <<: *backend
+    restart: unless-stopped
+    command: [python, -m, apps.backend.workers.context]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  reranker-prepare:
+    <<: *backend
+    profiles: [setup]
+    command: [python, -m, apps.backend.integrations.providers.reranker, prepare]
+
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-heritage}
+      POSTGRES_DB: ${POSTGRES_DB:-heritage}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - 'umask 077; printf "requirepass %s\nmaxmemory 128mb\nmaxmemory-policy volatile-lru\nappendonly yes\n" "$$REDIS_PASSWORD" > /tmp/redis.conf; exec redis-server /tmp/redis.conf'
+    volumes:
+      - redis_data:/data
+    mem_limit: 160m
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  opensearch:
+    image: opensearchproject/opensearch:3.3.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+    mem_limit: 2g
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    restart: unless-stopped
+    command:
+      - --model
+      - /models/${MODEL_FILE:?Set MODEL_FILE}
+      - --lora
+      - /models/${LORA_FILE:?Set LORA_FILE}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "4096"
+      - --n-gpu-layers
+      - "99"
+      - --cache-type-k
+      - q8_0
+      - --cache-type-v
+      - q8_0
+      - --flash-attn
+      - "on"
+      - -np
+      - "1"
+      - --slot-prompt-similarity
+      - "0.5"
+    volumes:
+      - type: bind
+        source: ${MODEL_DIR:-/data/models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 300s
+
+volumes:
+  postgres_data:
+  redis_data:
+  opensearch_data:
+  reranker_cache:
+  hf_cache:
+  caddy_data:
+  caddy_config:

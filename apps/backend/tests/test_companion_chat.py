@@ -37,8 +37,7 @@ class CompanionWebContextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('Lăng Tự Đức', assessment.queries[0])
                 self.assertNotIn('Bia Khiêm Cung Ký', assessment.queries[0])
                 self.assertEqual(assessment.resolved_question, assessment.queries[0])
-                generate.assert_called_once()
-                self.assertEqual(generate.call_args.kwargs['retrieval_status'], 'knowledge_fallback')
+                generate.assert_not_called()
                 self.assertEqual(result['answer_type'], 'insufficient_evidence')
 
     async def test_client_scene_hint_is_not_used_as_verified_web_context(self):
@@ -150,7 +149,9 @@ class CompanionServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['active_area_id'], 'lang-tu-duc')
         self.assertEqual(result['reply_context']['scene_id'], 100)
         self.assertIsNone(result['reply_context']['story_id'])
-        self.assertEqual(stages, ['synthesizing'])
+        self.assertEqual(stages, [])
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        generate.assert_called_once()  # Resolve the subject; never generate unsupported facts.
 
     async def test_provider_and_invalid_output_errors_are_not_factual_abstentions(self):
         for output, truncated in [('not JSON', False),
@@ -461,8 +462,8 @@ class CompanionFollowUpTests(unittest.IsolatedAsyncioTestCase):
                 lambda **kwargs: json.dumps({'answer_type': 'answered', 'answer': self.answer,
                     'source_ids': ['invented'], 'follow_up_questions': [self.question]}),
                 self.details, reply_context=self.snapshot, repository=self.repository)
-        self.assertEqual(result['answer_type'], 'conversation')
-        self.assertEqual(result['resolution_status'], 'unverified')
+        self.assertEqual(result['answer_type'], 'insufficient_evidence')
+        self.assertEqual(result['resolution_status'], 'not_found')
         self.assertEqual(result['follow_up_questions'], [])
         self.assertEqual(result['sources'], [])
 

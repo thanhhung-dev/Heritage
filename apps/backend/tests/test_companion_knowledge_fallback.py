@@ -72,7 +72,7 @@ class CompanionKnowledgeFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer_type'], 'conversation')
         self.assertEqual(result['resolution_status'], 'unverified')
 
-    async def test_ticket_question_keeps_verified_area_and_uses_contextual_uncertainty(self):
+    async def test_ticket_question_keeps_verified_area_without_model_memory_fallback(self):
         snapshot = TourReplyContext(scene_id=1, scene_key='s0', scene_title='Bi Đình', mode='standard')
         text = 'Bạn muốn hỏi vé vào riêng Lăng Tự Đức hay vé kết hợp nhiều điểm?'
         generate = Mock(return_value=output(text, 'insufficient_evidence'))
@@ -81,9 +81,10 @@ class CompanionKnowledgeFallbackTests(unittest.IsolatedAsyncioTestCase):
             result = await answer_as_companion(ChatRequest(message='Giá vé ở đây bao nhiêu?',
                 active_area_id='lang-tu-duc'), generate, self.details,
                 repository=self.repository, reply_context=snapshot)
-        generate.assert_called_once()
-        self.assertIn('Lăng Tự Đức', generate.call_args.kwargs['viewing_context'])
-        self.assertEqual(result['answer'], text)
+        generate.assert_not_called()
+        self.assertEqual(result['active_area_id'], 'lang-tu-duc')
+        self.assertEqual(result['reply_context']['scene_id'], snapshot.scene_id)
+        self.assertNotEqual(result['answer'], text)
         self.assertEqual(result['sources'], [])
         self.assertEqual(result['answer_type'], 'insufficient_evidence')
 

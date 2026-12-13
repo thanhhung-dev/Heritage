@@ -9,6 +9,7 @@ _VISITOR_INFO = re.compile(
     r"\b(?:gia ve|ve tham quan|phi tham quan|gio mo cua|gio dong cua|"
     r"mo cua|dong cua|mo (?:luc )?may gio|may gio (?:thi )?mo|"
     r"dong (?:luc )?may gio|may gio (?:thi )?dong|"
+    r"(?:mo|dong)(?: (?:cua|tu|den|luc|toi|vao)){0,3} may (?:gio|h)|"
     r"gui xe|bai do xe|mua ve|quy dinh tham quan)\b"
 )
 _HERITAGE_QUESTION = re.compile(
@@ -24,10 +25,15 @@ _ADVICE = re.compile(
 )
 
 
+def has_visitor_info(question: str) -> bool:
+    """Include mixed questions so visitor facts cannot hide behind a history clause."""
+    return bool(_VISITOR_INFO.search(normalized(question)))
+
+
 def is_visitor_ops(question: str) -> bool:
     """Pure visitor information can abstain when no source is available."""
     norm = normalized(question)
-    return bool(_VISITOR_INFO.search(norm)) and not _HERITAGE_QUESTION.search(norm)
+    return has_visitor_info(question) and not _HERITAGE_QUESTION.search(norm)
 
 
 def is_visit_advice(question: str) -> bool:
