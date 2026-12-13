@@ -1,10 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { HeritageTourContext } from "@/context/heritage-tour";
 import type { HeritageInteractiveHighlight } from "@/types/heritage";
-import styles from "../styles.module.css";
+import styles from "@/features/tour/styles.module.css";
 
 const ICONS = "https://tapestry-storage-a0fkf0afgte8hndt.z01.azurefd.net/ui-elements/icons";
 const safeUrl = (url?: string | null) => url && /^(https?:\/\/|\/(?!\/))/i.test(url) ? url : null;
@@ -27,16 +27,20 @@ const NUDGE_INTERVAL_MS = 10_000;
  *   │  └─ nhóm nút Read More / Read Less
  *   └─ orbTracker              ← ghim tuyệt đối ở đáy panel, ngoài vùng cuộn
  */
-export default function HighlightPanel({ highlight, highlights = [], muted = false, onClose, showCloseButton = false }: {
+export default function HighlightPanel({ highlight, highlights = [], muted = false, onClose, showCloseButton = false, sourceUrl, modelPreview, variant = "tour" }: {
   highlight: HeritageInteractiveHighlight | null;
   highlights?: HeritageInteractiveHighlight[];
   muted?: boolean;
   onClose: () => void;
   showCloseButton?: boolean;
+  sourceUrl?: string;
+  modelPreview?: ReactNode;
+  /** Flow layout inside the Metaverse inspection dialog; tour defaults stay unchanged. */
+  variant?: "tour" | "artifact";
 }) {
   const tour = useContext(HeritageTourContext);
-  const chatOpen = tour?.chatOpen ?? false;
-  const setChatOpen = tour?.setChatOpen;
+  const chatOpen = variant === "tour" && (tour?.chatOpen ?? false);
+  const setChatOpen = variant === "tour" ? tour?.setChatOpen : undefined;
   const closeRef = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -126,6 +130,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   const mediaUrl = safeUrl(highlight.media_url);
   const audioUrl = safeUrl(highlight.audio_url);
   const captionsUrl = safeUrl(highlight.captions_url);
+  const source = safeUrl(sourceUrl);
   const mediaFailed = mediaUrl !== null && mediaUrl === failedMediaUrl;
   // API cũ chỉ trả media_url: nhận ảnh theo pathname, không xét query/fragment.
   const mediaType = highlight.media_type ?? (
@@ -139,7 +144,7 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
   const showVideo = !!mediaUrl && !mediaFailed && mediaType === "video";
   const showAudio = !!audioUrl && failedAudioUrl !== audioUrl;
   return (
-    <aside id="hotspot-popup" className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${isCollapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
+    <aside id="hotspot-popup" className={`${styles.hotspotPopup} ${styles.playpenInfoParent} ${variant === "artifact" ? styles.artifactPanel : ""} ${isCollapsed ? `${styles.collapsed}${nudge ? ` ${styles.nudge}` : ""}` : ""}`}
       data-collapsed={isCollapsed} aria-labelledby="hotspot-popup-title"
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
       <button id="playpenInfoCollapse" className={styles.infoCollapse} type="button"
@@ -149,17 +154,21 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
           if (isCollapsed) setChatOpen?.(false);
           setCollapsed(!isCollapsed);
         }}>
-        <Image className={`${styles.infoCollapseIcon} ${styles.collapseIn}`} src={`${ICONS}/icon_collapse_in.svg`} alt="" width={40} height={40} unoptimized />
-        <Image className={`${styles.infoCollapseIcon} ${styles.collapseOut}`} src={`${ICONS}/icon_collapse_out.svg`} alt="" width={40} height={40} unoptimized />
+        {variant === "artifact" ? <span aria-hidden="true">{isCollapsed ? "＋" : "−"}</span> : <>
+          <Image className={`${styles.infoCollapseIcon} ${styles.collapseIn}`} src={`${ICONS}/icon_collapse_in.svg`} alt="" width={40} height={40} unoptimized />
+          <Image className={`${styles.infoCollapseIcon} ${styles.collapseOut}`} src={`${ICONS}/icon_collapse_out.svg`} alt="" width={40} height={40} unoptimized />
+        </>}
       </button>
       {showCloseButton && (
-        <button ref={closeRef} type="button" className={styles.hotspotPopupClose} hidden={isCollapsed}
+        <button ref={closeRef} type="button" className={styles.hotspotPopupClose} hidden={isCollapsed && variant !== "artifact"}
           aria-label="Đóng thông tin hiện vật" onClick={close}>
-          <Image src={`${ICONS}/icon_close.svg`} alt="" width={18} height={18} unoptimized />
+          {variant === "artifact" ? <span aria-hidden="true">×</span> : <Image src={`${ICONS}/icon_close.svg`} alt="" width={18} height={18} unoptimized />}
         </button>
       )}
       <h2 id="hotspot-popup-title" className={styles["playpenInfo-Title"]} hidden={isCollapsed}>{title}</h2>
+      {variant === "artifact" && !isCollapsed && <div className={styles.artifactDivider} aria-hidden="true"><span>◆ ◈ ◆</span></div>}
       <div id="playpenInfoInner" className={styles.infoInner} hidden={isCollapsed}>
+        {modelPreview}
         {mediaUrl && !mediaFailed && mediaType === "image" && (
           <div id="playpenInfo-ImgGroup" className={styles.infoImgGroup}>
             <button className={styles.infoImageButton} type="button" aria-label="Expand image" onClick={() => setExpandedImage(true)}>
@@ -197,13 +206,14 @@ export default function HighlightPanel({ highlight, highlights = [], muted = fal
         <div id="playpenInfo-DescGroup" className={styles.infoDescGroup}>
           <p ref={descriptionRef} id="hotspot-popup-text" className={`${styles["playpenInfo-Desc"]} ${readMore ? styles.infoDescExpanded : ""}`}>{highlight.popup_text}</p>
           {highlight.media_credit && <div id="playpenInfo-credit" className={styles.infoCredit}>{highlight.media_credit}</div>}
+          {source && <div className={styles.infoCredit}><a href={source} target="_blank" rel="noreferrer">Nguồn thông tin hiện vật</a></div>}
         </div>
         {(canReadMore || readMore) && (
           <div id="playpenInfo-DescButtonGroup" className={styles.infoDescButtons}>
             <button type="button" className={`${styles.infoReadMore} ${readMore ? styles.infoButtonHidden : ""}`}
-              aria-expanded={readMore} aria-controls="hotspot-popup-text" onClick={() => setReadMore(true)}>Read More</button>
+              aria-expanded={readMore} aria-controls="hotspot-popup-text" onClick={() => setReadMore(true)}>{variant === "artifact" ? "Xem thêm" : "Read More"}</button>
             <button type="button" className={`${styles.infoReadMore} ${styles.infoReadLess} ${readMore ? "" : styles.infoButtonHidden}`}
-              aria-expanded={readMore} aria-controls="hotspot-popup-text" onClick={() => setReadMore(false)}>Read Less</button>
+              aria-expanded={readMore} aria-controls="hotspot-popup-text" onClick={() => setReadMore(false)}>{variant === "artifact" ? "Thu gọn" : "Read Less"}</button>
           </div>
         )}
       </div>

@@ -3,6 +3,7 @@ import { clone } from "three/addons/utils/SkeletonUtils.js";
 import type { HeritageSceneHighlight } from "@/types/heritage";
 import { toVector3 } from "./camera-controller";
 import type { ModelLoader } from "./model-loader";
+import { createBoatRace, RACE_TYPE, raceModelUrl } from "./han-river-boat-race";
 
 export type TimedSceneHighlight = HeritageSceneHighlight & { startSeconds: number; endSeconds: number | null };
 
@@ -12,9 +13,16 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
   let revision = 0;
   const cameraPosition = new THREE.Vector3();
   const modelPosition = new THREE.Vector3();
-  let entries: { model: THREE.Object3D; item: TimedSceneHighlight; rotationY: number; billboard: boolean; mixer: THREE.AnimationMixer | null; time: number }[] = [];
+  let entries: {
+    model: THREE.Object3D; item: TimedSceneHighlight; rotationY: number; billboard: boolean;
+    mixer: THREE.AnimationMixer | null; race: ReturnType<typeof createBoatRace> | null; time: number;
+  }[] = [];
   function clear() {
-    entries.forEach(({ mixer, model }) => { mixer?.stopAllAction(); mixer?.uncacheRoot(model); });
+    entries.forEach(({ mixer, model, race }) => {
+      race?.dispose();
+      mixer?.stopAllAction();
+      mixer?.uncacheRoot(model);
+    });
     group.clear();
     entries = [];
   }
@@ -24,9 +32,11 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
       clear();
       invalidate();
       await Promise.all(items.map(async (item) => {
-        const gltf = await loader.load(item.model_url);
+        const isRace = item.animation_type === RACE_TYPE;
+        const gltf = await loader.load(isRace ? raceModelUrl(item.model_url) : item.model_url);
         if (current !== revision) return;
-        const model = clone(gltf.scene);
+        const race = isRace ? createBoatRace(gltf.scene, gltf.animations) : null;
+        const model = race?.model ?? clone(gltf.scene);
         const position = toVector3(item.position);
         const rotation = toVector3(item.rotation);
         const scale = toVector3(item.scale);
@@ -39,7 +49,7 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
         gltf.animations?.forEach((clip) => mixer?.clipAction(clip).setLoop(THREE.LoopRepeat, Infinity).play());
         let billboard = false;
         model.traverse((object) => { billboard ||= object.userData.billboard === "cylindrical"; });
-        entries.push({ model, item, rotationY: model.rotation.y, billboard, mixer, time: -1 });
+        entries.push({ model, item, rotationY: model.rotation.y, billboard, mixer, race, time: -1 });
         invalidate();
       }));
     },
@@ -47,7 +57,7 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
       let changed = false;
       camera?.getWorldPosition(cameraPosition);
       for (const entry of entries) {
-        const { model, item, rotationY, billboard, mixer } = entry;
+        const { model, item, rotationY, billboard, mixer, race } = entry;
         const visible = seconds >= item.startSeconds && (item.endSeconds === null || seconds < item.endSeconds);
         const time = Math.max(0, seconds - item.startSeconds);
         let rotation = rotationY + (item.animation_type === "rotate" ? Math.max(0, seconds - item.startSeconds) : 0);
@@ -58,11 +68,15 @@ export function createSceneHighlights(scene: THREE.Scene, loader: ModelLoader, i
           const dz = cameraPosition.z - modelPosition.z;
           rotation = dx * dx + dz * dz > 1e-12 ? Math.atan2(dx, dz) : model.rotation.y;
         }
-        changed ||= model.visible !== visible || (visible && (model.rotation.y !== rotation || (mixer !== null && entry.time !== time)));
+        const animate = visible && entry.time !== time && (mixer !== null || race !== null);
+        changed ||= model.visible !== visible || animate || (visible && model.rotation.y !== rotation);
         model.visible = visible;
         model.rotation.y = rotation;
-        mixer?.setTime(time);
-        entry.time = time;
+        if (animate) {
+          race?.update(time);
+          mixer?.setTime(time);
+          entry.time = time;
+        }
       }
       return changed;
     },

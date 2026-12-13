@@ -1,5 +1,8 @@
 # Demo load test staging bằng Locust
 
+Kịch bản tăng tải **10 đến 1.000 người đồng thời**, tự dừng và ghi log ngưỡng lỗi:
+xem [hướng dẫn stress test](stress.md). Demo 1/3/5 bên dưới vẫn giữ nguyên.
+
 Kịch bản [`staging.py`](staging.py) chỉ gọi **GET** `/api/heritages` rồi
 `/api/heritages/{slug}/tour`. Mỗi người dùng ảo nghỉ 2–5 giây giữa hai request,
 và 10–30 giây giữa hai lượt tham quan. Chọn **một** `LOADTEST_DAY` cho mỗi lần

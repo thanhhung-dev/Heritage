@@ -19,6 +19,14 @@ test("scene without its own GLB stays on the tour default world", () => {
   assert.equal(resolveWorldUrl({ models: [] }, "/ext.glb"), "/ext.glb");
 });
 
+test("Han River Bridge S4 uses the GLB attached to its database scene record", () => {
+  const scene = {
+    slug: "s4",
+    models: [model({ file_url: "https://assets.example/cau-song-han.glb" })],
+  };
+  assert.equal(resolveWorldUrl(scene, "/tour-default.glb"), "https://assets.example/cau-song-han.glb");
+});
+
 test("interior scene picks its own GLB and ignores splat plus higher LOD", () => {
   const url = resolveWorldUrl({
     models: [

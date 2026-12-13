@@ -773,9 +773,19 @@
   max-width: 100%;
   min-height: 36px;
   padding: 8px 12px;
-  border: 1px solid var(--tl-15);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 14px;
-  background: var(--accent-glow);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(240, 232, 221, 0.08) 55%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
   color: var(--text-strong, #fff);
   font-weight: 500;
   text-align: left;
@@ -783,12 +793,18 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.inlineFollowUpLink {
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
 }
 
 .inlineFollowUpLink:hover:not(:disabled) {
-  color: #ffad42;
-  border-color: var(--accent);
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.35),
+    inset 0 0 8px rgba(255, 255, 255, 0.15);
 }
 
 .inlineFollowUpLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
