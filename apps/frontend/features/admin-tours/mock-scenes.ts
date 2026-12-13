@@ -1,4 +1,4 @@
-export type Material = { id: string; name: string; type: 'image' | 'video'; url: string };
+export type Material = { id: string; name: string; type: 'image' | 'video'; url: string; serverMediaId?: number; file?: File };
 export type Scene = { id: string; title: string; slug: string; description: string; duration: number; model: 'exterior' | 'interior'; ambient: 'main' | 'alternate'; pinned: boolean; questions: string[]; materials: Material[] };
 export const MOCK_TOURS = [{ id: 'hue', title: 'Hue Imperial City' }, { id: 'hoi-an', title: 'Hoi An Ancient Town' }, { id: 'new-tour', title: 'New heritage tour' }];
 export const INITIAL_SCENES: Scene[] = ['Heritage overview', 'Ngo Mon Gate', 'Western Archway', 'Five Phoenix Pavilion', 'Architectural Highlights'].map((title, index) => ({

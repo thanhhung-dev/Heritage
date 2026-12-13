@@ -5,7 +5,7 @@ export type Asset = { name: string; size: number; status: 'ready' | 'uploading' 
 export type Heritage = {
   id: string; title: string; slug: string; tagline: string; headline: string; description: string;
   region: string; lat: number | null; lng: number | null; zoom: number; languages: string[];
-  status: 'Draft' | 'Pending Review' | 'Published'; launchDate: string; updated: string;
+  status: 'Draft' | 'Pending Review' | 'Published'; launchDate: string; updated: string; sceneCount?: number;
   assets: Partial<Record<AssetKey, Asset>>; scenes: Scene[];
 };
 export const ASSET_SLOTS: { key: AssetKey; label: string; technical: string; kind: 'image' | 'video' | 'audio' | 'model'; extensions: string[]; maxMB: number; required?: boolean }[] = [
