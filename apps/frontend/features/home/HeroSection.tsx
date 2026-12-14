@@ -75,7 +75,7 @@ const LOCAL_FALLBACK_IMAGE = "/images/cung-an-dinh.jpg";
 export const FEATURED_HERO_SLUGS = [
   ["lang-tu-duc", "tu-duc-tomb"],
   ["cung-an-dinh", "an-dinh-palace"],
-  ["ngu-hanh-son", "marble-mountains"],
+  ["cau-song-han", "han-river-bridge"],
 ] as const;
 
 export function getCardImageUrl(item?: TriptychCardData): string {
