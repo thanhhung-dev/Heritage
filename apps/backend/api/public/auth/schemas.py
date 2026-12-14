@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from apps.backend.common.schemas.auth import UserResponse
+from apps.backend.schemas.common.auth import UserResponse
 
 
 class RegisterRequest(BaseModel):

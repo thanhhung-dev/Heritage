@@ -2,9 +2,9 @@ import asyncio
 import unittest
 from sqlalchemy import Integer, MetaData
 from apps.backend.api.admin import audio
-from apps.backend.models.voice import Voice
-from apps.backend.models.heritage_voice import HeritageVoice
-from apps.backend.models.voice_clip import VoiceClip
+from apps.backend.data.models.voice import Voice
+from apps.backend.data.models.heritage_voice import HeritageVoice
+from apps.backend.data.models.voice_clip import VoiceClip
 from apps.backend.tests import test_admin_heritages as fixtures
 
 class AudioTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class AudioTests(unittest.TestCase):
         async def tables():
             metadata = MetaData()
             for name in ('heritage', 'scene'):
-                from apps.backend.db.base import Base
+                from apps.backend.data.db.base import Base
                 Base.metadata.tables[name].to_metadata(metadata)
             for model in (Voice, HeritageVoice, VoiceClip):
                 table = model.__table__.to_metadata(metadata)
@@ -47,6 +47,19 @@ class AudioTests(unittest.TestCase):
         deleted = self.client.put(self.url+'/audio',headers=self.admin,json={'expected_signature':saved.json()['signature'],'tracks':[]})
         self.assertEqual(deleted.status_code,200,deleted.text)
         self.assertEqual(deleted.json()['tracks'],[])
+
+    def test_vtt_is_stored_without_object_storage(self):
+        narrator = self.client.post(self.url+'/narrators', headers=self.admin, json={'name':'Narrator'})
+        state = self.client.get(self.url+'/audio', headers=self.admin).json()
+        vtt = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nDi sản\n'
+        saved = self.client.put(self.url+'/audio', headers=self.admin, json={
+            'expected_signature': state['signature'],
+            'tracks': [{'voice_id': narrator.json()['id'], 'vtt_content': vtt}],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIn('Di sản', saved.json()['tracks'][0]['captions_vtt'])
+        reloaded = self.client.get(self.url+'/audio', headers=self.admin).json()
+        self.assertIn('Di sản', reloaded['tracks'][0]['captions_vtt'])
 
     def test_audio_requires_admin_and_valid_scene(self):
         self.assertIn(self.client.get(self.url+'/audio').status_code,(401,403))

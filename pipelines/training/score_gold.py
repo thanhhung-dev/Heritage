@@ -7,7 +7,7 @@
   4. Style Score: đánh giá tay 1-5 cho văn phong kể chuyện
 
 Các nguyên tắc để số đo có nghĩa:
-- Prompt lấy từ apps/backend/core/prompt.py và đi qua chat template của tokenizer.
+- Prompt lấy từ apps/backend/ai/answering/grounded_prompt.py và đi qua chat template của tokenizer.
 - Load model MỘT lần bằng Transformers + PEFT, đúng adapter do trainer sinh ra.
 - NER dùng micro-F1 (gộp tp/fp/fn) thay vì trung bình F1 từng mẫu. Bản cũ tính
   1.0 cho mẫu mà cả pred và gold đều rỗng, nên loại entity nào hiếm trong corpus
@@ -47,8 +47,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from apps.backend.core.corpus import load_docs  # noqa: E402
-from apps.backend.core.prompt import NER_QUESTION, NER_TYPES, SYSTEM, chat_messages  # noqa: E402
+from apps.backend.ai.ingestion.wiki_corpus import load_docs  # noqa: E402
+from apps.backend.ai.answering.grounded_prompt import NER_QUESTION, NER_TYPES, SYSTEM, chat_messages  # noqa: E402
 from pipelines.training.train_hf import load_config  # noqa: E402
 
 TRAIN_CONFIG = ROOT / "training" / "lora_config.yaml"
@@ -368,7 +368,7 @@ def main() -> int:
             "git": _git_metadata(),
             "gold": {"path": _display_path(args.gold), **file_identity(args.gold)},
             "prompt": {
-                "path": "apps/backend/core/prompt.py",
+                "path": "apps/backend/ai/answering/grounded_prompt.py",
                 **file_identity(ROOT / "backend" / "core" / "prompt.py"),
                 "system_sha256": hashlib.sha256(SYSTEM.encode("utf-8")).hexdigest(),
             },

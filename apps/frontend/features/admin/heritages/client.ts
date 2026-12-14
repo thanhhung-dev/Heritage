@@ -42,6 +42,7 @@ export const heritageAdminClient = {
     if (!captionsUrl || !captionsUrl.startsWith('http')) return null;
     try {
       const response = await fetch(captionsUrl, { cache: 'no-store', signal });
+      if (response.status === 404) return '';
       if (!response.ok) return null;
       return await response.text();
     } catch {

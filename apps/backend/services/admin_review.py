@@ -2,9 +2,9 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from apps.backend.models.admin import AdminAccount
-from apps.backend.models.admin_review import DocumentReview
-from apps.backend.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.admin import AdminAccount
+from apps.backend.data.models.admin_review import DocumentReview
+from apps.backend.data.models.knowledge import KnowledgeDocument
 from apps.backend.schemas.admin_review import ReviewOut, ReviewPage
 from apps.backend.services.admin_audit import record_event
 from apps.backend.services.admin_common import require_tables

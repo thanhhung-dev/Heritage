@@ -1,6 +1,6 @@
 import unittest
 
-from apps.backend.core.prompt import SYSTEM, chat_messages
+from apps.backend.ai.answering.grounded_prompt import SYSTEM, chat_messages
 
 
 class OverviewPromptTests(unittest.TestCase):

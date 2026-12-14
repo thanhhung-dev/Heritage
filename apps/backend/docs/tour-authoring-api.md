@@ -123,6 +123,43 @@ Chưa có snapshot nháp độc lập với bản xuất bản. Sửa scene/Stud
 có hiệu lực ngay trong API public; muốn biên tập kín, chuyển di sản về draft trước.
 Không đổi retrieval, AI pipeline, database production hay cấu hình triển khai.
 
+## Model xuất hiện theo lời thuyết minh
+
+`scene_highlight` lưu `start_seconds` (số giây hữu hạn, ≥ 0, mặc định 0) và
+`end_seconds` (null hoặc số giây hữu hạn lớn hơn `start_seconds`). API content
+trả hai trường này trong `scene.highlights`; OpenAPI được sinh từ `SceneHighlightOut`.
+`GET /api/heritages/{slug}/tour` ánh xạ sang `playback[sceneKey].timedHighlights`
+với tên `startSeconds` / `endSeconds` mà frontend đang dùng, không đổi contract player.
+Model hiển thị khi `startSeconds ≤ thời gian narration < endSeconds`; null nghĩa là
+không có mốc ẩn, model được dọn khi chuyển scene. Tua lùi áp dụng lại cùng khoảng thời gian.
+Các highlight cũ giữ mặc định 0/null, nên vẫn xuất hiện ngay từ đầu scene.
+
+Triển khai cần duyệt môi trường database trước, theo thứ tự:
+
+1. Áp dụng Alembic revision `20261212_scene_highlight_timing` trên đúng database,
+   trước khi chạy backend mới. ORM mới yêu cầu hai cột timing; không có fallback
+   tự tạo schema khi khởi động.
+2. Áp dụng riêng file nội dung `apps/backend/data/db/seed_cung_an_dinh_visitors.sql`
+   nếu muốn gắn ba nhân vật đã upload R2 vào Cung An Định s5. Migration cấu trúc
+   không tự thêm ba nhân vật này.
+3. Chạy backend mới và frontend; mở `/content/cung-an-dinh/s5` không cần query preview.
+
+File seed tìm scene theo slug `cung-an-dinh` và `sequence=4` (route s5), không dùng ID
+cố định. Thiếu scene hoặc có nhiều kết quả sẽ hủy giao dịch. File thêm những URL còn
+thiếu, không ghi đè vị trí/timing đã chỉnh cho URL hiện có và không xóa highlight khác;
+khóa scene trong giao dịch để tránh hai lần chạy file cùng thêm trùng.
+Các model dùng nguyên vị trí/hướng xoay/tỷ lệ của preview đã duyệt:
+
+| File trên R2, thư mục `storage/hue/cung-an-dinh/models/visitors/` | Bắt đầu | Kết thúc |
+| --- | --- | --- |
+| `photographer.glb` | 3 giây | null |
+| `pose-v.glb` | 4 giây | null |
+| `pose-casual.glb` | 5 giây | null |
+
+Chưa có CRUD timing trong Admin Studio ở phạm vi này. Việc sửa dữ liệu vẫn cần
+quy trình database được phê duyệt; không thêm seed vào startup hay vào deploy hook.
+Downgrade migration sẽ xóa timing đã biên tập, cần sao lưu trước nếu rollback.
+
 ## Kiểm thử
 
 Chạy targeted tests bằng môi trường Python đã có dependencies backend:

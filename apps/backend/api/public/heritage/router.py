@@ -16,8 +16,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.common.storage.assets import AssetUrlPolicy, asset_policy
-from apps.backend.common.db.base import AsyncSessionLocal
+from apps.backend.integrations.common.storage.assets import AssetUrlPolicy, asset_policy
+from apps.backend.data.common.db.base import AsyncSessionLocal
 from apps.backend.api.public.heritage.schemas import (
     CameraOut,
     ErrorDetail,

@@ -1,7 +1,7 @@
 """Transactional audit writes and bounded event queries without credential capture."""
 from urllib.parse import urlsplit, urlunsplit
 from sqlalchemy import or_, select
-from apps.backend.models.admin_audit import AdminAuditEvent
+from apps.backend.data.models.admin_audit import AdminAuditEvent
 from apps.backend.schemas.admin_audit import AuditEventOut, AuditPage
 from apps.backend.services.admin_common import require_tables
 

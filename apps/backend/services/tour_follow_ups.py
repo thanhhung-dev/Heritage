@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from apps.backend.core.llm import llama_abort_scope
+from apps.backend.integrations.llm import llama_abort_scope
 from apps.backend.services.evidence_context import compact_follow_up_sources
 from apps.backend.services.tour_scope import (
     TourArea, allowed_tour_output, normalized, referenced_areas,
@@ -84,7 +84,7 @@ async def propose_follow_ups(
     dialogue: list[dict[str, str]], recent_suggestions: Sequence[str],
     evidence: Sequence[Evidence], generate: Callable[..., str],
     generation_details: Callable[[], Details], timeout: float,
-    max_tokens: int = 896, max_questions: int = 2,
+    max_tokens: int = 896, max_questions: int = 2, opening: bool = False,
 ) -> list[str]:
     """Rank new, supported directions; planner failure never replaces the answer."""
     started = asyncio.get_running_loop().time()
@@ -94,10 +94,13 @@ async def propose_follow_ups(
         return []
     log.info("tour_follow_up_started area_id=%s evidence_count=%d timeout_seconds=%.3f max_tokens=%d",
              area.id, len(evidence), timeout, max_tokens)
-    sources = [{"id": str(item.id), "text": item.text} for item in evidence]
+    sources = (compact_follow_up_sources(evidence, focus) if opening else
+               [{"id": str(item.id), "text": item.text} for item in evidence])
     valid_ids = {item["id"] for item in sources}
     schema = FollowUpPlan.model_json_schema()
     schema["$defs"]["Candidate"]["properties"]["source_ids"]["items"]["enum"] = sorted(valid_ids)
+    if opening:
+        schema["properties"]["candidates"]["maxItems"] = 1
     payload = json.dumps({
         "question": question, "answer": answer, "area": area.title, "focus": focus,
         "dialogue": dialogue, "recent_suggestions": list(recent_suggestions),
@@ -136,22 +139,26 @@ async def propose_follow_ups(
     # Count the first failed gate only; keep the same gates and evaluation order.
     rejected: Counter[str] = Counter()
     for candidate in result.candidates:
+        question_text = candidate.question
+        if opening and normalized(area.title) not in normalized(question_text):
+            question_text = f"Về {area.title}: {question_text}"
         reason = (
             "unanswerable" if not candidate.answerable else
             "already_answered" if candidate.answered else
             "low_relevance" if candidate.relevance < 2 else
             "low_novelty" if candidate.novelty < 2 else
             "unknown_source" if not set(candidate.source_ids) <= valid_ids else
-            "missing_area" if normalized(area.title) not in normalized(candidate.question) else
+            "missing_area" if normalized(area.title) not in normalized(question_text) else
             "other_area" if referenced_areas(candidate.question, exclude=area.id) else
-            "unsafe_output" if not allowed_tour_output(candidate.question, "answered", area) else
-            "repeated_question" if any(_overlap(candidate.question, old) >= .85 for old in previous) else
+            "unsafe_output" if len(question_text) > 200 or not allowed_tour_output(question_text, "answered", area) else
+            "repeated_question" if any(_overlap(question_text, old) >= .85 for old in previous) else
             None
         )
         if reason:
             rejected[reason] += 1
         else:
-            candidates.append(candidate)
+            candidates.append(candidate if question_text == candidate.question else
+                              candidate.model_copy(update={"question": question_text}))
     selected: list[Candidate] = []
     while candidates and len(selected) < max(0, max_questions):
         best = max(candidates, key=lambda candidate: (

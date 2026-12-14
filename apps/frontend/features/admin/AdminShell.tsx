@@ -177,8 +177,8 @@ function Workspace({ children }: { children: ReactNode }) {
 
   const activeItem = adminNavigation.find(item => isNavItemActive(item, pathname));
   const groups = [
-    { label: 'HERITAGE ADMIN', items: visibleItems.filter(item => item.group === 'main') },
-    { label: 'ADMINISTRATION', items: visibleItems.filter(item => item.group === 'administration') },
+    { label: 'Build', items: visibleItems.filter(item => item.group === 'main') },
+    { label: 'Administration', items: visibleItems.filter(item => item.group === 'administration') },
   ];
 
   const accountMenu = {
@@ -219,12 +219,14 @@ function Workspace({ children }: { children: ReactNode }) {
         <div className={styles['main-column']}>
           <header className={styles['topbar']}>
             <nav className={styles['breadcrumbs']} aria-label="Breadcrumb">
-              <Link href="/admin">Workspace</Link><AdminIcon name="chevron" size={14} />
-              <span aria-current="page">{activeItem?.label ?? 'Administration'}</span>
+              <Link href="/admin">
+                {activeItem?.group === 'administration' ? 'Administration' : 'Build'}
+              </Link>
+              <span className={styles['breadcrumb-sep']} aria-hidden="true">/</span>
+              <span aria-current="page">{activeItem?.label ?? 'Overview'}</span>
             </nav>
             <div className={styles['topbar-actions']}>
-              <Link href="/" className={styles['site-link']} aria-label="View website"><AdminIcon name="globe" size={16} />View website<AdminIcon name="arrow" size={14} /></Link>
-              <button type="button" className={styles['topbar-help']} onClick={() => setHelpOpen(true)} aria-label="Workspace help"><AdminIcon name="help" size={18} /></button>
+              <Link href="/" className={styles['site-link']} aria-label="View website"><AdminIcon name="globe" size={15} />View website<AdminIcon name="arrow" size={13} /></Link>
             </div>
           </header>
         <main id="admin-main" tabIndex={-1} className={styles['workspace']}>
@@ -238,6 +240,9 @@ function Workspace({ children }: { children: ReactNode }) {
             />
           )}
         </main>
+        </div>
+        <div className={styles['floating-help']}>
+          <button type="button" className={styles['topbar-help']} onClick={() => setHelpOpen(true)} aria-label="Workspace help"><AdminIcon name="help" size={16} /></button>
         </div>
         <Modal
           title="Workspace help"
@@ -275,12 +280,21 @@ export default function AdminShell({ children }: { children: ReactNode }) {
         inherit: false,
         algorithm: theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#fa500f',
+          colorPrimary: '#18181b',
+          colorTextLightSolid: '#ffffff',
           colorBgContainer: '#ffffff',
           colorBgElevated: '#ffffff',
-          colorText: '#201f1c',
-          borderRadius: 8,
-          fontFamily: 'Inter, Arial, sans-serif',
+          colorBorder: '#e4e4e7',
+          colorBorderSecondary: '#f4f4f5',
+          colorText: '#18181b',
+          colorTextSecondary: '#71717a',
+          borderRadius: 6,
+          fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+        },
+        components: {
+          Button: {
+            primaryColor: '#ffffff',
+          },
         },
       }}
     >

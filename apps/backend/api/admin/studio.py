@@ -1,6 +1,6 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response, HTTPException
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_studio import StudioState, StudioWrite, ModelRegister
 from apps.backend.schemas.heritage import ModelAssetOut, TourContentOut, HeritageContentOut, MediaItemOut
 from apps.backend.services.admin_studio import StudioService
@@ -21,7 +21,7 @@ def service(response: Response, db=Depends(get_auth_db),actor=Depends(require_ad
 
 def studio_storage():
     import os
-    from apps.backend.core.r2 import R2Storage
+    from apps.backend.integrations.r2 import R2Storage
     bucket = os.environ.get('R2_HERITAGE_BUCKET')
     if not bucket:
         raise HTTPException(503, 'Configure R2_HERITAGE_BUCKET for Studio model selection.')
@@ -116,7 +116,7 @@ async def remove_media(scene_id: Identifier,media_id: Identifier,svc=Depends(ser
 async def preview(scene_id: Identifier,svc=Depends(service)):
     from apps.backend.api.heritage import _content_out, _model_url, _playback_map
     from apps.backend.services.heritageServices import HeritageService
-    from apps.backend.models.heritage import Heritage
+    from apps.backend.data.models.heritage import Heritage
     scene = await svc.locate(scene_id)
     heritage = await svc.db.get(Heritage,scene.heritage_id)
     data = await HeritageService(svc.db).get_content_by_slug(heritage.slug,include_drafts=True)
@@ -137,7 +137,7 @@ async def admin_content(heritage_id: Identifier,svc=Depends(service)):
     from fastapi import HTTPException
     from apps.backend.api.heritage import _content_out
     from apps.backend.services.heritageServices import HeritageService
-    from apps.backend.models.heritage import Heritage
+    from apps.backend.data.models.heritage import Heritage
     heritage = await svc.db.get(Heritage,heritage_id)
     if heritage is None: raise HTTPException(404,'Heritage not found.')
     return _content_out(await HeritageService(svc.db).get_content_by_slug(heritage.slug,include_drafts=True))

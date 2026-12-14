@@ -1,0 +1,22 @@
+{$DOMAIN} {
+	# These API routes belong to Next.js, not FastAPI.
+	handle /api/admin/r2/* {
+		reverse_proxy frontend:3000
+	}
+
+	# Preserve the existing Next.js API proxy rewrite.
+	handle /api/proxy/* {
+		reverse_proxy frontend:3000
+	}
+
+	# Preserve /api in the path and stream chat responses immediately.
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

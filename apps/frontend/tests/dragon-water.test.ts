@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
-import { resolveSceneWater } from "../lib/scene-water";
+import { resolveSceneWater, riverWaterDraft } from "../lib/scene-water";
 import { TEST_TOUR } from "../features/tour/tour-data";
 import { createFftWater } from "../features/tour/three/fft-water";
 import { createWater } from "../features/tour/three/water";
@@ -145,4 +145,30 @@ test("a large time jump resynchronizes FFT fields with bounded work", () => {
     assert.ok(simulations <= 4, "a seek must not simulate every skipped step");
     assert.ok(fft.textures.every((texture) => (texture.image.data as Float32Array).every(Number.isFinite)));
   } finally { OceanCascade.prototype.update = original; fft.dispose(); }
+});
+
+
+test('Han River city uses metre-scale water only outdoors and respects Studio settings', () => {
+  const world = '/models/Cau_Song_Han_City_Web_textured.glb?v=2';
+  const exterior = { ...scene, models: [], water: null, use_interior_model: false };
+  const water = resolveSceneWater('cau-song-han', exterior, world);
+  assert.ok(water);
+  assert.equal(water.effect, 'fft');
+  assert.equal(water.unitScale, 1);
+  assert.deepEqual(water.size, [600, 2000]);
+  assert.equal(resolveSceneWater('cau-song-han', { ...exterior, use_interior_model: true }, world), null);
+  assert.equal(resolveSceneWater('cau-song-han', scene, world), null);
+  const draft = riverWaterDraft(water);
+  draft.position[1] = -1;
+  assert.equal(water.position[1], 0);
+  assert.deepEqual(resolveSceneWater('cau-song-han', { ...exterior, water: draft }, world), draft);
+});
+
+test('Studio river effect keeps the scene layout and provides a starter plane', () => {
+  assert.deepEqual(riverWaterDraft(null).size, [100, 100]);
+  const draft = riverWaterDraft({ position: [1, 2, 3], size: [30, 80], unitScale: 2 });
+  assert.deepEqual(draft.position, [1, 2, 3]);
+  assert.deepEqual(draft.size, [30, 80]);
+  assert.equal(draft.unitScale, 2);
+  assert.equal(draft.effect, 'fft');
 });

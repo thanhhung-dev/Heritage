@@ -2,8 +2,8 @@ import asyncio
 
 from sqlalchemy import select
 
-from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.models.heritage import Heritage
+from apps.backend.data.db.base import AsyncSessionLocal
+from apps.backend.data.models.heritage import Heritage
 
 
 async def main():

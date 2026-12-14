@@ -59,7 +59,7 @@ export function ChatMessageList({ messages, sending, progress, onSend, hideWelco
                 </button>
               </span>
             )}
-            {message.needsUserChoice && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
+            {message.needsUserChoice && !message.sceneNavigation && <span className={styles.answerStatus}>Cần làm rõ đối tượng</span>}
             {message.abstained && message.answerType !== "out_of_scope"
               && message.answerType !== "insufficient_evidence" && (
               <span className={styles.answerStatus}>Chưa có câu trả lời được xác minh</span>

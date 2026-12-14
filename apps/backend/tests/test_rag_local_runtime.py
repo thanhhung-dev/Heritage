@@ -12,7 +12,7 @@ import boto3
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
-from apps.backend.core.r2 import R2Storage
+from apps.backend.integrations.r2 import R2Storage
 from apps.backend.tests import test_rag_live as fixtures
 
 

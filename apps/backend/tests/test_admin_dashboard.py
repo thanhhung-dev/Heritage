@@ -1,9 +1,9 @@
 import asyncio
 import unittest
 from apps.backend.api.admin import dashboard
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.admin_review import DocumentReview
-from apps.backend.models.rag_pipeline import RagPipeline,ReindexJob
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.admin_review import DocumentReview
+from apps.backend.data.models.rag_pipeline import RagPipeline,ReindexJob
 from apps.backend.tests import test_admin_studio as fixtures
 
 class DashboardTests(unittest.TestCase):

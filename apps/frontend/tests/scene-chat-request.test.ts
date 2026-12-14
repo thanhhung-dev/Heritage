@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { apiFetch } from "../lib/api";
 import { chatApiUrl } from "../lib/chat-request";
 import {
   createConversationContext,
@@ -16,6 +17,35 @@ test("chat API URL does not duplicate an existing /api prefix", () => {
     chatApiUrl("https://api.example/", "/chat"),
     "https://api.example/api/chat",
   );
+  assert.equal(
+    chatApiUrl("/api/proxy", "/chat/suggestions"),
+    "/api/proxy/chat/suggestions",
+  );
+  assert.equal(
+    chatApiUrl("/api/proxy/", "/chat/suggestions"),
+    "/api/proxy/chat/suggestions",
+  );
+  assert.equal(
+    chatApiUrl("/chat/stream", "/api/proxy"),
+    "/api/proxy/chat/stream",
+  );
+});
+
+test("apiFetch preserves relative /api/proxy baseUrl order", async () => {
+  const urls: string[] = [];
+  await apiFetch(
+    "/chat/stream",
+    { method: "POST" },
+    {
+      fetchImpl: (async (url: RequestInfo | URL) => {
+        urls.push(String(url));
+        return { ok: true } as Response;
+      }) as typeof fetch,
+      randomUUID: () => "corr-id",
+    },
+    "/api/proxy",
+  );
+  assert.equal(urls[0], "/api/proxy/chat/stream");
 });
 
 test("scene chat sends structured heritage and scene context", async () => {

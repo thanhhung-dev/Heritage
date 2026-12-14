@@ -88,10 +88,10 @@ class AdminKnowledgeTests(unittest.TestCase):
     def setUp(self):
         # Import inside the test so RED runs and reports the missing feature.
         from apps.backend.api import admin_knowledge as api
-        from apps.backend.models.knowledge import KnowledgeDocument, KnowledgeUpload
-        from apps.backend.core.r2 import R2Storage
-        from apps.backend.core.security import create_access_token, get_auth_db
-        from apps.backend.models.revoked_token import RevokedToken
+        from apps.backend.data.models.knowledge import KnowledgeDocument, KnowledgeUpload
+        from apps.backend.integrations.r2 import R2Storage
+        from apps.backend.shared.security import create_access_token, get_auth_db
+        from apps.backend.data.models.revoked_token import RevokedToken
         self.api = api
         self.env = self.enterContext(patch.dict(os.environ, {
             'APP_ENVIRONMENT': 'local', 'R2_KNOWLEDGE_PREFIX': 'knowledge/',
@@ -235,7 +235,7 @@ class AdminKnowledgeTests(unittest.TestCase):
 
     def test_missing_expired_and_mismatched_uploads_do_not_create_documents(self):
         uid = self.upload()
-        from apps.backend.models.knowledge import KnowledgeUpload
+        from apps.backend.data.models.knowledge import KnowledgeUpload
         async def expire():
             async with self.factory() as session:
                 row = await session.get(KnowledgeUpload, uid)
@@ -251,9 +251,9 @@ class AdminKnowledgeTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/admin/documents').json()['items'], [])
 
     def test_indexed_documents_are_protected_and_chunks_are_bounded(self):
-        from apps.backend.core.search import PassageStore
-        from apps.backend.core.embedding import EMBEDDING_ID
-        from apps.backend.models.knowledge import KnowledgeDocument
+        from apps.backend.integrations.search import PassageStore
+        from apps.backend.integrations.embedding import EMBEDDING_ID
+        from apps.backend.data.models.knowledge import KnowledgeDocument
         uid = self.upload()
         doc = self.client.post(f'/api/admin/uploads/{uid}/complete').json()
         async def indexed():
@@ -360,7 +360,7 @@ class AdminKnowledgeTests(unittest.TestCase):
         self.s3.objects[doc['object_key']]['etag'] = doc['etag']
         self.assertEqual(self.client.put(path, json={**update, 'content': 'ế' * 50000}).status_code, 422)
         self.assertEqual(self.client.put(path, json={**update, 'content': 'bad\x00text'}).status_code, 422)
-        from apps.backend.models.knowledge import KnowledgeDocument
+        from apps.backend.data.models.knowledge import KnowledgeDocument
         async def processing():
             async with self.factory() as session:
                 row = await session.get(KnowledgeDocument, doc['id'])

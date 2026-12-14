@@ -18,9 +18,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 from apps.backend.api import chat as chat_api
 from apps.backend.app import app
-from apps.backend.core.llm import _llama_server_generate
-from apps.backend.core import observability as telemetry
-from apps.backend.core.observability import (
+from apps.backend.integrations.llm import _llama_server_generate
+from apps.backend.shared import observability as telemetry
+from apps.backend.shared.observability import (
     DEPENDENCY_HEALTH,
     JsonFormatter,
     correlation_middleware,
@@ -227,7 +227,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertEqual(emit_grounded_qa(observer, "none", **arguments), {})
         observer.assert_not_called()
 
-    @patch("apps.backend.core.observability._langfuse_client")
+    @patch("apps.backend.shared.observability._langfuse_client")
     def test_langfuse_generation_uses_safe_sdk_fields(self, get_client: Mock) -> None:
         client = Mock()
         get_client.return_value = client
@@ -254,7 +254,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertIsNone(kwargs["input"])
         self.assertNotIn("token_usage", kwargs["metadata"])
 
-    @patch("apps.backend.core.observability._langfuse_client")
+    @patch("apps.backend.shared.observability._langfuse_client")
     def test_langfuse_full_mode_passes_redacted_content(self, get_client: Mock) -> None:
         client = Mock()
         get_client.return_value = client
@@ -288,7 +288,7 @@ class ObservabilityTests(unittest.TestCase):
         clear=False,
     )
     def test_missing_langfuse_credentials_is_a_noop(self) -> None:
-        from apps.backend.core.observability import _langfuse_client
+        from apps.backend.shared.observability import _langfuse_client
 
         _langfuse_client.cache_clear()
         self.assertIsNone(_langfuse_client())
@@ -309,7 +309,7 @@ class ObservabilityTests(unittest.TestCase):
     def test_langfuse_client_respects_timeout_and_shuts_down_safely(
         self, langfuse_cls: Mock
     ) -> None:
-        from apps.backend.core.observability import _langfuse_client, shutdown_langfuse
+        from apps.backend.shared.observability import _langfuse_client, shutdown_langfuse
 
         _langfuse_client.cache_clear()
         instance = Mock()
@@ -349,7 +349,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertEqual(response.json(), {"detail": "Model trả lời hiện không khả dụng."})
         self.assertNotIn("private-dependency-secret", response.text)
 
-    @patch("apps.backend.core.llm.httpx.post")
+    @patch("apps.backend.integrations.llm.httpx.post")
     def test_llama_dependency_health_changes_without_content_labels(
         self, post: Mock
     ) -> None:
@@ -364,7 +364,7 @@ class ObservabilityTests(unittest.TestCase):
             _llama_server_generate([], 10)
         self.assertEqual(DEPENDENCY_HEALTH.labels("llama")._value.get(), 0)
 
-    @patch("apps.backend.core.llm.httpx.post")
+    @patch("apps.backend.integrations.llm.httpx.post")
     def test_dependency_span_is_child_of_safe_api_span(self, post: Mock) -> None:
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
@@ -381,11 +381,11 @@ class ObservabilityTests(unittest.TestCase):
         }
         with (
             patch(
-                "apps.backend.core.observability.trace.get_tracer",
+                "apps.backend.shared.observability.trace.get_tracer",
                 side_effect=provider.get_tracer,
             ),
             patch(
-                "apps.backend.core.llm.trace.get_tracer",
+                "apps.backend.integrations.llm.trace.get_tracer",
                 side_effect=provider.get_tracer,
             ),
         ):
@@ -403,7 +403,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertNotIn("private answer", repr(dependency_span.attributes))
 
     @patch(
-        "apps.backend.core.llm.httpx.post",
+        "apps.backend.integrations.llm.httpx.post",
         side_effect=RuntimeError("token=private-span-secret"),
     )
     def test_dependency_error_span_omits_exception_content(self, _post: Mock) -> None:
@@ -412,7 +412,7 @@ class ObservabilityTests(unittest.TestCase):
         provider.add_span_processor(SimpleSpanProcessor(exporter))
         with (
             patch(
-                "apps.backend.core.llm.trace.get_tracer",
+                "apps.backend.integrations.llm.trace.get_tracer",
                 side_effect=provider.get_tracer,
             ),
             self.assertRaises(RuntimeError),
@@ -428,7 +428,7 @@ class ObservabilityTests(unittest.TestCase):
     @patch("opentelemetry.instrumentation.httpx.HTTPXClientInstrumentor")
     @patch("opentelemetry.sdk.trace.export.BatchSpanProcessor")
     @patch("opentelemetry.exporter.otlp.proto.grpc.trace_exporter.OTLPSpanExporter")
-    @patch("apps.backend.core.observability.trace.set_tracer_provider")
+    @patch("apps.backend.shared.observability.trace.set_tracer_provider")
     def test_enabled_tracing_initializes_and_shuts_down_instrumentation(
         self,
         set_provider: Mock,

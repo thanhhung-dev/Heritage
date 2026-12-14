@@ -54,8 +54,8 @@ def main():
     paths = [args.cases, args.inventory_root / 'source-manifest.json',
              args.snapshot_root / 'source-manifest.json', args.snapshot_root / 'index-ready.json',
              Path('apps/backend/api/chat.py'), Path('apps/backend/services/passages.py'),
-             Path('apps/backend/services/graphrag.py'), Path('apps/backend/core/prompt.py'),
-             Path('apps/backend/core/search.py'), Path('apps/backend/core/llm.py')]
+             Path('apps/backend/services/graphrag.py'), Path('apps/backend/ai/answering/grounded_prompt.py'),
+             Path('apps/backend/integrations/search.py'), Path('apps/backend/integrations/llm.py')]
     run = {
         'id': f'tm{len(cases)}-' + uuid.uuid4().hex[:12],
         'started_at': datetime.now(timezone.utc).isoformat(),

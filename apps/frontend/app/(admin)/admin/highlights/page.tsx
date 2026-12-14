@@ -265,6 +265,7 @@ function SceneHighlightEditor({ heritageSlug, tour, scene, sceneKey, config, eng
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [placement, setPlacement] = useState<Placement>(null);
   const [gizmoActive, setGizmoActive] = useState(false);
+  const [gizmoMode, setGizmoMode] = useState<"translate" | "scale">("translate");
   const [hiddenIds, setHiddenIds] = useState<number[]>([]);
   const [showAudio, setShowAudio] = useState(false);
   const [hasLocalDraft, setHasLocalDraft] = useState(false);
@@ -395,13 +396,23 @@ function SceneHighlightEditor({ heritageSlug, tour, scene, sceneKey, config, eng
 
   useEffect(() => {
     if (!engine) return;
+    engine.setHighlightGizmoMode(gizmoMode);
     engine.setHighlightTransform(gizmoActive && available && selectedId !== null && !hiddenIds.includes(selectedId) ? selectedId : null, (position) => {
-      setDraft((previous) => ({ ...previous, highlights: previous.highlights.map((point) => point.id === selectedId ? { ...point, lens_pos: position } : point) }));
+      const live = engine.readLiveHighlight();
+      setDraft((previous) => ({ ...previous, highlights: previous.highlights.map((point) => point.id === selectedId ? { ...point, lens_pos: position, ...(live && gizmoMode === "scale" ? { lens_scale: live.scale } : {}) } : point) }));
       setIssues([]);
-      setFeedback("Đã di chuyển hotspot bằng gizmo.");
+      setFeedback(gizmoMode === "scale" ? "Đã đổi kích thước hotspot." : "Đã di chuyển hotspot bằng gizmo.");
     });
     return () => engine.setHighlightTransform(null, null);
-  }, [engine, gizmoActive, selectedId, available, hiddenIds]);
+  }, [engine, gizmoActive, gizmoMode, selectedId, available, hiddenIds]);
+  useEffect(() => {
+    engine?.setHighlightMove((id, position) => {
+      setDraft((previous) => ({ ...previous, highlights: previous.highlights.map((point) => point.id === id ? { ...point, lens_pos: position } : point) }));
+      setIssues([]);
+      setFeedback("Đã di chuyển hotspot.");
+    });
+    return () => engine?.setHighlightMove(null);
+  }, [engine]);
 
   useEffect(() => {
     if (!engine) return;
@@ -440,10 +451,15 @@ function SceneHighlightEditor({ heritageSlug, tour, scene, sceneKey, config, eng
     return errors.length === 0;
   };
   const save = async () => {
-    if (!validate()) return;
+    const live = engine?.readLiveHighlight();
+    const value = live ? { ...draft, highlights: draft.highlights.map((point) => point.id === live.id ? { ...point, lens_pos: live.position, lens_scale: live.scale } : point) } : draft;
+    if (value !== draft) setDraft(value);
+    const errors = editorIssues(value);
+    setIssues(errors);
+    if (errors.length) return;
     try { if (selected) await form.validateFields(); }
     catch { setFeedback("Kiểm tra lại các trường được đánh dấu trong form."); return; }
-    try { localStorage.setItem(storageKey, JSON.stringify(draft)); setSaved(JSON.stringify(draft)); setHasLocalDraft(true); setFeedback("Đã lưu bản nháp trên trình duyệt."); }
+    try { localStorage.setItem(storageKey, JSON.stringify(value)); setSaved(JSON.stringify(value)); setHasLocalDraft(true); setFeedback("Đã lưu bản nháp trên trình duyệt."); }
     catch { setFeedback("Không lưu được bản nháp. Bạn có thể xuất cấu hình JSON."); }
   };
   const exportDraft = async () => {
@@ -593,7 +609,8 @@ function SceneHighlightEditor({ heritageSlug, tour, scene, sceneKey, config, eng
       <div className={styles.viewportToolbar} role="toolbar" aria-label="Công cụ hotspot">
         <Button className={!placement && !gizmoActive ? styles.toolActive : ""} aria-pressed={!placement && !gizmoActive} onClick={() => { setPlacement(null); setGizmoActive(false); }}>Select</Button>
         <Button className={placement === "add" ? styles.toolActive : ""} aria-label="Thêm điểm" aria-pressed={placement === "add"} disabled={!available} onClick={startAdd}>+ Place Hotspot on Surface</Button>
-        <Button className={gizmoActive ? styles.toolActive : ""} aria-pressed={gizmoActive} disabled={!available || !selected || hiddenIds.includes(selected.id)} onClick={() => { setGizmoActive((value) => !value); setPlacement(null); setPreview(false); }}>Move Gizmo</Button>
+        <Button className={gizmoActive && gizmoMode === "translate" ? styles.toolActive : ""} aria-pressed={gizmoActive && gizmoMode === "translate"} disabled={!available || !selected || hiddenIds.includes(selected.id)} onClick={() => { setGizmoMode("translate"); setGizmoActive((value) => gizmoMode === "scale" ? true : !value); setPlacement(null); setPreview(false); }}>Move Gizmo</Button>
+        <Button className={gizmoActive && gizmoMode === "scale" ? styles.toolActive : ""} aria-label="Chỉnh kích thước hotspot" aria-pressed={gizmoActive && gizmoMode === "scale"} disabled={!available || !selected || hiddenIds.includes(selected.id)} onClick={() => { setGizmoMode("scale"); setGizmoActive((value) => gizmoMode === "translate" ? true : !value); setPlacement(null); setPreview(false); }}>Size</Button>
         <Button disabled={!selected} onClick={() => setDeleting(true)}>Delete Hotspot</Button>
         <span className={styles.toolbarContext}>Perspective · {scene.use_interior_model ? "Interior" : "Exterior"}</span>
       </div>
@@ -983,7 +1000,10 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
   let placement: ((position: [number, number, number]) => void) | null = null;
   let transformId: number | null = null;
   let transformCommit: ((position: [number, number, number]) => void) | null = null;
+  let moveCommit: ((id: number, position: [number, number, number]) => void) | null = null;
+  let markerDrag: { id: number; object: THREE.Object3D; plane: THREE.Plane; offset: THREE.Vector3 } | null = null;
   let transformStart: THREE.Vector3 | null = null;
+  let transformStartScale = 1;
   let deferredHighlights: HeritageInteractiveHighlight[] | null = null;
   let gesture: { id: number; x: number; y: number; dragged: boolean } | null = null;
   let frame = 0;
@@ -1205,6 +1225,15 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
   const onPointerDown = (event: PointerEvent) => {
     gesture = !contextLost && !worldLoading && event.button === 0 && event.isPrimary !== false
       ? { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
+    if (!gesture || placement || transform.axis !== null || !updateRay(event)) return;
+    const hit = raycaster.intersectObjects([...markers.values()].map((marker) => marker.sprite), false)[0];
+    if (!hit) return;
+    const origin = hit.object.getWorldPosition(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), origin);
+    const point = raycaster.ray.intersectPlane(plane, new THREE.Vector3()) ?? origin;
+    markerDrag = { id: hit.object.userData.highlightId as number, object: hit.object, plane, offset: origin.clone().sub(point) };
+    controls.enabled = false;
+    event.stopPropagation();
   };
   const onLabelPointerDown = (event: PointerEvent) => { event.stopPropagation(); };
   const onLabelClick = (event: MouseEvent) => {
@@ -1212,7 +1241,24 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
     const point = items.find((item) => item.id === selectedId) ?? null;
     if (point) highlightListeners.forEach((listener) => listener(point));
   };
+  const cancelGesture = () => {
+    if (markerDrag) {
+      const drag = markerDrag;
+      markerDrag = null;
+      controls.enabled = !contextLost;
+      const position = drag.object.getWorldPosition(new THREE.Vector3());
+      if ([position.x, position.y, position.z].every(Number.isFinite)) moveCommit?.(drag.id, [position.x, position.y, position.z]);
+    }
+    gesture = null;
+  };
   const onPointerMove = (event: PointerEvent) => {
+    if (markerDrag && event.buttons) {
+      if (updateRay(event)) {
+        const point = raycaster.ray.intersectPlane(markerDrag.plane, new THREE.Vector3());
+        if (point) { markerDrag.object.position.copy(point.add(markerDrag.offset)); invalidate(); }
+      }
+      return;
+    }
     if (gesture && event.pointerId === gesture.id && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 6) {
       gesture.dragged = true;
     }
@@ -1221,10 +1267,22 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
     const id = updateRay(event) ? markerHit()?.object.userData.highlightId as number | undefined : undefined;
     if ((id ?? null) !== hoveredId) { hoveredId = id ?? null; refreshMarkers(); }
   };
-  const cancelGesture = () => { gesture = null; };
-  const cancelInteraction = () => { gesture = null; cancelTransform(); refreshMarkers(); };
+  const cancelInteraction = () => { if (markerDrag) cancelGesture(); else gesture = null; cancelTransform(); refreshMarkers(); };
   const onPointerLeave = () => { hoveredId = null; refreshMarkers(); };
   const onPointerUp = (event: PointerEvent) => {
+    if (markerDrag) {
+      const drag = markerDrag;
+      markerDrag = null;
+      controls.enabled = !contextLost;
+      const position = drag.object.getWorldPosition(new THREE.Vector3());
+      gesture = null;
+      if ([position.x, position.y, position.z].every(Number.isFinite)) {
+        const value: [number, number, number] = [position.x, position.y, position.z];
+        items = items.map((point) => point.id === drag.id ? { ...point, lens_pos: value } : point);
+        moveCommit?.(drag.id, value);
+      }
+      return;
+    }
     const started = gesture;
     gesture = null;
     if (!started || contextLost || worldLoading || transform.dragging || event.button !== 0 || event.isPrimary === false ||
@@ -1255,6 +1313,7 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
     gesture = null;
     hoveredId = null;
     transformStart = transform.object?.position.clone() ?? null;
+    transformStartScale = transform.object ? transform.object.scale.x / 0.37 : 1;
     stopFlight();
     refreshMarkers();
   };
@@ -1267,7 +1326,8 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
       invalidate();
       return;
     }
-    if (object.position.distanceToSquared(transformStart) < 1e-16) return;
+    const uniform = object.scale.x / 0.37;
+    if (object.position.distanceToSquared(transformStart) < 1e-16 && Math.abs(uniform - transformStartScale) < 1e-4) return;
     const value: [number, number, number] = [position.x, position.y, position.z];
     items = items.map((point) => point.id === transformId ? { ...point, lens_pos: value } : point);
     if (deferredHighlights) {
@@ -1313,6 +1373,7 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
   controls.addEventListener("change", invalidate);
   controls.addEventListener("start", stopFlight);
   transform.addEventListener("change", onTransformChange);
+  transform.addEventListener("objectChange", onTransformMouseUp);
   transform.addEventListener("mouseDown", onTransformMouseDown);
   transform.addEventListener("mouseUp", onTransformMouseUp);
   transform.addEventListener("dragging-changed", onTransformDraggingChanged);
@@ -1467,6 +1528,17 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
       syncTransform();
       refreshMarkers();
     },
+    setHighlightGizmoMode(mode: "translate" | "scale") { transform.setMode(mode); invalidate(); },
+    setHighlightMove(onCommit: ((id: number, position: [number, number, number]) => void) | null) { moveCommit = onCommit; },
+    readLiveHighlight() {
+      const object = markerDrag?.object ?? transform.object;
+      const id = markerDrag?.id ?? transformId;
+      if (!object || id === null) return null;
+      const position = object.getWorldPosition(new THREE.Vector3());
+      const uniform = object.scale.x / 0.37;
+      if (![position.x, position.y, position.z].every(Number.isFinite) || !(uniform > 0)) return null;
+      return { id, position: [position.x, position.y, position.z] as [number, number, number], scale: [uniform, uniform, uniform] as [number, number, number] };
+    },
     onHighlightSelect(listener: (point: HeritageInteractiveHighlight | null) => void) {
       highlightListeners.add(listener);
       return () => { highlightListeners.delete(listener); };
@@ -1498,6 +1570,7 @@ function createEditorEngine(host: HTMLDivElement, modelUrl: string, onProgress: 
       controls.removeEventListener("change", invalidate);
       controls.removeEventListener("start", stopFlight);
       transform.removeEventListener("change", onTransformChange);
+      transform.removeEventListener("objectChange", onTransformMouseUp);
       transform.removeEventListener("mouseDown", onTransformMouseDown);
       transform.removeEventListener("mouseUp", onTransformMouseUp);
       transform.removeEventListener("dragging-changed", onTransformDraggingChanged);

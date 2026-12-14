@@ -42,8 +42,14 @@ AREAS = (
              ("chua-thien-mu", "thien-mu-pagoda"),
              ("Chùa Thiên Mụ", "Chùa Linh Mụ", "Thien Mu Pagoda")),
     TourArea("cung-an-dinh", "Cung An Định",
-             ("cung-an-dinh",),
+             ("cung-an-dinh", "an-dinh"),
              ("Cung An Định", "An Định")),
+    TourArea("cau-rong", "Cầu Rồng",
+             ("cau-rong", "dragon-bridge"),
+             ("Cầu Rồng", "Dragon Bridge")),
+    TourArea("cau-song-han", "Cầu Sông Hàn",
+             ("cau-song-han", "han-river-bridge"),
+             ("Cầu Sông Hàn", "Cầu Quay Sông Hàn", "Han River Bridge")),
 )
 
 def resolve_area(value: str) -> TourArea:
@@ -148,9 +154,11 @@ def area_system_policy(area: TourArea, *, selected_point_title: str | None = Non
         "Chủ đề không thuộc di sản này cũng là out_of_scope, dù nguồn có Passage của khu này. "
         "Nhân vật, quan hệ gia đình và sự kiện gắn với di sản vẫn thuộc phạm vi. "
         "Thiếu Passage không phải out_of_scope."
-        "\nChỉ trả answered khi Passage hỗ trợ trực tiếp ít nhất một phần điều đang hỏi, "
-        "và trích source_ids tương ứng. Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời. "
-        "Nếu không có bằng chứng cho điều đang hỏi thì insufficient_evidence. "
+        "\nVới câu hỏi thuần tư vấn trong phạm vi tour, trả answered và đưa ra gợi ý "
+        "từ thời gian, sở thích và địa điểm khách đã cho biết; phân biệt lời khuyên với dữ kiện."
+        "\nVới câu hỏi cần xác minh dữ kiện: chỉ trả answered khi đủ căn cứ cho mọi ý trong Passage hiện có. "
+        "Có tư liệu cùng chủ đề không có nghĩa là đủ để trả lời; còn thiếu ý thì insufficient_evidence "
+        "để hệ thống có thể tra cứu thêm. "
         "Không tự bổ sung dữ kiện ngoài Passage."
     )
     if selected_point_title:

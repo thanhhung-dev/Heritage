@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 
-from apps.backend.common.schemas.admin import AdminInput
+from apps.backend.schemas.common.admin import AdminInput
 
 
 class DocumentPatch(AdminInput):

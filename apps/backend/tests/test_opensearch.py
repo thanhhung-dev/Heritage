@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from apps.backend.core.search import PassageStore, SearchError
-from apps.backend.core.embedding import EMBEDDING_ID
-from apps.backend.db.import_passages import import_passages
+from apps.backend.integrations.search import PassageStore, SearchError
+from apps.backend.integrations.embedding import EMBEDDING_ID
+from apps.backend.data.db.import_passages import import_passages
 from apps.backend.services.passages import PassageRepository
 
 
@@ -24,7 +24,7 @@ class SearchScopeContractTests(unittest.IsolatedAsyncioTestCase):
     """The legacy runtime and refactored adapter must accept the same scope."""
 
     async def test_scope_filters_apply_to_both_search_channels_and_returned_hits(self):
-        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+        for name in ('apps.backend.integrations.search', 'apps.backend.integrations.common.search.opensearch'):
             with self.subTest(module=name):
                 module = importlib.import_module(name)
                 def hit(identity, area='lang-tu-duc', artifacts=None):
@@ -56,7 +56,7 @@ class SearchScopeContractTests(unittest.IsolatedAsyncioTestCase):
                     {'bool': {'filter': expected}})
 
     async def test_empty_allowed_passages_never_query_opensearch(self):
-        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+        for name in ('apps.backend.integrations.search', 'apps.backend.integrations.common.search.opensearch'):
             with self.subTest(module=name):
                 store = importlib.import_module(name).PassageStore(client=object())
                 store._request = AsyncMock()
@@ -64,7 +64,7 @@ class SearchScopeContractTests(unittest.IsolatedAsyncioTestCase):
                 store._request.assert_not_awaited()
 
     async def test_existing_unscoped_search_still_works(self):
-        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+        for name in ('apps.backend.integrations.search', 'apps.backend.integrations.common.search.opensearch'):
             with self.subTest(module=name):
                 store = importlib.import_module(name).PassageStore(client=object())
                 store._request = AsyncMock(return_value={'hits': {'hits': []}})
@@ -132,7 +132,7 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_post_mix_drops_weak_hits_unless_cosine_or_lexical_supports_them(self):
         aligned = [1.0, 0.0]
         orthogonal = [0.0, 1.0]
-        for name in ('apps.backend.core.search', 'apps.backend.common.search.opensearch'):
+        for name in ('apps.backend.integrations.search', 'apps.backend.integrations.common.search.opensearch'):
             with self.subTest(module=name):
                 def respond(request):
                     question = json.loads(request.content)['query']['hybrid']['queries'][0]['bool']['must'][0]['multi_match']['query']

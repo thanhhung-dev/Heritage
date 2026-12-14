@@ -75,6 +75,8 @@ export function useNarration(url: string | null, muted = false) {
     }
   }, []);
   const pause = useCallback(() => audioRef.current?.pause(), []);
+  // Đọc trực tiếp khi vẽ để hiệu ứng dừng đúng lúc audio tạm ngưng hoặc chờ tải.
+  const getNarrationAudio = useCallback(() => audioRef.current, []);
   const seek = useCallback((seconds: number) => {
     const audio = audioRef.current;
     if (audio && Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(audio.duration, seconds));
@@ -102,5 +104,5 @@ export function useNarration(url: string | null, muted = false) {
   // Không để camera cảnh mới dùng nhầm duration/currentTime của audio cũ.
   const playback = state.url === url ? state : EMPTY_PLAYBACK;
   return { ...playback, narrationStatus: url ? playback.narrationStatus : "unavailable" as NarrationStatus,
-    hasAudio: !!url, play, pause, seek, replay, skipToEnd };
+    hasAudio: !!url, play, pause, seek, replay, skipToEnd, getNarrationAudio };
 }

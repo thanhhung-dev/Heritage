@@ -23,7 +23,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 # Một nguồn duy nhất cho SYSTEM. Bản cũ copy chuỗi này với định dạng trích nguồn
 # CŨ ([Nguồn: <trích đoạn ngắn>], không có url) - chạy file này sẽ ghi đè data
 # thật bằng data sai định dạng mà không có dấu hiệu gì.
-from apps.backend.core.prompt import SYSTEM  # noqa: E402
+from apps.backend.ai.answering.grounded_prompt import SYSTEM  # noqa: E402
 
 samples = [
     # === Mẫu 1: Kể về nghệ nhân ===

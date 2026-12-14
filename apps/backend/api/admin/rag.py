@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.rag_pipeline import (
     JobList, JobOut, PipelineCreate, PipelineList, PipelineOut, PipelineUpdate, ReindexRequest,
 )

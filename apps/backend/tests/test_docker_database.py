@@ -27,5 +27,5 @@ class DockerConfigurationTests(unittest.TestCase):
 
     def test_docker_context_keeps_business_orm_models(self):
         patterns = (ROOT / '.dockerignore').read_text().splitlines()
-        self.assertIn('!apps/backend/models', patterns)
-        self.assertIn('!apps/backend/models/*.py', patterns)
+        self.assertIn('!apps/backend/**', patterns)
+        self.assertIn('apps/backend/data/models/*.safetensors', patterns)

@@ -10,7 +10,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy.orm import Session
 
-from apps.backend.models.chat import ChatMessage
+from apps.backend.data.models.chat import ChatMessage
 from apps.backend.services import chat_fallback
 from apps.backend.tests import test_chat_conversation as persistence_tests
 

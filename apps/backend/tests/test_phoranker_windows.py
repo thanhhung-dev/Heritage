@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from apps.backend.ai.providers import reranker
+from apps.backend.integrations.providers import reranker
 
 
 class WordTokenizer:

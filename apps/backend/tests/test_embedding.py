@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from apps.backend.core.embedding import embed_texts
+from apps.backend.integrations.embedding import embed_texts
 
 
 class FakeModel:
@@ -19,7 +19,7 @@ class FakeModel:
 
 class EmbeddingTests(unittest.TestCase):
     def test_vietnamese_accent_views_share_one_normalized_vector(self):
-        with patch('apps.backend.core.embedding._model', return_value=FakeModel()):
+        with patch('apps.backend.integrations.embedding._model', return_value=FakeModel()):
             vectors = embed_texts(['Bún bò Huế', 'bun bo hue'])
         self.assertAlmostEqual(vectors[0][0], 1 / 2 ** 0.5)
         self.assertAlmostEqual(vectors[0][1], 1 / 2 ** 0.5)
@@ -28,6 +28,6 @@ class EmbeddingTests(unittest.TestCase):
         self.assertAlmostEqual(sum(v * v for v in vectors[0]), 1.0)
 
     def test_oversize_input_is_rejected_instead_of_silently_truncated(self):
-        with patch('apps.backend.core.embedding._model', return_value=FakeModel()):
+        with patch('apps.backend.integrations.embedding._model', return_value=FakeModel()):
             with self.assertRaises(ValueError):
                 embed_texts(['x' * 8193])

@@ -319,7 +319,7 @@ async def query_snapshot(root, message, community_level, *, active_area_id=None)
 
 
 async def export_from_search(root, limit, passage_ids, *, active_area_id=None):
-    from apps.backend.core.search import PassageStore
+    from apps.backend.integrations.search import PassageStore
 
     async with PassageStore() as store:
         options = {'active_area_id': resolve_area(active_area_id).id} if active_area_id else {}

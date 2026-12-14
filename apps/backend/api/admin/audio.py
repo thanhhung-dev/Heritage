@@ -1,6 +1,6 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Response
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.admin_audio import AudioBatchWrite, SceneAudioOut, VoiceClipOut, VoiceClipUpdate, VoiceClipWrite, NarratorCreate, VoiceChoice
 from apps.backend.services.admin_audio import AudioService
 

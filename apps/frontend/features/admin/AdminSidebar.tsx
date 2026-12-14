@@ -65,7 +65,7 @@ export default function AdminSidebar({
           </Link>
         )}
         {!collapsed && (
-          <>
+          <div className={styles['brand-actions']}>
             <button
               type="button"
               className={styles['icon-button']}
@@ -88,7 +88,7 @@ export default function AdminSidebar({
             >
               <AdminIcon name="collapse" />
             </button>
-          </>
+          </div>
         )}
       </div>
 
@@ -141,20 +141,37 @@ export default function AdminSidebar({
         {!hasVisibleItems && <p className={styles['no-results']}>No pages found.</p>}
       </nav>
 
-      <div className={styles['account']}>
-        <Dropdown menu={accountMenu} trigger={['click']} placement="topLeft">
-          <button className={styles['account-button']} aria-label="Open account menu">
-            <span className={styles['avatar']} aria-hidden="true">
-              {initials}
+      <div className={styles['footer']}>
+        {!collapsed && (
+          <Link href="/" className={styles['portal-card']}>
+            <span className={styles['portal-card-label']}>
+              <AdminIcon name="globe" size={16} />
+              <span>Public Portal</span>
             </span>
-            {!collapsed && (
-              <span className={styles['account-info']}>
-                <strong>{userName}</strong>
-                <small>Heritage workspace</small>
+            <span className={styles['spectrum-bars']} aria-hidden="true">
+              <span style={{ backgroundColor: '#ffaf01' }} />
+              <span style={{ backgroundColor: '#ff8204' }} />
+              <span style={{ backgroundColor: '#fa500f' }} />
+              <span style={{ backgroundColor: '#e61300' }} />
+              <span style={{ backgroundColor: '#c4001d' }} />
+            </span>
+          </Link>
+        )}
+        <div className={styles['account']}>
+          <Dropdown menu={accountMenu} trigger={['click']} placement="topLeft">
+            <button className={styles['account-button']} aria-label="Open account menu">
+              <span className={styles['avatar']} aria-hidden="true">
+                {initials}
               </span>
-            )}
-          </button>
-        </Dropdown>
+              {!collapsed && (
+                <span className={styles['account-info']}>
+                  <strong>{userName}</strong>
+                  <small>Default Workspace</small>
+                </span>
+              )}
+            </button>
+          </Dropdown>
+        </div>
       </div>
     </aside>
   );

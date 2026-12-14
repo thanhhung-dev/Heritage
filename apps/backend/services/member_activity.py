@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
-from apps.backend.models.member_workspace import MemberWorkspace
+from apps.backend.data.models.member_workspace import MemberWorkspace
 from apps.backend.services.member_schema import workspace_ready
 
 

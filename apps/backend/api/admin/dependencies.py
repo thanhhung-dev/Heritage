@@ -4,10 +4,10 @@ import os
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 
-from apps.backend.common.config import cors_origins
-from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.common.services.knowledge import KnowledgeService
-from apps.backend.common.storage.r2 import R2Storage
+from apps.backend.shared.common.config import cors_origins
+from apps.backend.data.db.base import AsyncSessionLocal
+from apps.backend.services.common.knowledge import KnowledgeService
+from apps.backend.integrations.common.storage.r2 import R2Storage
 
 
 def local_only(request: Request):

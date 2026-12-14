@@ -12,9 +12,9 @@ import {
   type StudioSceneBundle,
   type TourSceneItem,
   createDefaultStudioBundle,
+  loadStoredCaptionText,
   parseVttToCues,
 } from './content-adapter';
-import { heritageAdminClient } from './heritages/client';
 import { audioClient, type SceneAudio } from './heritages/audio-client';
 import styles from './studio/studio.module.css';
 
@@ -33,8 +33,8 @@ export default function AudioTranscriptPage() {
 
   async function applyAudio(state: SceneAudio): Promise<StudioSceneBundle> {
     const tracks = await Promise.all(state.tracks.map(async track => {
-      const text = track.captions_url ? await heritageAdminClient.fetchVttText(track.captions_url) : null;
-      if (track.captions_url && text === null) throw new Error('Cannot load existing captions. Retry before editing.');
+      const text = await loadStoredCaptionText(track);
+      if (!track.captions_vtt && track.captions_url && text === null) throw new Error('Cannot load existing captions. Retry before editing.');
       const cues = text ? parseVttToCues(text) : [];
       return { ...track, scene_id: state.scene_id, narrator_name: track.voice.name, language: 'vi' as const,
         audio_url: track.audio_url ?? '', captions_url: track.captions_url ?? '', bubble_text: track.bubble_text ?? '',
@@ -95,21 +95,23 @@ export default function AudioTranscriptPage() {
     setNotice('');
   }
 
-  async function handleSave() {
+  async function handleSave(tracks?: AudioTrackItem[]) {
     if (!selectedSceneId || !bundle || saving) return;
     if (!audioState) return;
-    if (bundle.audioTracks.some(track => detectCueConflicts(track.cues).length > 0)) {
+    const audioTracks = tracks ?? bundle.audioTracks;
+    if (audioTracks.some(track => detectCueConflicts(track.cues).length > 0)) {
       setNotice('Resolve caption timing conflicts before saving.'); return;
     }
+    if (tracks) setBundle({ ...bundle, audioTracks: tracks });
     setSaving(true); setNotice('');
     try {
-      const state = await audioClient.save(selectedSceneId, audioState.signature, bundle.audioTracks, serializeCuesToVtt);
+      const state = await audioClient.save(selectedSceneId, audioState.signature, audioTracks, serializeCuesToVtt);
       setAudioState(state);
       setBundle({ ...bundle, audioTracks: state.tracks.map(clip => ({
-        ...bundle.audioTracks.find(track => track.id === clip.id || (track.id < 0 && track.voice_id === clip.voice_id))!,
+        ...audioTracks.find(track => track.id === clip.id || (track.id < 0 && track.voice_id === clip.voice_id))!,
         ...clip, narrator_name: clip.voice.name, audio_url: clip.audio_url ?? '', captions_url: clip.captions_url ?? '', bubble_text: clip.bubble_text ?? '',
       })) });
-      setNotice('Audio and captions saved to the database and R2.');
+      setNotice('Đã lưu phụ đề vào database.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Audio save failed. Your edits remain open.');
     } finally { setSaving(false); }
@@ -174,7 +176,7 @@ export default function AudioTranscriptPage() {
             disabled={saving || audioBusy || loading || !bundle}
             onClick={() => void handleSave()}
           >
-            {saving ? 'Đang lưu…' : 'Lưu Audio & Cues'}
+            {saving ? 'Đang lưu…' : 'Lưu thuyết minh & phụ đề'}
           </button>
         </div>
       </header>
@@ -187,7 +189,7 @@ export default function AudioTranscriptPage() {
         </div>
       )}
 
-      {loading || !bundle || !selectedSceneId ? (
+      {loading || !bundle || !selectedSceneId || !activeHeritage ? (
         <div className={styles['panel-workspace']}>
           <div className={styles['card']}>
             {loading ? 'Đang tải danh sách di sản và thuyết minh từ API…' : 'Chọn một phân cảnh để biên tập Audio & Phụ đề VTT.'}
@@ -197,10 +199,12 @@ export default function AudioTranscriptPage() {
         <AudioPanel
           sceneId={selectedSceneId}
           heritageId={selectedHeritageId}
+          heritage={activeHeritage}
           tracks={bundle.audioTracks}
           voices={audioState?.voices}
           onBusyChange={setAudioBusy}
           onChange={handleTracksChange}
+          onPersistCaptions={tracks => handleSave(tracks)}
         />
       )}
     </div>

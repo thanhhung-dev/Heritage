@@ -1,7 +1,7 @@
 """Apply saved folder grants to actual document queries on every request."""
 from sqlalchemy import exists, func, select
-from apps.backend.models.member_workspace import MemberLibraryGrant
-from apps.backend.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.member_workspace import MemberLibraryGrant
+from apps.backend.data.models.knowledge import KnowledgeDocument
 
 
 def permitted_documents(account_id: int):

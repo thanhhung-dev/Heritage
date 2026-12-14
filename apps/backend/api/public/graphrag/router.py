@@ -4,7 +4,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 
 from apps.backend.api.public.graphrag.schemas import GlobalQuery, GlobalResponse
-from apps.backend.common.observability import correlation_id, rag_observation
+from apps.backend.shared.common.observability import correlation_id, rag_observation
 from apps.backend.ai.retrieval.graphrag import run_global_query
 
 router = APIRouter()

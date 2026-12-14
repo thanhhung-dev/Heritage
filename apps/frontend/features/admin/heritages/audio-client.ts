@@ -7,7 +7,7 @@ export interface SceneAudio {
   signature: string;
   voices: VoiceChoice[];
   tracks: { id: number; voice_id: number; voice: VoiceChoice; audio_url: string | null;
-    captions_url: string | null; bubble_text: string | null; sort_order: number; signature: string }[];
+    captions_url: string | null; captions_vtt?: string | null; bubble_text: string | null; sort_order: number; signature: string }[];
 }
 export const audioClient = {
   get: (id: number) => adminApi<SceneAudio>(`/scenes/${id}/audio`),

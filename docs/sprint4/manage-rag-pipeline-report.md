@@ -23,7 +23,7 @@ BE-05 and BE-06 now meet the task acceptance criteria. Operator rollout requirem
 
 ## Changes
 
-- Moved existing TXT/MD/HTML/PDF extraction into `apps/backend/core/document_text.py`. Both offline ingestion and the worker reuse it. The worker no longer depends on the `pipelines/` tree, which is absent from the backend Docker image.
+- Moved existing TXT/MD/HTML/PDF extraction into `apps/backend/ai/ingestion/document_text.py`. Both offline ingestion and the worker reuse it. The worker no longer depends on the `pipelines/` tree, which is absent from the backend Docker image.
 - Added the existing parser pins (beautifulsoup4 4.15.0, pypdf 6.20.1) to both backend requirement manifests. No packages were installed/upgraded in this session. The parsers already installed in the test interpreter match these versions.
 - Added backend-only packaging/extraction tests, real S3 SDK precondition/stream tests, actual PostgreSQL queue integration, an opt-in full-stack smoke test, and a safe repeatable disposable-database verifier.
 - No model, embedding ID, retrieval strategy, frontend, application database schema, cloud object or existing search index was changed. No worker remains running; all disposable PostgreSQL databases created by these checks were removed.

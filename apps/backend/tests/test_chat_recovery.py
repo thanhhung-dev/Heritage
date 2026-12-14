@@ -39,17 +39,17 @@ class LinkedEvidenceRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 class AdapterParityTests(unittest.TestCase):
     def test_reindex_pruning_uses_one_shared_opensearch_adapter(self):
-        from apps.backend.core.search import PassageStore as OldStore
-        from apps.backend.common.search.opensearch import PassageStore as NewStore
+        from apps.backend.integrations.search import PassageStore as OldStore
+        from apps.backend.integrations.common.search.opensearch import PassageStore as NewStore
 
         self.assertIs(OldStore, NewStore)
         self.assertTrue(callable(NewStore.prune_source))
 
     def test_llama_provider_shares_warmup_abort_and_generation_with_legacy_imports(self):
-        from apps.backend.core import llm as old
+        from apps.backend.integrations import llm as old
         from prometheus_client import REGISTRY
         with patch.object(REGISTRY, "register"):
-            from apps.backend.ai.providers import llm as new
+            from apps.backend.integrations.providers import llm as new
         self.assertIs(old.generate_response, new.generate_response)
         self.assertIs(old.llama_abort_scope, new.llama_abort_scope)
         self.assertIs(old.warm_llama_prefix, new.warm_llama_prefix)
@@ -127,7 +127,7 @@ class GraphSuggestionsRecoveryTests(unittest.IsolatedAsyncioTestCase):
 class CachedSuggestionRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_tour_cache_hit_recomputes_cited_suggestions_and_honors_recent(self):
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
-        from apps.backend.services.answer_cache import CachedAnswer
+        from apps.backend.integrations.answer_cache import CachedAnswer
         from apps.backend.services.tour_chat import answer_in_area
 
         question = "Lăng Tự Đức có gì?"
@@ -162,7 +162,7 @@ class CachedSuggestionRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_companion_cache_hit_keeps_grounded_suggestions_without_retrieval(self):
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
-        from apps.backend.services.answer_cache import CachedAnswer
+        from apps.backend.integrations.answer_cache import CachedAnswer
         from apps.backend.services.companion_chat import answer_as_companion
 
         question = "Lăng Tự Đức có gì?"
@@ -196,7 +196,7 @@ class CachedSuggestionRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_companion_cache_saves_unfiltered_public_suggestions(self):
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
-        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.integrations.answer_cache import RedisAnswerStore
         from apps.backend.services.companion_chat import answer_as_companion
         from apps.backend.tests.test_answer_cache import RedisMemory
 

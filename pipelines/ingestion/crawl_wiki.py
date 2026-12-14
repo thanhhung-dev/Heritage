@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from apps.backend.core.textutil import strip_accents  # noqa: E402
+from apps.backend.shared.textutil import strip_accents  # noqa: E402
 from pipelines.training.locations_hue_danang import get_all_locations  # noqa: E402
 
 CORPUS_DIR = ROOT / "corpus" / "wiki_by_location"

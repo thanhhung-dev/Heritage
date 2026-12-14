@@ -21,7 +21,7 @@ from apps.backend.ai.ingestion.kg import (
     extract_years,
 )
 from apps.backend.ai.answering.prompt import NER_TYPES
-from apps.backend.common.utils.text import nfc, strip_accents
+from apps.backend.shared.common.utils.text import nfc, strip_accents
 
 # Danh từ loại -> loại NER. Triều đại ("triều Nguyễn", "thời Minh Mạng") xếp vào
 # "thời gian": trong văn bản di sản chúng luôn là mốc thời gian, không phải nơi.

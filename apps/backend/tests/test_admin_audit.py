@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from apps.backend.models.admin_audit import AdminAuditEvent
+from apps.backend.data.models.admin_audit import AdminAuditEvent
 from apps.backend.services.admin_audit import record_event, safe_metadata
 from apps.backend.tests.test_admin_reviews import ReviewTests
 

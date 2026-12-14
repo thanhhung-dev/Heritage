@@ -1,7 +1,7 @@
 """Report real deployment prerequisites so the UI never promises unavailable actions."""
 import os
 from urllib.parse import urlparse
-from apps.backend.core.email import get_email_service
+from apps.backend.integrations.email import get_email_service
 
 
 def frontend_origin() -> str | None:

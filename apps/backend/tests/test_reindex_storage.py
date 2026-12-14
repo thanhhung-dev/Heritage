@@ -8,7 +8,7 @@ from botocore.response import StreamingBody
 from botocore.stub import Stubber
 from fastapi import HTTPException
 
-from apps.backend.core.r2 import R2Storage
+from apps.backend.integrations.r2 import R2Storage
 from apps.backend.services.reindex_worker import read_document
 
 

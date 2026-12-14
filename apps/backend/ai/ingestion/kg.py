@@ -6,7 +6,7 @@ import re
 from collections import Counter
 
 from apps.backend.ai.ingestion.corpus import INDEX_FILE, usable_names
-from apps.backend.common.utils.text import nfc
+from apps.backend.shared.common.utils.text import nfc
 
 U = "A-ZĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ"
 L = "a-zđàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"

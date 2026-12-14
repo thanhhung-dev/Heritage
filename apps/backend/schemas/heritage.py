@@ -94,6 +94,7 @@ class VoiceClipOut(BaseModel):
     video_url: str | None = None
     audio_url: str | None = None
     captions_url: str | None = None
+    captions_vtt: str | None = None
     bubble_text: str | None = None
     sort_order: int
     voice: VoiceOut
@@ -151,6 +152,18 @@ class SceneHighlightOut(BaseModel):
     rotation: dict[str, Any] | list[Any]
     scale: dict[str, Any] | list[Any]
     animation_type: str | None = None
+    start_seconds: FiniteFloat = Field(
+        default=0.0, ge=0, description="Inclusive narration time in seconds; defaults to 0 for existing highlights.",
+    )
+    end_seconds: FiniteFloat | None = Field(
+        default=None, description="Exclusive narration time in seconds; null keeps the model visible until scene exit.",
+    )
+
+    @model_validator(mode="after")
+    def valid_interval(self) -> "SceneHighlightOut":
+        if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds must be greater than start_seconds")
+        return self
 
 
 #######################################################################
@@ -196,6 +209,7 @@ class MetaverseSpawn(BaseModel):
 
 class MetaverseHighlightOut(InteractiveHighlightOut):
     lens_pos: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    mesh_name: str | None = None
     media_type: str | None = None
     media_alt: str | None = None
     media_credit: str | None = None
@@ -297,6 +311,7 @@ class ScenePlaybackOut(BaseModel):
 
     narrationUrl: str | None = None
     captionsUrl: str | None = None
+    captionsVtt: str | None = None
     timedHighlights: list[TimedHighlightOut] = Field(default_factory=list)
     exploreArea: dict[str, Any] | list[Any] | None = None
     exploreTitle: str | None = None

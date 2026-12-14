@@ -318,6 +318,7 @@ export function useConversationSession({
             abstained: response.abstained,
             replyContext: response.replyContext,
             followUpQuestions: response.followUpQuestions,
+            sceneNavigation: response.sceneNavigation,
           },
         ];
         showMessages(completed);

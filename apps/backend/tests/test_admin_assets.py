@@ -2,10 +2,10 @@ import asyncio
 import unittest
 from unittest.mock import patch
 from apps.backend.api.admin import assets
-from apps.backend.core.assets import configure_asset_policy
-from apps.backend.core.r2 import R2Storage
-from apps.backend.models.admin_asset import AdminAssetUpload
-from apps.backend.models.admin_audit import AdminAuditEvent
+from apps.backend.integrations.assets import configure_asset_policy
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.data.models.admin_asset import AdminAssetUpload
+from apps.backend.data.models.admin_audit import AdminAuditEvent
 from apps.backend.tests import test_admin_auth as fixtures
 from apps.backend.tests.test_admin_knowledge import MemoryS3
 from apps.backend.services.asset_validation import validate_svg

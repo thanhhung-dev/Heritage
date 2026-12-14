@@ -13,7 +13,7 @@ from fastapi.security import HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.core.security import (
+from apps.backend.shared.security import (
     create_access_token,
     create_password_reset_token,
     get_current_user,
@@ -21,9 +21,9 @@ from apps.backend.core.security import (
     verify_password,
     verify_reset_password_token,
 )
-from apps.backend.core.email import send_reset_password_email
-from apps.backend.db.base import AsyncSessionLocal
-from apps.backend.models.admin import AdminAccount
+from apps.backend.integrations.email import send_reset_password_email
+from apps.backend.data.db.base import AsyncSessionLocal
+from apps.backend.data.models.admin import AdminAccount
 from apps.backend.services.member_activity import is_setup_required, touch_last_active
 from apps.backend.services.member_setup import consume_setup_token
 from apps.backend.schemas.auth import (

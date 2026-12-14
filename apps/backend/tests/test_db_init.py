@@ -1,6 +1,6 @@
 import unittest
 
-from apps.backend.db.init_db import (
+from apps.backend.data.db.init_db import (
     PREDICATE_SEED,
     REQUIRED_EXTENSIONS,
     SEED_STATEMENTS,

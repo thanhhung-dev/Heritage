@@ -21,7 +21,8 @@ class OpenWebPolicyTests(unittest.IsolatedAsyncioTestCase):
                         patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult(
                             status='not_found'))) as lookup:
                     await web.research_heritage('Giá vé Lăng Tự Đức?', '', (), area_id='', context='',
-                        focus='', generate=Mock(), generation_details=Mock(),
+                        focus='', generate=Mock(return_value=json.dumps({'coverage': 'none', 'queries': []})),
+                        generation_details=lambda: SimpleNamespace(truncated=False),
                         assessment=web.EvidenceAssessment('none'))
                 lookup.assert_awaited_once()
                 self.assertEqual(lookup.call_args.kwargs['domains'], ())
@@ -54,21 +55,24 @@ class OpenWebPolicyTests(unittest.IsolatedAsyncioTestCase):
                 patch.dict(web._CACHE, {}, clear=True), \
                 patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult())) as lookup:
             await web.research_heritage('Giá vé?', '', (), area_id='', context='', focus='',
-                generate=Mock(), generation_details=Mock(), assessment=web.EvidenceAssessment('none'))
+                generate=Mock(return_value=json.dumps({'coverage': 'none', 'queries': []})),
+                generation_details=lambda: SimpleNamespace(truncated=False), assessment=web.EvidenceAssessment('none'))
         self.assertEqual(lookup.call_args.kwargs['domains'], ('tickets.example.org',))
         self.assertIsNone(web._allowed_url('https://other.example.org/page', ('tickets.example.org',)))
 
     async def test_open_web_still_grades_and_rejects_irrelevant_sources(self):
         source = web.WebEvidence('WEB-a', 'Thông tin của một địa điểm khác.', 'Vé',
                                  'https://tickets.example.org/hue', '')
-        generate = Mock(return_value=json.dumps({'grades': [{'source_id': 'WEB-a', 'coverage': 'none'}]}))
+        generate = Mock(side_effect=lambda **kw: json.dumps(
+            {'grades': [{'source_id': 'WEB-a', 'coverage': 'none'}]}
+            if kw.get('web_grade_schema') else {'coverage': 'none', 'queries': []}))
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test', 'WEB_RESEARCH_ENABLED': 'true'}, clear=True), \
                 patch.dict(web._CACHE, {}, clear=True), \
                 patch.object(web, '_lookup', AsyncMock(return_value=web.ResearchResult((source,), 'available'))):
             result = await web.research_heritage('Giá vé Lăng Tự Đức?', '', (), area_id='', context='',
                 focus='', generate=generate, generation_details=lambda: SimpleNamespace(truncated=False),
                 assessment=web.EvidenceAssessment('none'))
-        generate.assert_called_once()
+        self.assertEqual(generate.call_count, 3)  # Scope, source grading and a follow-up plan.
         self.assertEqual(result.evidence, ())
 
 

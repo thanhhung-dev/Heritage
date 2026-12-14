@@ -7,9 +7,9 @@ from uuid import uuid4
 from unittest.mock import patch
 
 from apps.backend.api.admin import rag
-from apps.backend.core import security
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.rag_pipeline import RagPipeline, ReindexJob
+from apps.backend.shared import security
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.rag_pipeline import RagPipeline, ReindexJob
 from apps.backend.tests import test_admin_auth as fixtures
 
 

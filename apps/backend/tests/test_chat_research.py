@@ -90,15 +90,24 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer'], 'Mình là trợ lý AI HeritageGraph.')
         self.assertEqual(result['answer_type'], 'conversation')
 
-    async def test_visitor_ops_skip_embedding_web_and_generation(self):
+    async def test_visitor_ops_prefer_internal_rag_before_web(self):
+        ticket = SimpleNamespace(
+            id='ticket-1', text='Vé lẻ Cung An Định: người lớn 50.000 đồng, trẻ em miễn phí.',
+            active_area_id='cung-an-dinh',
+            to_source=lambda: {'passage_id': 'ticket-1', 'active_area_id': 'cung-an-dinh'},
+        )
+        self.repository.search_evidence.return_value = SimpleNamespace(evidence=[ticket])
+        self.generate.return_value = json.dumps({
+            'answer_type': 'answered',
+            'answer': 'Giá vé lẻ Cung An Định là 50.000 đồng cho người lớn và miễn phí cho trẻ em.',
+            'source_ids': ['ticket-1'],
+        })
         with patch('apps.backend.services.companion_chat.research_heritage', AsyncMock()) as research:
-            result = await self.answer(ChatRequest(message='Giá vé bao nhiêu?'))
-        self.repository.search_evidence.assert_not_awaited()
+            result = await self.answer(ChatRequest(message='Giá vé ở đây bao nhiêu?', active_area_id='cung-an-dinh'))
+        self.repository.search_evidence.assert_awaited_once()
         research.assert_not_awaited()
-        self.generate.assert_not_called()
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
-        self.assertEqual(result['sources'], [])
-        self.assertIn('thông báo chính thức', result['answer'])
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual([source['passage_id'] for source in result['sources']], ['ticket-1'])
 
     async def test_scoped_rag_filters_other_area_passages(self):
         self.repository.search_evidence.return_value = SimpleNamespace(evidence=[SimpleNamespace(
@@ -170,15 +179,14 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         lookup.assert_awaited_once()
         self.assertEqual(result.status, 'available')
 
-    async def test_explicit_search_runs_with_empty_evidence(self):
+    async def test_explicit_search_stops_when_scope_cannot_be_verified(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Tìm trên web vợ vua Tự Đức', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
-        lookup.assert_awaited_once()
-        # Search still runs, but invalid grading cannot release unverified excerpts.
-        self.assertEqual(result.status, 'not_found')
+        lookup.assert_not_awaited()
+        self.assertEqual(result.status, 'scope_unverified')
 
     async def test_standalone_lookup_extracts_sources_without_a_tour_name(self):
         import httpx
@@ -257,15 +265,14 @@ class ChatResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repository.search_evidence.call_args.args[0], question)
 
 
-    async def test_empty_rag_searches_without_a_coverage_generation(self):
+    async def test_empty_standalone_rag_still_requires_scope_validation(self):
         with patch.dict(os.environ, {'TAVILY_API_KEY': 'test-key', 'WEB_RESEARCH_ENABLED': 'true'}), \
              patch('apps.backend.services.web_research._lookup',
                    AsyncMock(return_value=ResearchResult((self.web,), 'available'))) as lookup:
             result = await research_heritage('Vua Tự Đức có mấy người con nuôi?', '', (), area_id='', context='',
                 focus='', generate=lambda **kw: 'invalid JSON', generation_details=self.details)
-        # Empty standalone RAG skips planning, not the post-search evidence check.
-        self.assertEqual(result.status, 'not_found')
-        lookup.assert_awaited_once()
+        self.assertEqual(result.status, 'scope_unverified')
+        lookup.assert_not_awaited()
 
 
     def test_grounded_person_question_is_not_limited_to_places_and_artifacts(self):

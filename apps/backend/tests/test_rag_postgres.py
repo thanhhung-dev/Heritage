@@ -14,10 +14,10 @@ from fastapi import HTTPException
 import httpx
 from sqlalchemy import select, text
 
-from apps.backend.core.r2 import R2Storage
-from apps.backend.core.search import PassageStore
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.rag_pipeline import ReindexJob
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.integrations.search import PassageStore
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.rag_pipeline import ReindexJob
 from apps.backend.schemas.rag_pipeline import PipelineCreate
 from apps.backend.services.rag_pipeline import PipelineService
 from apps.backend.services.reindex_worker import run_next

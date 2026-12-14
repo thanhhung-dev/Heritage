@@ -26,6 +26,7 @@ interface ChatOverlayWidgetProps {
   onLoadOlder?: () => void;
   areaLabel?: string;
   sceneLabel?: string;
+  question?: string | null;
   suggestions?: readonly { label: string; value: string }[];
   error: string | null;
   onInputChange: (value: string) => void;
@@ -115,6 +116,7 @@ export function ChatOverlayWidget(props: ChatOverlayWidgetProps) {
         Kéo thanh tiêu đề để di chuyển cửa sổ chat. Dùng phím mũi tên khi được chọn; giữ Shift để di chuyển nhanh hơn.
       </span>
       <ChatToggleButton panelId={panelId} open={isOpen} bouncing={justClosed} online={online} buttonRef={trigger}
+        question={props.question}
         onClick={() => isOpen ? close() : open()} />
         <section ref={panel} id={panelId} data-chat-panel data-open={isOpen}
           data-chat-phase={props.sending ? "thinking" : hasConversation ? "conversation" : "welcome"}

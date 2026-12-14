@@ -28,13 +28,22 @@ function rippleNormals() {
   return texture;
 }
 
+interface FftWaterInstance {
+  mesh: THREE.Object3D;
+  place: (next: HeritageWater) => void;
+  update: (time: number) => void;
+  dispose: () => void;
+}
+
 /** Water lives in world coordinates and is independent of the loaded GLB. */
 export function createWater(scene: THREE.Scene, options: {
+  renderer?: THREE.WebGLRenderer | null;
   linearFloat?: boolean; onChange?: () => void; onError?: (error: unknown) => void;
 } = {}) {
   let mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshPhysicalMaterial> | null = null;
-  let fft: ReturnType<typeof import("./fft-water")["createFftWater"]> | null = null;
+  let fft: FftWaterInstance | null = null;
   let fftModule: Promise<typeof import("./fft-water")> | null = null;
+  let directedModule: Promise<typeof import("./directed-ocean/directed-ocean-water")> | null = null;
   let signature = "", token = 0, time = 0, rate = 24;
   let disposed = false;
   let elapsed = 0;
@@ -65,6 +74,27 @@ export function createWater(scene: THREE.Scene, options: {
         if (fft && signature === next) { fft.place(config); return; }
         clearFft();
         const snapshot = structuredClone(config);
+        const renderer = options.renderer;
+        const useDirectedGpu = Boolean(
+          renderer &&
+          renderer.capabilities.isWebGL2 &&
+          renderer.extensions.has("EXT_color_buffer_float"),
+        );
+        if (useDirectedGpu && renderer) {
+          directedModule ??= import("./directed-ocean/directed-ocean-water");
+          return directedModule.then(({ createDirectedOceanWater }) => {
+            if (disposed || version !== token) return;
+            fft = createDirectedOceanWater(snapshot, renderer);
+            fft.update(time);
+            signature = next;
+            rate = snapshot.quality === "economy" ? 30 : 60;
+            scene.add(fft.mesh);
+            options.onChange?.();
+          }).catch((error: unknown) => {
+            directedModule = null;
+            if (!disposed && version === token) options.onError?.(error);
+          });
+        }
         fftModule ??= import("./fft-water");
         return fftModule.then(({ createFftWater }) => {
           if (disposed || version !== token) return;

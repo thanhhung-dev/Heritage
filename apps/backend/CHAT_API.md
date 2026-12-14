@@ -13,6 +13,12 @@ progress for logs, the two baseline failures and remaining acceptance gates.
 Both legacy and refactored router paths mount `api/conversations.py` around
 `services/conversations.py`.
 
+## Tour questions answer without a scene handoff
+
+The chat no longer plans a move to another scene before answering. A question about an object elsewhere in the active tour goes through the ordinary internal-evidence and answer pipeline from the scene where it was asked. Missing evidence still leads to the existing fallback or abstention; scene metadata is never evidence. A selected highlight remains limited to its reviewed passages, and scene-specific conversation histories remain separate.
+
+The optional request field `scene_navigation` is accepted but ignored for older clients. New responses set `scene_navigation` to `null`; old saved responses may retain their original invitation in history, without interactive move/answer-here controls. No schema migration or change to old conversation data is needed.
+
 ## Scene conversation update — 2026-12-01
 
 The current conversation scope is now account + heritage + canonical area + scene.
@@ -310,11 +316,14 @@ responses with no sources. The server permits the destination name only for
 navigation and falls back to safe wording if the model cites evidence, emits
 links/source labels, dates, or historical claims in that response.
 
-An area-locked tour turn in source-required mode makes one structured generation
-call, including greetings and explicit out-of-scope questions. Companion mode
-returns a pure greeting or a visitor-operations question (ticket price, opening
-hours, parking) without retrieval, web search, or a model call. A selected badge
-with no reviewed links or no usable linked evidence abstains without invoking the model.
+An area-locked tour turn in source-required mode uses structured generation,
+including greetings and explicit out-of-scope questions. Companion mode returns
+a pure greeting without retrieval or a model call. Visitor-operations questions
+(ticket price, opening hours, parking) retrieve internal evidence first and use
+web research only when that evidence is absent or insufficient. A scene question
+may retry at area scope before web research, but a selected badge never widens
+beyond its reviewed links. A selected badge with no reviewed links or no usable
+linked evidence abstains without invoking the model.
 The internal JSON contains `answer_type`, `answer`, `source_ids` and optional
 `follow_up_questions`. `answered` still requires citations belonging to the
 bounded active-area Passages. A partially supported answer remains `answered`:

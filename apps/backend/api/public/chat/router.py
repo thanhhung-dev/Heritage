@@ -11,28 +11,28 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from apps.backend.ai.answering.conversation import (
-    ConversationAnswer, append_graph_follow_up_hint, evidence_cite_id, grounded_source_ids,
+    ConversationAnswer, append_graph_follow_up_hint, prompt_evidence,
     dialogue_turns, is_social_turn, related_follow_ups, rewrite_followup,
     visible_answer,
 )
 from apps.backend.api.public.chat.schemas import ChatRequest, ChatResponse, ChatSuggestionsResponse
-from apps.backend.common.config import chat_requires_sources, chat_timeout_seconds
+from apps.backend.shared.common.config import chat_requires_sources, chat_timeout_seconds
 from apps.backend.services.companion_chat import CompanionChatError, answer_as_companion
-from apps.backend.ai.providers.llm import generate_response, get_generation_details
-from apps.backend.core.observability import correlation_id, observe_grounded_qa, rag_observation
-from apps.backend.common.search.opensearch import PassageStore, SearchError
+from apps.backend.integrations.providers.llm import generate_response, get_generation_details
+from apps.backend.shared.observability import correlation_id, observe_grounded_qa, rag_observation
+from apps.backend.integrations.common.search.opensearch import PassageStore, SearchError
 from apps.backend.ai.retrieval.passages import EmbeddingError, PassageRepository, PassageSearch, RetrievalQuery
 
 from apps.backend.services.tour_chat import TourChatError, answer_in_area
 from apps.backend.services.tour_suggestions import suggest_tour_questions
-from apps.backend.services.answer_cache import RedisAnswerStore, answer_cache_lifespan
+from apps.backend.integrations.answer_cache import RedisAnswerStore, answer_cache_lifespan
 
 from apps.backend.api.conversations import abort_llama_on_disconnect, get_chat_db, get_conversation_service, mount_conversation_routes, publish_stream_status, validated_tour_context
 from apps.backend.services.chat_context import question_with_context
 from apps.backend.services.evidence_context import (
     ASSESS_CONTEXT_BUDGET, COMBINED_ANSWER_BUDGET, answer_budget, answer_max_tokens, compact_evidence,
 )
-from apps.backend.services.graph_index import complete_relation_citations, evidence_relation_groups
+from apps.backend.services.graph_index import evidence_relation_groups
 from apps.backend.services.web_research import WEB_LABEL, ResearchResult, research_heritage, search_assessment, web_search_requested
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,7 @@ async def chat_suggestions(
     reply_context = await validated_tour_context(req)
     if reply_context is None:
         raise HTTPException(422, "Không thể xác minh ngữ cảnh tham quan.")
+    suggestion_timeout = min(chat_timeout_seconds(), 60.0)
     try:
         async with abort_llama_on_disconnect(request):
             suggestions = await asyncio.wait_for(
@@ -65,13 +66,13 @@ async def chat_suggestions(
                     generate=generate_response,
                     generation_details=get_generation_details,
                     answer_cache=getattr(request.app.state, "answer_cache", None),
-                    timeout=min(chat_timeout_seconds(), 8.0),
+                    timeout=min(chat_timeout_seconds(), 45.0),
                 ),
-                timeout=min(chat_timeout_seconds(), 8.5),
+                timeout=suggestion_timeout,
             )
     except TimeoutError:
         log.warning("tour_opening_suggestions_failed reason=timeout area_id=%s timeout_seconds=%.3f",
-                    req.active_area_id, min(chat_timeout_seconds(), 8.5))
+                    req.active_area_id, suggestion_timeout)
         suggestions = []
     return ChatSuggestionsResponse(active_area_id=req.active_area_id, suggestions=suggestions)
 
@@ -136,11 +137,16 @@ async def chat_stream(req: ChatRequest, request: Request, repository: PassageRep
                     _chat(req, repository, on_status=report,
                           answer_cache=getattr(request.app.state, "answer_cache", None)), timeout=timeout,
                 ))
+                last_sent = time.monotonic()
                 while not task.done() or not queue.empty():
                     try:
                         stage = await asyncio.wait_for(queue.get(), timeout=0.1)
                     except TimeoutError:
+                        if time.monotonic() - last_sent >= 10.0:
+                            last_sent = time.monotonic()
+                            yield ": keepalive\n\n"
                         continue
+                    last_sent = time.monotonic()
                     yield encode({"type": "status", "stage": stage})
                 result = await task
                 yield encode({"type": "result", "data": result.model_dump()})
@@ -354,13 +360,12 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         log.exception("LLM generation lỗi")
         raise HTTPException(status_code=503, detail="Model trả lời hiện không khả dụng.") from None
 
-    cited = grounded_source_ids(parsed.source_ids, {evidence_cite_id(item) for item in answer_pack.evidence})
-    if not cited or not complete_relation_citations(set(cited), answer_pack.evidence):
+    selected = prompt_evidence(answer_pack.evidence, details)
+    if parsed.answer_type != "answered" or not selected:
         return ChatResponse(
             answer=missing, sources=[], resolution_status="not_found",
             answer_type="insufficient_evidence",
         )
-    selected = [item for item in answer_pack.evidence if evidence_cite_id(item) in cited]
     observe_grounded_qa(
         os.environ.get("OBSERVABILITY_CONTENT_CAPTURE", "metadata"),
         model=details.model, corpus_version="opensearch",
@@ -380,7 +385,7 @@ async def _chat(req: ChatRequest, repository: PassageRepository, *, on_status=No
         resolution_status="resolved",
         answer_type="answered",
         follow_up_questions=related_follow_ups(
-            parsed.follow_up_questions, asked,
+            [], asked,
             graph_context=result.graph_context, evidence=selected,
         ),
     )

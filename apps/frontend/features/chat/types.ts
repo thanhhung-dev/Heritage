@@ -1,6 +1,18 @@
 export type TourMode = "scene" | "standard" | "free" | "walk";
 export type NarrationStatus = "unavailable" | "not_started" | "partial" | "completed" | "skipped";
 
+export interface SceneDestination {
+  scene_id: number;
+  scene_key: string;
+  scene_title: string;
+  reason: string;
+}
+
+export interface SceneNavigationOffer {
+  question: string;
+  destinations: SceneDestination[];
+}
+
 export interface TourChatContext {
   scene_id: number;
   mode: TourMode;
@@ -44,4 +56,5 @@ export interface Message {
   abstained?: boolean;
   replyContext?: TourReplyContext;
   followUpQuestions?: string[];
+  sceneNavigation?: SceneNavigationOffer;
 }

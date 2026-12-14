@@ -1,8 +1,8 @@
 from sqlalchemy import func,select
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.admin_review import DocumentReview
-from apps.backend.models.rag_pipeline import RagPipeline,ReindexJob
-from apps.backend.models.heritage import Heritage
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.admin_review import DocumentReview
+from apps.backend.data.models.rag_pipeline import RagPipeline,ReindexJob
+from apps.backend.data.models.heritage import Heritage
 from apps.backend.services.admin_audit import list_events
 from apps.backend.services.admin_common import require_tables
 

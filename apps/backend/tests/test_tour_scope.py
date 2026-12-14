@@ -117,6 +117,38 @@ class ScopeContractTests(unittest.TestCase):
                         heritage_context={"slug": "cung-an-dinh"})
         self.assertEqual(question_outside_area("Cung An Định ở đâu?", resolve_area(AREA)), area)
 
+    def test_da_nang_bridge_tours_have_distinct_scopes(self):
+        cau_rong = resolve_area("cau-rong")
+        self.assertEqual(cau_rong.id, "cau-rong")
+        self.assertEqual(cau_rong.title, "Cầu Rồng")
+        for alias in ("dragon-bridge", "Cầu Rồng", "Dragon Bridge"):
+            self.assertEqual(resolve_area(alias), cau_rong)
+
+        cau_song_han = resolve_area("cau-song-han")
+        self.assertEqual(cau_song_han.id, "cau-song-han")
+        self.assertEqual(cau_song_han.title, "Cầu Sông Hàn")
+        for alias in ("han-river-bridge", "Cầu Sông Hàn", "Cầu Quay Sông Hàn", "Han River Bridge"):
+            self.assertEqual(resolve_area(alias), cau_song_han)
+
+        self.assertEqual(
+            ChatRequest(message="Xin chào", active_area_id="cau-rong",
+                        heritage_context={"slug": "cau-rong"}).active_area_id,
+            "cau-rong",
+        )
+        self.assertEqual(
+            ChatRequest(message="Xin chào", active_area_id="cau-song-han",
+                        heritage_context={"slug": "cau-song-han"}).active_area_id,
+            "cau-song-han",
+        )
+        with self.assertRaises(ValidationError):
+            ChatRequest(message="Xin chào", active_area_id="cau-rong",
+                        heritage_context={"slug": "cau-song-han"})
+
+        self.assertEqual(question_outside_area("Cầu Sông Hàn quay lúc mấy giờ?", cau_rong), cau_song_han)
+        self.assertEqual(question_outside_area("Cầu Quay Sông Hàn ở đâu?", cau_rong), cau_song_han)
+        self.assertEqual(question_outside_area("Cầu Rồng phun lửa khi nào?", cau_song_han), cau_rong)
+        self.assertIsNone(question_outside_area("Cầu Rồng bắc qua sông Hàn dài bao nhiêu mét?", cau_rong))
+
     def test_rejects_unknown_mismatched_and_unbounded_context(self):
         cases = [dict(active_area_id="unknown"), dict(heritage_context={}),
                  dict(active_area_id=AREA, heritage_context={"slug": "lang-minh-mang"}),
@@ -291,7 +323,7 @@ class AreaApiTests(unittest.TestCase):
                     first = client.post("/api/chat", json={"message": asked, "active_area_id": AREA})
                 suggestion = first.json()["follow_up_questions"][0]
                 self.assertEqual(suggestion, "Lịch sử của Bi Đình trong Lăng Tự Đức có gì đáng chú ý?")
-                uncited = {"answer_type": "answered", "answer": "Khắc năm 9999.", "source_ids": ["missing"]}
+                uncited = {"answer_type": "insufficient_evidence", "answer": "Tư liệu chưa nêu năm khắc."}
                 with TestClient(app) as client, patch.object(api, "generate_response", return_value=json.dumps(uncited)):
                     rejected = client.post("/api/chat", json={"message": suggestion, "active_area_id": AREA})
                 self.assertEqual(repository.search_evidence.await_args.args[0], suggestion)
@@ -476,11 +508,10 @@ class AreaApiTests(unittest.TestCase):
             self.assertNotIn("trực tiếp khắc", response.json()["answer"])
             self.assertEqual(generate.call_count, 1)
 
-    def test_cited_partial_abstention_is_kept(self):
+    def test_partial_answer_is_kept_without_model_citations(self):
         raw = {
-            "answer_type": "insufficient_evidence",
+            "answer_type": "answered",
             "answer": "Passage không nêu năm xây Khiêm Lăng. Lương Khiêm thuộc đợt xây Khiêm Cung năm 1864.",
-            "source_ids": ["42"],
         }
         for response, _, _ in self.exercise("Khiêm Lăng được xây khi nào?", raw=raw):
             self.assertEqual(response.status_code, 200, response.text)
@@ -544,13 +575,13 @@ class AreaApiTests(unittest.TestCase):
                 self.assertEqual(response.json()["sources"], [])
                 self.assertEqual(generate.call_count, 1)
 
-    def test_invalid_citations_return_related_evidence(self):
+    def test_legacy_citation_cannot_select_a_foreign_reference(self):
         for response, _, _ in self.exercise(raw={"answer_type": "answered", "answer": "Khiêm Lăng", "source_ids": ["foreign"]}):
             self.assertEqual(response.status_code, 200)
             data = response.json()
-            self.assertEqual(data["answer_type"], "insufficient_evidence")
-            self.assertEqual(data["sources"], [])
-            self.assertNotIn(self.evidence.text, data["answer"])
+            self.assertEqual(data["answer_type"], "answered")
+            self.assertEqual([s["passage_id"] for s in data["sources"]], ["42"])
+            self.assertEqual(data["answer"], "Khiêm Lăng")
 
     def test_outage_and_unknown_area_never_fall_back_to_global(self):
         for response, _, generate in self.exercise(error=RuntimeError("secret-url")):
@@ -570,13 +601,12 @@ class AreaApiTests(unittest.TestCase):
             for response, _, _ in self.exercise():
                 self.assertEqual(response.status_code, 504)
 
-    def test_uncited_claim_is_replaced_by_related_evidence(self):
-        for response, _, _ in self.exercise(raw={"answer_type": "answered", "answer": "Khiêm Lăng xây năm 9999.", "source_ids": []}):
+    def test_grounded_answer_needs_only_type_and_text(self):
+        for response, _, _ in self.exercise(raw={"answer_type": "answered", "answer": self.evidence.text}):
             data = response.json()
-            self.assertEqual(data["answer_type"], "insufficient_evidence")
-            self.assertEqual(data["sources"], [])
-            self.assertNotIn("9999", data["answer"])
-            self.assertNotIn(self.evidence.text, data["answer"])
+            self.assertEqual(data["answer_type"], "answered")
+            self.assertEqual(data["answer"], self.evidence.text)
+            self.assertEqual([s["passage_id"] for s in data["sources"]], ["42"])
 
     def test_locked_generation_is_single_turn_without_history(self):
         from apps.backend.tests.test_chat_api import patched_llama_http
@@ -619,7 +649,7 @@ class AreaApiTests(unittest.TestCase):
             self.assertIn("nối mạch", prompt[-1]["content"])
             self.assertNotIn("not evidence", prompt[-1]["content"])
             self.assertEqual(set(payload["response_format"]["schema"]["required"]),
-                             {"answer_type", "answer", "source_ids"})
+                             {"answer_type", "answer"})
             self.assertEqual(response.json()["sources"], [{"passage_id": "42", "active_area_id": AREA}])
             repository.search_evidence.assert_awaited_once_with(
                 "Ông sống ở đây thế nào?\nCảnh đang xem: Hòa Khiêm Điện", active_area_id=AREA,
@@ -627,7 +657,7 @@ class AreaApiTests(unittest.TestCase):
 
 class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
     async def test_hybrid_filters_both_branches_and_rechecks_hits(self):
-        for module_name in ("apps.backend.core.search", "apps.backend.common.search.opensearch"):
+        for module_name in ("apps.backend.integrations.search", "apps.backend.integrations.common.search.opensearch"):
             with patch.object(REGISTRY, "register"):
                 module = importlib.import_module(module_name)
             requests = []
@@ -669,7 +699,7 @@ class ScopedRetrievalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.search.call_args.kwargs["active_area_id"], AREA)
 
     async def test_import_metadata_is_explicit_consistent_and_preserves_ids(self):
-        for module_name in ("apps.backend.db.import_passages", "apps.backend.ai.ingestion.import_passages"):
+        for module_name in ("apps.backend.data.db.import_passages", "apps.backend.ai.ingestion.import_passages"):
             with patch.object(REGISTRY, "register"):
                 module = importlib.import_module(module_name)
             store = SimpleNamespace(ensure_index=AsyncMock(), index_passages=AsyncMock())

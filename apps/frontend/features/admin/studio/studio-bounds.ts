@@ -7,7 +7,7 @@ export function studioBoundsGeometry(area: Pick<StudioExploreAreaConfig, 'min_bo
 }
 export function setStudioBounds(area: StudioExploreAreaConfig, center: Vector3Tuple, size: Vector3Tuple): StudioExploreAreaConfig {
   if (axes.some(axis => !Number.isFinite(center[axis]) || !Number.isFinite(size[axis]) || size[axis] <= 0
-    || Math.abs(center[axis]) + size[axis] / 2 > 1_000_000)) throw Error('Tâm và kích thước vùng khám phá không hợp lệ.');
+    || Math.abs(center[axis]) + size[axis] / 2 > 1_000_000)) throw Error('Explore area center and dimensions are invalid.');
   const min_bounds = {} as Vector3Tuple, max_bounds = {} as Vector3Tuple;
   axes.forEach(axis => { min_bounds[axis] = center[axis] - size[axis] / 2; max_bounds[axis] = center[axis] + size[axis] / 2; });
   return { ...area, min_bounds, max_bounds };

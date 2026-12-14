@@ -101,12 +101,12 @@ class EvidenceFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events.count('answer'), 2)
         self.assertEqual(result['sources'][0]['passage_id'], 'WEB-fixture')
 
-    async def test_invalid_citation_does_not_search_again(self):
+    async def test_legacy_citation_is_ignored_and_prompt_source_is_returned(self):
         self.internal_coverage = 'sufficient'
         self.answer_source = 'invented'
         result = await self.answer()
-        self.assertEqual(result['answer_type'], 'insufficient_evidence')
-        self.assertEqual(result['sources'], [])
+        self.assertEqual(result['answer_type'], 'answered')
+        self.assertEqual([s['passage_id'] for s in result['sources']], ['42'])
         self.assertEqual(self.events, ['rag', 'answer'])
         self.lookup.assert_not_awaited()
 

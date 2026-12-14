@@ -18,8 +18,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from apps.backend.ai.ingestion.metadata import resolve_metadata
-from apps.backend.core.corpus import chunk_text_spans
-from apps.backend.core.document_text import IngestionError, extract_text
+from apps.backend.ai.ingestion.wiki_corpus import chunk_text_spans
+from apps.backend.ai.ingestion.document_text import IngestionError, extract_text
 from pipelines.ingestion.package import PackageValidationError, validate_package
 
 MAX_BYTES = 16 * 1024 * 1024

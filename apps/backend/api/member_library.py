@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy import select
-from apps.backend.core.security import get_auth_db, get_current_user
-from apps.backend.core.r2 import R2Storage
-from apps.backend.models.knowledge import KnowledgeDocument
+from apps.backend.shared.security import get_auth_db, get_current_user
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.data.models.knowledge import KnowledgeDocument
 from apps.backend.services.member_schema import workspace_ready
 from apps.backend.services.member_library_access import permitted_documents
 

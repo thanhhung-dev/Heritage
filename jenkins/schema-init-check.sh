@@ -18,5 +18,5 @@ for _ in {1..60}; do docker exec "$name" pg_isready -U postgres -d heritage_ci >
 docker exec "$name" pg_isready -U postgres -d heritage_ci >/dev/null
 export DATABASE_URL="postgresql+psycopg://postgres:ci@127.0.0.1:${port}/heritage_ci"
 
-python -m apps.backend.db.init_db
-python -m apps.backend.db.init_db
+python -m apps.backend.data.db.init_db
+python -m apps.backend.data.db.init_db

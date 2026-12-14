@@ -10,16 +10,16 @@ export function keyframeFromPose(id: string, label: string, time_sec: number, po
 export function toKeyframeMotion(camera: StudioCameraConfig): StudioCameraConfig {
   if (camera.keyframes.length >= 2) return { ...camera, mode: 'keyframes' };
   return { ...camera, mode: 'keyframes', keyframes: [
-    keyframeFromPose(crypto.randomUUID(), 'Góc đầu', 0, getStudioPose(camera, 'start'), camera.easing),
-    keyframeFromPose(crypto.randomUUID(), 'Góc cuối', camera.duration_sec, getStudioPose(camera, 'end'), camera.easing),
+    keyframeFromPose(crypto.randomUUID(), 'Start pose', 0, getStudioPose(camera, 'start'), camera.easing),
+    keyframeFromPose(crypto.randomUUID(), 'End pose', camera.duration_sec, getStudioPose(camera, 'end'), camera.easing),
   ] };
 }
 
 export function appendStudioKeyframe(camera: StudioCameraConfig, pose: EditorPose): StudioCameraConfig {
   const time = camera.keyframes.length ? Math.max(...camera.keyframes.map(frame => frame.time_sec)) + 4 : 0;
-  if (time > 86400 || camera.keyframes.length >= 1000) throw Error('Đã đạt giới hạn keyframe hoặc thời lượng.');
+  if (time > 86400 || camera.keyframes.length >= 1000) throw Error('Keyframe or duration limit reached.');
   return { ...camera, mode: 'keyframes', duration_sec: Math.max(time, camera.duration_sec), keyframes: [...camera.keyframes,
-    keyframeFromPose(crypto.randomUUID(), `Góc quay ${camera.keyframes.length + 1}`, time, pose, camera.easing)] };
+    keyframeFromPose(crypto.randomUUID(), `Keyframe ${camera.keyframes.length + 1}`, time, pose, camera.easing)] };
 }
 
 export function captureStudioKeyframe(camera: StudioCameraConfig, id: string, pose: EditorPose): StudioCameraConfig {

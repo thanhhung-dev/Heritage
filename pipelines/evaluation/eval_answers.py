@@ -16,8 +16,8 @@ from pathlib import Path
 
 import httpx
 
-from apps.backend.core.prompt import chat_messages
-from apps.backend.core.textutil import sentences
+from apps.backend.ai.answering.grounded_prompt import chat_messages
+from apps.backend.shared.textutil import sentences
 
 
 def main():

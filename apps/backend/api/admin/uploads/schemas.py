@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from apps.backend.common.schemas.admin import AdminInput
+from apps.backend.schemas.common.admin import AdminInput
 
 
 class UploadCreate(AdminInput):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from apps.backend.ai.retrieval.passages import PassageRepository
-from apps.backend.common.search.opensearch import PassageStore
+from apps.backend.integrations.common.search.opensearch import PassageStore
 
 AREA = 'lang-tu-duc'
 
@@ -196,7 +196,7 @@ class RerankCandidateSearchTests(unittest.IsolatedAsyncioTestCase):
 
 class RerankerProviderTests(unittest.TestCase):
     def setUp(self):
-        self.provider = importlib.import_module('apps.backend.ai.providers.reranker')
+        self.provider = importlib.import_module('apps.backend.integrations.providers.reranker')
 
     def test_defaults_enable_reranking_without_similarity_filter(self):
         for settings in (self.provider.RerankSettings(), self.provider.RerankSettings.from_env({})):
@@ -262,7 +262,7 @@ class RerankerProviderTests(unittest.TestCase):
 
 class RerankerQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_queued_request_does_not_run_inference(self):
-        provider = importlib.import_module('apps.backend.ai.providers.reranker')
+        provider = importlib.import_module('apps.backend.integrations.providers.reranker')
         started = threading.Event()
         release = threading.Event()
         calls = []

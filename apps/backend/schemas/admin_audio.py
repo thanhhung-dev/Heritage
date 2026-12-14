@@ -54,6 +54,7 @@ class VoiceClipOut(BaseModel):
     voice: VoiceChoice
     audio_url: str | None
     captions_url: str | None
+    captions_vtt: str | None = None
     bubble_text: str | None
     sort_order: int
     signature: str

@@ -10,7 +10,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from apps.backend.common.config import PROJECT_ROOT
+from apps.backend.shared.common.config import PROJECT_ROOT
 
 CORPUS_DIR = PROJECT_ROOT / "corpus" / "wiki_by_location"
 INDEX_FILE = PROJECT_ROOT / "corpus" / "locations_index.json"

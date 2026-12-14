@@ -49,6 +49,21 @@ navigation usable. These keys contain presentation preferences only.
 References: [Lucide global styling](https://lucide.dev/guide/lucide/advanced/global-styling)
 and [Lucide for React](https://lucide.dev/guide/react).
 
+## Audio available for a place
+
+Audio & Transcript and the Studio audio tab list existing MP3, WAV, OGG and M4A
+files from `storage/<province>/<heritage-slug>/audio/`, including language
+subfolders and paginated results. The folder and public URL base come from an
+existing model, image or audio asset on the selected heritage. Display region
+labels are never treated as storage keys. If no asset identifies the folder, the
+editor explains this and still permits a new upload.
+
+Listing uses the existing authenticated Heritage R2 browser and its
+`heritage.read` grant. A narration track must exist before selecting a file.
+Selection changes the draft only; Save attaches the URL through the existing
+audio API. It does not copy or delete R2 files, automatically assign tracks, or
+change the upload destination.
+
 ## Verification
 
 The December 1, 2026 redesign was checked with TypeScript, ESLint, and 21 targeted

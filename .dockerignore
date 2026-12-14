@@ -10,7 +10,7 @@
 !pipelines/graph/**
 apps/backend/.venv
 apps/backend/venv
-apps/backend/models/*.safetensors
+apps/backend/data/models/*.safetensors
 corpus/.wiki_cache
 **/__pycache__
 **/*.pyc

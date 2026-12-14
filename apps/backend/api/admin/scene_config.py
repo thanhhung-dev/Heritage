@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.backend.api.admin.scenes import ResourceId
-from apps.backend.core.security import get_auth_db, require_admin
+from apps.backend.shared.security import get_auth_db, require_admin
 from apps.backend.schemas.scene_config import SceneConfigOut, SceneConfigUpdate
 from apps.backend.services.scene_config import SceneConfigService
 

@@ -1,8 +1,8 @@
 """Authenticated current-user information; preserve the existing auth URLs."""
 from fastapi import APIRouter, Depends
 
-from apps.backend.common.schemas.auth import ErrorResponse, UserResponse
-from apps.backend.common.security import get_current_user
+from apps.backend.schemas.common.auth import ErrorResponse, UserResponse
+from apps.backend.shared.common.security import get_current_user
 
 router = APIRouter(prefix='/api/auth', tags=['Authentication'])
 

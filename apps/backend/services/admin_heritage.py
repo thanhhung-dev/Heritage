@@ -2,10 +2,10 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from apps.backend.core.assets import asset_policy
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.language import Language
-from apps.backend.models.scene import Scene
+from apps.backend.integrations.assets import asset_policy
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.language import Language
+from apps.backend.data.models.scene import Scene
 from apps.backend.schemas.admin_heritage import AdminHeritageOut, ASSET_FIELDS, HeritageFields
 from apps.backend.services.admin_audit import record_event
 from apps.backend.services.admin_common import require_tables, require_version

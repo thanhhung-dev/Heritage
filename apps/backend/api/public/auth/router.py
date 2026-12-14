@@ -12,14 +12,14 @@ from fastapi.security import HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.backend.common.security import (
+from apps.backend.shared.common.security import (
     create_access_token,
     hash_password,
     verify_password,
 )
-from apps.backend.common.db.base import AsyncSessionLocal
-from apps.backend.common.models.admin import AdminAccount
-from apps.backend.common.schemas.auth import ErrorResponse, UserResponse
+from apps.backend.data.common.db.base import AsyncSessionLocal
+from apps.backend.data.common.models.admin import AdminAccount
+from apps.backend.schemas.common.auth import ErrorResponse, UserResponse
 from apps.backend.api.public.auth.schemas import (
     GoogleAuthRequest,
     LoginRequest,

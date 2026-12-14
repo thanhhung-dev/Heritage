@@ -5,7 +5,7 @@ import { isConversationId, requestConversationHistory } from "@/lib/conversation
 import { requestSceneChat } from "@/lib/scene-chat-request";
 import { safeSourceUrl } from "@/lib/safe-source-url";
 import { validateTourReply } from "@/lib/tour-chat-scope";
-import type { Message, Source, TourChatContext, TourReplyContext } from "@/features/chat/types";
+import type { Message, Source, TourChatContext, TourReplyContext, SceneNavigationOffer } from "@/features/chat/types";
 
 export interface ChatContextMessage {
   role: "user" | "assistant";
@@ -37,6 +37,7 @@ export interface ChatReply {
   needsUserChoice: boolean;
   abstained: boolean;
   replyContext?: TourReplyContext;
+  sceneNavigation?: SceneNavigationOffer;
 }
 
 export type ChatProgressStage =
@@ -111,6 +112,20 @@ function replyContextFrom(value: unknown): TourReplyContext | undefined {
   return value as unknown as TourReplyContext;
 }
 
+function navigationFrom(value: unknown): SceneNavigationOffer | undefined {
+  if (value == null) return undefined;
+  if (!isRecord(value) || typeof value.question !== "string" || !value.question.trim() || value.question.length > 8000
+      || !Array.isArray(value.destinations) || value.destinations.length < 1 || value.destinations.length > 3
+      || value.destinations.some((item: unknown) => !isRecord(item)
+        || !Number.isSafeInteger(item.scene_id) || Number(item.scene_id) <= 0
+        || typeof item.scene_key !== "string" || item.scene_key.length > 80 || !/^s(0|[1-9][0-9]*)$/.test(item.scene_key)
+        || typeof item.scene_title !== "string" || !item.scene_title.trim() || item.scene_title.length > 200
+        || typeof item.reason !== "string" || !item.reason.trim() || item.reason.length > 200)) {
+    throw new ChatApiError("Gợi ý chuyển cảnh từ máy chủ không hợp lệ.", 502);
+  }
+  return value as unknown as SceneNavigationOffer;
+}
+
 function outcomeFrom(data: Record<string, unknown>) {
   return {
     correctedFrom: typeof data.corrected_from === "string" ? data.corrected_from : undefined,
@@ -119,6 +134,7 @@ function outcomeFrom(data: Record<string, unknown>) {
     needsUserChoice: data.needs_user_choice === true,
     abstained: data.abstained === true,
     replyContext: replyContextFrom(data.reply_context),
+    sceneNavigation: navigationFrom(data.scene_navigation),
   };
 }
 

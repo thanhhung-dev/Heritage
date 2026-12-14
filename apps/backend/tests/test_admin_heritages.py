@@ -3,13 +3,13 @@ import unittest
 from sqlalchemy import Integer, JSON, MetaData, text
 from sqlalchemy.dialects.postgresql import JSONB
 from apps.backend.api.admin import heritages
-from apps.backend.core.assets import configure_asset_policy
-from apps.backend.models.admin_audit import AdminAuditEvent
-from apps.backend.models.heritage import Heritage
-from apps.backend.models.language import Language
-from apps.backend.models.model_asset import ModelAsset
-from apps.backend.models.scene import Scene
-from apps.backend.models.sky_preset import SkyPreset
+from apps.backend.integrations.assets import configure_asset_policy
+from apps.backend.data.models.admin_audit import AdminAuditEvent
+from apps.backend.data.models.heritage import Heritage
+from apps.backend.data.models.language import Language
+from apps.backend.data.models.model_asset import ModelAsset
+from apps.backend.data.models.scene import Scene
+from apps.backend.data.models.sky_preset import SkyPreset
 from apps.backend.tests import test_admin_auth as fixtures
 
 

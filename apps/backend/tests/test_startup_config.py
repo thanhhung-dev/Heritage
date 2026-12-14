@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from apps.backend.app import app
-from apps.backend.core.config import ConfigurationError, validate_startup_config
+from apps.backend.shared.config import ConfigurationError, validate_startup_config
 
 
 VALID_ENV = {
@@ -21,7 +21,7 @@ VALID_ENV = {
 class StartupConfigTests(unittest.TestCase):
     def setUp(self):
         # Model IO is external; lifecycle tests must not download BGE-M3.
-        self.embedding = self.enterContext(patch("apps.backend.core.embedding.embed_texts"))
+        self.embedding = self.enterContext(patch("apps.backend.integrations.embedding.embed_texts"))
         # Startup policy now enables the reranker; lifecycle tests isolate model IO.
         self.reranker = self.enterContext(patch('apps.backend.app.warm_reranker', return_value=True))
 
@@ -30,8 +30,8 @@ class StartupConfigTests(unittest.TestCase):
         self.assertEqual(settings.database_url, '')
 
     def test_chat_timeout_defaults_and_configuration_for_both_config_paths(self):
-        from apps.backend.common import config as common_config
-        from apps.backend.core import config as core_config
+        from apps.backend.shared.common import config as common_config
+        from apps.backend.shared import config as core_config
 
         for config in (core_config, common_config):
             with self.subTest(config=config.__name__):
@@ -78,7 +78,7 @@ class StartupConfigTests(unittest.TestCase):
             self.assertEqual(client.get('/').status_code, 200)
 
     def test_missing_enabled_reranker_stops_startup_and_disposes_database(self):
-        from apps.backend.ai.providers.reranker import RerankError
+        from apps.backend.integrations.providers.reranker import RerankError
 
         with patch.dict(os.environ, {'PASSAGE_RERANK_ENABLED': 'true'}, clear=True), \
                 patch('apps.backend.app.warm_reranker', side_effect=RerankError('Reranker unavailable')), \

@@ -14,8 +14,8 @@ from apps.backend.api import auth
 from apps.backend.api.admin import auth as admin_auth
 from apps.backend.api.admin import members
 from apps.backend.api import member_library
-from apps.backend.core.config import cors_origins
-from apps.backend.db.base import configure_database, dispose_database
+from apps.backend.shared.config import cors_origins
+from apps.backend.data.db.base import configure_database, dispose_database
 
 load_dotenv(Path(__file__).resolve().parents[2] / '.env')
 

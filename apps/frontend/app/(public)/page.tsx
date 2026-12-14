@@ -19,6 +19,9 @@ import styles from "@/features/home/HeritageCarouselSection.module.css";
 const ARTIFACT_HERITAGE_SLUGS = new Set([
   "cuu-dinh",
   "bao-tang-dieu-khac-cham",
+  "bao-tang-da-nang",
+  "bao-tang-my-thuat-da-nang",
+  "am-thuc-hue",
 ]);
 
 const FESTIVAL_HERITAGE_SLUGS = new Set([
@@ -28,9 +31,14 @@ const FESTIVAL_HERITAGE_SLUGS = new Set([
   "ngu-hanh-son",
   "dinh-lang-tuy-loan",
   "dinh-lang-nam-o",
+  "hoi-an",
   "pho-co-hoi-an",
   "lang-gom-thanh-ha",
   "lang-da-non-nuoc",
+  "chua-thien-mu",
+  "chua-dieu-de",
+  "nha-tho-phu-cam",
+  "nha-guol-a-ka",
 ]);
 
 function toFeaturedCard(item: HeritageRecord): HeritageItem {
@@ -120,15 +128,21 @@ export default function HomePage() {
     };
   }, [error, attempt]);
 
-  const featuredItems = useMemo(() => apiItems.map(toFeaturedCard), [apiItems]);
+  const allCards = useMemo(() => apiItems.map(toFeaturedCard), [apiItems]);
+  const featuredItems = useMemo(
+    () => allCards.filter(
+      (item) => !ARTIFACT_HERITAGE_SLUGS.has(item.slug) && !FESTIVAL_HERITAGE_SLUGS.has(item.slug),
+    ),
+    [allCards],
+  );
   const artifactItems = useMemo(
-    () => featuredItems.filter((item) => ARTIFACT_HERITAGE_SLUGS.has(item.slug)),
-    [featuredItems],
+    () => allCards.filter((item) => ARTIFACT_HERITAGE_SLUGS.has(item.slug)),
+    [allCards],
   );
   const peopleItems = useMemo(() => toPeopleCards(apiItems), [apiItems]);
   const festivalItems = useMemo(
-    () => featuredItems.filter((item) => FESTIVAL_HERITAGE_SLUGS.has(item.slug)),
-    [featuredItems],
+    () => allCards.filter((item) => FESTIVAL_HERITAGE_SLUGS.has(item.slug)),
+    [allCards],
   );
 
   const openHeritageInfo = (slug: string) => {

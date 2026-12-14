@@ -79,6 +79,66 @@
 
 .triggerBot { left: 8px; }
 .triggerLabel { margin-left: 42px; font-size: 11px; white-space: nowrap; }
+.triggerAlert {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(300px, calc(100vw - 48px));
+  padding: 12px 15px;
+  border: 1px solid rgba(255, 248, 238, .38);
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .22), rgba(240, 232, 221, .06) 48%, rgba(24, 33, 41, .52)), rgba(26, 36, 45, .58);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, .28),
+    inset 0 1px 1px rgba(255, 255, 255, .35),
+    inset 0 -1px 1px rgba(255, 248, 235, .1);
+  text-align: left;
+  animation: triggerAlertEnter .3s cubic-bezier(.2, 0, 0, 1) both;
+}
+.triggerAlert::after {
+  content: "";
+  position: absolute;
+  right: 38px;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  border-right: 1px solid rgba(255, 248, 238, .38);
+  border-bottom: 1px solid rgba(255, 248, 238, .38);
+  background: rgba(28, 37, 45, .78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transform: rotate(45deg);
+}
+.triggerAlertHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffcb8b;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.triggerAlertHeader span { font-size: 15px; line-height: 1; }
+.triggerQuestion {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--text-strong, #fff);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+@keyframes triggerAlertEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .toggle[data-open="true"] {
   opacity: 0;
   visibility: hidden;
@@ -713,9 +773,19 @@
   max-width: 100%;
   min-height: 36px;
   padding: 8px 12px;
-  border: 1px solid var(--tl-15);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 14px;
-  background: var(--accent-glow);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(240, 232, 221, 0.08) 55%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
   color: var(--text-strong, #fff);
   font-weight: 500;
   text-align: left;
@@ -723,12 +793,18 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.inlineFollowUpLink {
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
 }
 
 .inlineFollowUpLink:hover:not(:disabled) {
-  color: #ffad42;
-  border-color: var(--accent);
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.35),
+    inset 0 0 8px rgba(255, 255, 255, 0.15);
 }
 
 .inlineFollowUpLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -1047,6 +1123,9 @@
   .toggle {
     background: var(--bg-strong);
   }
+  .triggerAlert, .triggerAlert::after {
+    background: #29343f;
+  }
 }
 
 @media (max-width: 640px) {
@@ -1107,7 +1186,7 @@
   .panel[data-chat-phase] .ambient, .welcomeMessage {
     transition: none;
   }
-  .panel, .thinking i, .toggle[data-bounce="true"], .toggle[data-bounce="true"] .triggerBot, .blurWord {
+  .panel, .thinking i, .toggle[data-bounce="true"], .toggle[data-bounce="true"] .triggerBot, .triggerAlert, .blurWord {
     animation: none;
     filter: none;
     transform: none;

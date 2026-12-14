@@ -26,6 +26,31 @@ function disposeModels(roots: Iterable<THREE.Object3D>) {
   });
 }
 
+const GLB_BIN_CHUNK = 0x004e4942;
+
+function isGlb(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 12) return false;
+  const magic = new Uint8Array(buffer, 0, 4);
+  return magic[0] === 0x67 && magic[1] === 0x6c && magic[2] === 0x54 && magic[3] === 0x46;
+}
+
+/** A cache entry can keep the declared length and still replace the BIN chunk. */
+export function isCompleteGlb(buffer: ArrayBuffer): boolean {
+  if (!isGlb(buffer)) return buffer.byteLength >= 12;
+  const view = new DataView(buffer);
+  const length = view.getUint32(8, true);
+  if (length !== buffer.byteLength) return false;
+  let offset = 12;
+  while (offset + 8 <= length) {
+    const chunkLength = view.getUint32(offset, true);
+    const chunkType = view.getUint32(offset + 4, true);
+    if (chunkType === GLB_BIN_CHUNK) return true;
+    if (offset + 8 + chunkLength > length) return false;
+    offset += 8 + chunkLength;
+  }
+  return false;
+}
+
 /** Tiến độ tải GLB — `ratio` = 0..1, `total` = 0 khi server không trả Content-Length. */
 export type ModelProgress = {
   loaded: number;
@@ -146,9 +171,26 @@ export function createModelLoader(renderer: THREE.WebGLRenderer) {
         if (disposed || (error instanceof DOMException && error.name === "AbortError")) throw error;
       }
     }
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`Không tải được model (HTTP ${response.status}).`);
-    const bytes = await readWithProgress(response, (progress) => publishProgress(url, progress, onProgress));
+    const readBytes = async (cache: RequestCache) => {
+      const response = await fetch(url, { signal: controller.signal, cache });
+      if (!response.ok || response.status === 206) {
+        throw new Error(`Không tải được model (HTTP ${response.status}).`);
+      }
+      const declared = Number(response.headers.get("content-length")) || 0;
+      const body = await readWithProgress(response, (progress) => publishProgress(url, progress, onProgress));
+      if ((declared > 0 && body.byteLength !== declared) || !isCompleteGlb(body)) {
+        throw new Error("GLB_INCOMPLETE");
+      }
+      return body;
+    };
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await readBytes("default");
+    } catch (error) {
+      if (disposed || (error instanceof DOMException && error.name === "AbortError")) throw error;
+      if (!(error instanceof Error) || error.message !== "GLB_INCOMPLETE") throw error;
+      bytes = await readBytes("reload");
+    }
     if (disposed) throw new DOMException("Loader đã đóng", "AbortError");
     onDecode?.();
     const gltf = await loader.parseAsync(bytes, url.slice(0, url.lastIndexOf("/") + 1));

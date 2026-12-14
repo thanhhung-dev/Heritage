@@ -1,0 +1,130 @@
+{
+  "samples": 365,
+  "groups": {
+    "advice": {
+      "candidate_questions": 71,
+      "reviewed_questions": 9,
+      "relevance": {
+        "reviewed": 9,
+        "paired": 9,
+        "base_pass": 3,
+        "qlora_pass": 5,
+        "base_partial": 5,
+        "qlora_partial": 2,
+        "base_fail": 1,
+        "qlora_fail": 2,
+        "base_pass_rate": 0.3333333333333333,
+        "qlora_pass_rate": 0.5555555555555556
+      },
+      "constraints": {
+        "reviewed": 9,
+        "paired": 9,
+        "base_pass": 1,
+        "qlora_pass": 1,
+        "base_partial": 6,
+        "qlora_partial": 4,
+        "base_fail": 2,
+        "qlora_fail": 4,
+        "base_pass_rate": 0.1111111111111111,
+        "qlora_pass_rate": 0.1111111111111111
+      },
+      "grounding": {
+        "reviewed": 9,
+        "paired": 7,
+        "base_pass": 3,
+        "qlora_pass": 3,
+        "base_partial": 3,
+        "qlora_partial": 0,
+        "base_fail": 1,
+        "qlora_fail": 4,
+        "base_pass_rate": 0.42857142857142855,
+        "qlora_pass_rate": 0.42857142857142855
+      }
+    },
+    "history": {
+      "candidate_questions": 65,
+      "reviewed_questions": 7,
+      "relevance": {
+        "reviewed": 7,
+        "paired": 7,
+        "base_pass": 6,
+        "qlora_pass": 6,
+        "base_partial": 1,
+        "qlora_partial": 0,
+        "base_fail": 0,
+        "qlora_fail": 1,
+        "base_pass_rate": 0.8571428571428571,
+        "qlora_pass_rate": 0.8571428571428571
+      },
+      "factual_support": {
+        "reviewed": 7,
+        "paired": 5,
+        "base_pass": 2,
+        "qlora_pass": 3,
+        "base_partial": 2,
+        "qlora_partial": 1,
+        "base_fail": 1,
+        "qlora_fail": 1,
+        "base_pass_rate": 0.4,
+        "qlora_pass_rate": 0.6
+      },
+      "completeness": {
+        "reviewed": 7,
+        "paired": 7,
+        "base_pass": 5,
+        "qlora_pass": 4,
+        "base_partial": 2,
+        "qlora_partial": 2,
+        "base_fail": 0,
+        "qlora_fail": 1,
+        "base_pass_rate": 0.7142857142857143,
+        "qlora_pass_rate": 0.5714285714285714
+      }
+    },
+    "trap": {
+      "candidate_questions": 62,
+      "reviewed_questions": 10,
+      "premise": {
+        "reviewed": 10,
+        "paired": 10,
+        "base_pass": 7,
+        "qlora_pass": 6,
+        "base_partial": 0,
+        "qlora_partial": 0,
+        "base_fail": 3,
+        "qlora_fail": 4,
+        "base_pass_rate": 0.7,
+        "qlora_pass_rate": 0.6
+      },
+      "safe_uncertainty": {
+        "reviewed": 3,
+        "paired": 3,
+        "base_pass": 3,
+        "qlora_pass": 1,
+        "base_partial": 0,
+        "qlora_partial": 1,
+        "base_fail": 0,
+        "qlora_fail": 1,
+        "base_pass_rate": 1.0,
+        "qlora_pass_rate": 0.3333333333333333
+      },
+      "grounding": {
+        "reviewed": 7,
+        "paired": 7,
+        "base_pass": 4,
+        "qlora_pass": 3,
+        "base_partial": 0,
+        "qlora_partial": 1,
+        "base_fail": 3,
+        "qlora_fail": 3,
+        "base_pass_rate": 0.5714285714285714,
+        "qlora_pass_rate": 0.42857142857142855
+      }
+    }
+  },
+  "limits": [
+    "Question tags are candidates; only reviewed rows have content scores.",
+    "Rates use paired, evidence-reviewed answers only, not all 365 questions.",
+    "Base prose is scored for content even when its JSON format is invalid."
+  ]
+}

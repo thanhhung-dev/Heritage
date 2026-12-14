@@ -95,18 +95,36 @@ export function textureSharpenActive() {
   return jobs.length > 0;
 }
 
+export function setTextureMinLodPreservingBinding(
+  gl: Pick<WebGL2RenderingContext, "TEXTURE_2D" | "TEXTURE_BINDING_2D" | "TEXTURE_MIN_LOD" | "getParameter" | "bindTexture" | "texParameterf">,
+  entries: readonly { handle: WebGLTexture; lod: number }[],
+) {
+  if (entries.length === 0 || typeof gl.texParameterf !== "function" || !("TEXTURE_MIN_LOD" in gl)) return;
+  const previous = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+  try {
+    for (const { handle, lod } of entries) {
+      gl.bindTexture(gl.TEXTURE_2D, handle);
+      gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MIN_LOD, Math.max(0, lod));
+    }
+  } finally {
+    gl.bindTexture(gl.TEXTURE_2D, previous);
+  }
+}
+
 export function tickTextureSharpen(renderer: WebGLRenderer): boolean {
+  if (jobs.length === 0) return false;
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const now = performance.now();
+  const updates: { handle: WebGLTexture; lod: number }[] = [];
   for (let i = jobs.length - 1; i >= 0; i -= 1) {
     const job = jobs[i];
     const handle = uploadedTexture(renderer, job.texture);
     if (!handle) continue;
     const lod = job.from * (1 - Math.min(1, (now - job.started) / SHARPEN_MS));
-    gl.bindTexture(gl.TEXTURE_2D, handle);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_LOD, lod);
+    updates.push({ handle, lod });
     if (lod <= 0) jobs.splice(i, 1);
   }
+  setTextureMinLodPreservingBinding(gl, updates);
   return jobs.length > 0;
 }
 
@@ -118,9 +136,10 @@ export function scheduleTextureSharpen(renderer: WebGLRenderer, texture: Compres
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const handle = uploadedTexture(renderer, texture);
   if (handle) {
-    gl.bindTexture(gl.TEXTURE_2D, handle);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_LOD, from);
+    setTextureMinLodPreservingBinding(gl, [{ handle, lod: from }]);
   }
+  const existing = jobs.findIndex((item) => item.texture === texture);
+  if (existing >= 0) jobs.splice(existing, 1);
   jobs.push({ texture, from, started: performance.now() });
 }
 
@@ -259,15 +278,7 @@ export class ProgressiveKTX2Loader extends KTX2Loader {
           preview.magFilter = LinearFilter;
           preview.generateMipmaps = false;
           preview.needsUpdate = true;
-          const from = mipLodAtMost(mips, COARSE_MAX);
-          renderer.initTexture(preview);
-          const gl = renderer.getContext() as WebGL2RenderingContext;
-          const handle = uploadedTexture(renderer, preview);
-          if (handle) {
-            gl.bindTexture(gl.TEXTURE_2D, handle);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_LOD, from);
-          }
-          jobs.push({ texture: preview, from, started: performance.now() });
+          scheduleTextureSharpen(renderer, preview);
         }).catch(() => undefined);
       }).catch(() => {
         full.then((texture) => {

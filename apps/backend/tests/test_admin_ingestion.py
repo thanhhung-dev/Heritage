@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
-from apps.backend.models.admin_review import DocumentReview
+from apps.backend.data.models.admin_review import DocumentReview
 from apps.backend.tests import test_rag_pipeline_api as base
 from apps.backend.services.reindex_worker import run_next
 

@@ -10,8 +10,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from apps.backend.core.embedding import EMBEDDING_ID
-from apps.backend.db.import_passages import import_passages
+from apps.backend.integrations.embedding import EMBEDDING_ID
+from apps.backend.data.db.import_passages import import_passages
 from apps.backend.tests.test_opensearch import vectors
 
 
@@ -21,7 +21,7 @@ class PassageImportTests(unittest.IsolatedAsyncioTestCase):
                     'active_area_id': 'lang-tu-duc', 'scene_id': 508,
                     'scene_key': 's5', 'language': 'vi'}
         text = '---\ncontent_type: tour_script\n---\n00:00:00s\nLời thuyết minh.'
-        for name in ('apps.backend.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
+        for name in ('apps.backend.data.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
             with self.subTest(module=name):
                 store = AsyncMock()
                 package = {'documents': [{'key': 'doc', **metadata}], 'passages': [
@@ -44,7 +44,7 @@ class PassageImportTests(unittest.IsolatedAsyncioTestCase):
                   dict(valid, content_type='unknown'), dict(valid, active_area_id=None)]
         cases += [{key: value for key, value in valid.items() if key != missing}
                   for missing in valid]
-        for name in ('apps.backend.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
+        for name in ('apps.backend.data.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
             for metadata in cases:
                 with self.subTest(module=name, metadata=metadata):
                     store = AsyncMock()
@@ -62,7 +62,7 @@ class PassageImportTests(unittest.IsolatedAsyncioTestCase):
         metadata = {'content_type': 'tour_script', 'heritage_slug': 'lang-tu-duc',
                     'active_area_id': 'khiem-lang', 'scene_id': 508,
                     'scene_key': 's5', 'language': 'vi'}
-        for name in ('apps.backend.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
+        for name in ('apps.backend.data.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
             for field, value in (('scene_key', 's4'), ('scene_id', 506), ('language', 'en'),
                                  ('content_type', 'historical_source'),
                                  ('heritage_slug', 'tu-duc-tomb'), ('active_area_id', 'lang-minh-mang')):
@@ -76,7 +76,7 @@ class PassageImportTests(unittest.IsolatedAsyncioTestCase):
     def test_dry_run_cli_works_without_site_packages_or_external_services(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'package.json'
-            for name in ('apps.backend.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
+            for name in ('apps.backend.data.db.import_passages', 'apps.backend.ai.ingestion.import_passages'):
                 script = {'id': 'script', 'text': 'Lời thuyết minh.', 'content_type': 'tour_script',
                           'heritage_slug': 'lang-tu-duc', 'active_area_id': 'lang-tu-duc',
                           'scene_id': 2 ** 63 - 1, 'scene_key': 's0', 'language': 'en-US'}

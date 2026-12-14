@@ -86,6 +86,7 @@ Khi bạn viết thêm hoặc deploy các endpoint sau lên `dev-api`, FE sẽ t
     "vtt_content": "WEBVTT\n\n1\n00:00.000 --> 00:05.000\n..."
   }
   ```
+  Response track includes `captions_vtt` (the validated body stored on `voice_clip`). Object storage is optional; `PUT /api/admin/scenes/{scene_id}/audio` still commits the text when R2 is unavailable. Tour playback reads `captionsVtt` from `GET /api/heritages/{slug}/tour`. Apply `apps/backend/migrations/2026-12-11_voice_clip_captions_vtt.sql` before deploy.
 
 ### 4.3. Dashboard, Review Queue, Roles RBAC & Activity Log (`features/admin/ops/client.ts`)
 - `GET /api/admin/dashboard` → `DashboardSummary` (khi chưa deploy, FE tự tổng hợp số liệu thật từ `/api/heritages`, `/api/admin/documents`, `/api/admin/rag/pipelines`).

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { Sky } from "three/addons/objects/Sky.js";
 import type { HeritageSkyPreset } from "@/types/heritage";
 import { createClouds } from "./clouds";
+import { nightAmountFromSky } from "./dragon-lights";
 
 /**
  * Môi trường 3D của tour: bầu trời vật lý (`Sky` của three.js) + sương mù +
@@ -127,7 +128,24 @@ export function createEnvironment(
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envTarget: THREE.WebGLRenderTarget | null = null;
-  let activeAdvanced:StudioEnvironmentConfig|null=null;
+  let activeAdvanced: StudioEnvironmentConfig | null = null;
+  let dragonActive = false;
+  let nightAmount = 0;
+  let skyName: string | null = null;
+  let studioSky: string | null = null;
+  let elevation = DEFAULTS.elevation;
+  let baseHemiIntensity = DEFAULTS.hemiIntensity;
+  let baseDirIntensity = DEFAULTS.dirIntensity;
+  let baseExposure = DEFAULTS.exposure;
+  let envBase = ENVIRONMENT_INTENSITY;
+  const syncDragonOutput = () => {
+    const sunScale = dragonActive ? 1 - nightAmount : 1;
+    renderer.toneMapping = dragonActive ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = dragonActive ? 1 : baseExposure;
+    hemiLight.intensity = baseHemiIntensity * sunScale;
+    dirLight.intensity = baseDirIntensity * sunScale;
+    scene.environmentIntensity = envBase * sunScale;
+  };
   const hdri=createHdriResource(async(url,signal)=>{
     const texture=await loadHdriTexture(url,signal);
     try { signal.throwIfAborted(); return {texture,environment:pmrem.fromEquirectangular(texture)}; }
@@ -135,7 +153,8 @@ export function createEnvironment(
   },resource=>{
     scene.background=resource.texture;
     scene.environment=resource.environment.texture;
-    scene.environmentIntensity=activeAdvanced?.ambient_intensity ?? 1;
+    envBase = activeAdvanced?.ambient_intensity ?? 1;
+    syncDragonOutput();
     clouds.apply(0,0,sky.material.uniforms.sunPosition.value);
     onChange();
   },resource=>{
@@ -181,7 +200,7 @@ export function createEnvironment(
     envTarget = pmrem.fromScene(skyScene, 0, 1, SKY_BOX_SCALE * 2, { size: ENV_SIZE });
     uniforms.showSunDisc.value = showSunDisc;
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+    envBase = ENVIRONMENT_INTENSITY;
   };
 
   const apply = async (preset: HeritageSkyPreset | null, advanced:StudioEnvironmentConfig|null = null) => {
@@ -197,7 +216,9 @@ export function createEnvironment(
     const cloudCoverage =
       readNumber(preset?.cloudCoverage) ?? DEFAULTS.cloudCoverage;
     const cloudDensity = readNumber(preset?.cloudDensity) ?? DEFAULTS.cloudDensity;
-    const elevation = readNumber(advanced?.sun_elevation) ?? readNumber(preset?.elevation) ?? DEFAULTS.elevation;
+    elevation = readNumber(advanced?.sun_elevation) ?? readNumber(preset?.elevation) ?? DEFAULTS.elevation;
+    skyName = preset?.name ?? null;
+    studioSky = advanced?.sky_preset ?? null;
     const azimuth = readNumber(advanced?.sun_azimuth) ?? readNumber(preset?.azimuth) ?? DEFAULTS.azimuth;
 
     uniforms.turbidity.value = turbidity;
@@ -213,7 +234,7 @@ export function createEnvironment(
     uniforms.sunPosition.value.setFromSphericalCoords(1, phi, theta);
     clouds.apply(cloudCoverage, cloudDensity, uniforms.sunPosition.value);
 
-    renderer.toneMappingExposure = readNumber(advanced?.exposure) ?? readNumber(preset?.exposure) ?? DEFAULTS.exposure;
+    baseExposure = readNumber(advanced?.exposure) ?? readNumber(preset?.exposure) ?? DEFAULTS.exposure;
 
     const lights = readRecord(preset?.light_settings);
     const hemi = readRecord(lights?.hemi);
@@ -221,11 +242,11 @@ export function createEnvironment(
     hemiLight.groundColor.set(
       readColor(hemi?.groundColor) ?? DEFAULTS.hemiGroundColor,
     );
-    hemiLight.intensity = readNumber(advanced?.ambient_intensity) ?? readNumber(hemi?.intensity) ?? DEFAULTS.hemiIntensity;
+    baseHemiIntensity = readNumber(advanced?.ambient_intensity) ?? readNumber(hemi?.intensity) ?? DEFAULTS.hemiIntensity;
 
     const dir = readRecord(lights?.dir);
     dirLight.color.set(readColor(dir?.color) ?? DEFAULTS.dirColor);
-    dirLight.intensity = readNumber(dir?.intensity) ?? DEFAULTS.dirIntensity;
+    baseDirIntensity = readNumber(dir?.intensity) ?? DEFAULTS.dirIntensity;
     const dirPosition = readRecord(dir?.position);
     dirLight.position.set(
       readNumber(dirPosition?.x) ?? DEFAULTS.dirPosition[0],
@@ -263,7 +284,8 @@ export function createEnvironment(
     }
     scene.background=skyTarget.texture;
     scene.environment=envTarget?.texture ?? null;
-    scene.environmentIntensity=ENVIRONMENT_INTENSITY;
+    envBase = ENVIRONMENT_INTENSITY;
+    syncDragonOutput();
     const url=advanced?.sky_preset==='custom_hdri' ? advanced.hdri_url : null;
     if(advanced?.sky_preset==='custom_hdri' && !url) {
       await hdri.select(null);
@@ -276,6 +298,15 @@ export function createEnvironment(
 
   return {
     apply,
+    nightAmount() {
+      return nightAmountFromSky(skyName, studioSky);
+    },
+    setDragonCycle(active: boolean, amount: number) {
+      dragonActive = active;
+      nightAmount = active ? Math.min(1, Math.max(0, amount)) : 0;
+      syncDragonOutput();
+      onChange();
+    },
     update: clouds.update,
     dispose() {
       hdri.dispose();

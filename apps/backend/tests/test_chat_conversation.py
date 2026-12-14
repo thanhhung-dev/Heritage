@@ -28,9 +28,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from apps.backend.api import chat as chat_api
-from apps.backend.core.security import create_access_token, create_password_reset_token
-from apps.backend.models.chat import ChatFeedback, ChatMessage, ChatSession, Conversation, MessageCitation
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.shared.security import create_access_token, create_password_reset_token
+from apps.backend.data.models.chat import ChatFeedback, ChatMessage, ChatSession, Conversation, MessageCitation
+from apps.backend.data.models.revoked_token import RevokedToken
 from apps.backend.services.token_revocation import token_digest
 from apps.backend.services import conversations as conversation_service
 
@@ -175,11 +175,49 @@ class ChatConversationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
+    def test_other_scene_subject_answers_directly_without_moving_conversation(self):
+        from apps.backend.api.public.chat.schemas import TourReplyContext
+
+        question = "Tháp Phước Duyên có ý nghĩa gì?"
+
+        async def context(request):
+            return TourReplyContext(scene_id=request.tour_context.scene_id,
+                scene_key="s3" if request.tour_context.scene_id == 100 else "s1",
+                scene_title="Cảnh Thiên Mụ", mode="scene")
+
+        def generate(**kwargs):
+            if kwargs.get("navigation_schema"):
+                raise AssertionError("Scene planning must not run")
+            return self.generate.return_value
+
+        self.generate.side_effect = generate
+        with patch.object(chat_api, "validated_tour_context", side_effect=context):
+            first = self.stream_turn(message=question, tour_context={"scene_id": 100},
+                                     scene_navigation={"action": "suggest"})[-1]
+            self.assertEqual(first["type"], "result", first)
+            source = first["data"]
+            self.assertEqual(source["answer_type"], "answered")
+            self.assertIsNone(source["scene_navigation"])
+            restored = self.client.get(f"/api/chat/conversations/{source['conversation_id']}/messages",
+                                       headers=self.headers()).json()
+            self.assertEqual(restored["messages"][-1]["answer_type"], "answered")
+            second = self.stream_turn(message=question, tour_context={"scene_id": 101})[-1]
+            self.assertEqual(second["type"], "result", second)
+            self.assertNotEqual(second["data"]["conversation_id"], source["conversation_id"])
+            self.assertEqual(second["data"]["reply_context"]["scene_id"], 101)
+            self.assertEqual(self.counts(), (2, 4, 2))
+            denied = self.client.post(
+                "/api/chat/message/stream", headers=self.headers(), json={
+                    "message": question, "heritage_id": 10, "active_area_id": "chua-thien-mu",
+                    "conversation_id": source["conversation_id"], "tour_context": {"scene_id": 101},
+                })
+            self.assertEqual(denied.status_code, 400)
+
     def test_answer_cache_hit_keeps_account_ids_auth_history_and_commits_separate(self):
         from fastapi import HTTPException
 
         from apps.backend.api.public.chat.schemas import GuideStory, TourReplyContext
-        from apps.backend.services.answer_cache import RedisAnswerStore
+        from apps.backend.integrations.answer_cache import RedisAnswerStore
         from apps.backend.services.tour_guide import resolve_tour_context
         from apps.backend.services.web_research import ResearchResult
         from apps.backend.tests.test_answer_cache import RedisMemory
@@ -201,7 +239,7 @@ class ChatConversationTests(unittest.TestCase):
                    "tour_context": {"scene_id": 100}}
         # Hold the transport connected: this test covers cache/auth/transactions,
         # not Starlette's disconnect polling and cancellation scopes.
-        with patch("apps.backend.services.answer_cache.configured_store", return_value=store), \
+        with patch("apps.backend.integrations.answer_cache.configured_store", return_value=store), \
                 patch("starlette.requests.Request.is_disconnected", new=AsyncMock(return_value=False)), \
                 patch.object(chat_api, "validated_tour_context", new=AsyncMock(return_value=snapshot)), \
                 patch("apps.backend.services.tour_chat.research_heritage", new=AsyncMock(return_value=ResearchResult())), \
@@ -554,7 +592,7 @@ class ChatConversationTests(unittest.TestCase):
                 self.forgotten.append(conversation_id)
 
         store = MemoryContexts()
-        with patch("apps.backend.services.context_store.configured_store", return_value=store):
+        with patch("apps.backend.integrations.context_store.configured_store", return_value=store):
             created = self.create_conversation()
             conversation_id = UUID(created["conversation_id"])
             self.assertEqual(store.jobs, [conversation_id])
@@ -675,9 +713,9 @@ class ChatConversationTests(unittest.TestCase):
         http_post = Mock(side_effect=[resolution, upstream])
         with patch.dict(os.environ, {"INFERENCE_BACKEND": "llama_server"}), \
                 patch.object(chat_api, "generate_response", self.actual_generate), \
-                patch("apps.backend.core.llm.llama_http_post", http_post), \
-                patch("apps.backend.ai.providers.llm.llama_http_post", http_post), \
-                patch("apps.backend.core.llm._count_prompt_tokens", return_value=1000):
+                patch("apps.backend.integrations.llm.llama_http_post", http_post), \
+                patch("apps.backend.integrations.providers.llm.llama_http_post", http_post), \
+                patch("apps.backend.integrations.llm._count_prompt_tokens", return_value=1000):
             created = self.create_conversation(None, message="Còn lịch sử thì sao?",
                 heritage_context="Chùa Thiên Mụ", scene_context="Cảnh giới thiệu",
                 conversation_context=[{"role": "user", "content": "Tôi muốn hỏi về Thiên Mụ"}])

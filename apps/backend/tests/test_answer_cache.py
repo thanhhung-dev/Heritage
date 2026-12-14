@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from apps.backend.common.config import answer_cache_revision
-from apps.backend.services.answer_cache import (
+from apps.backend.shared.common.config import answer_cache_revision
+from apps.backend.integrations.answer_cache import (
     CachedAnswer,
     RedisAnswerStore,
     configured_store,
@@ -158,16 +158,16 @@ class AnswerStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_redis_failure_bypasses_temporarily_then_recovers_without_leaking(self):
         self.redis.error = RedisConnectionError("secret question and credentials")
-        with patch("apps.backend.services.answer_cache.time.monotonic", return_value=50.0):
-            with self.assertLogs("apps.backend.services.answer_cache", level="WARNING") as logged:
+        with patch("apps.backend.integrations.answer_cache.time.monotonic", return_value=50.0):
+            with self.assertLogs("apps.backend.integrations.answer_cache", level="WARNING") as logged:
                 self.assertIsNone(await self.store.load(FINGERPRINT))
             self.assertNotIn("secret question", " ".join(logged.output))
             self.assertFalse(await self.store.save(FINGERPRINT, answer()))
         self.redis.error = None
-        with patch("apps.backend.services.answer_cache.time.monotonic", return_value=54.9):
+        with patch("apps.backend.integrations.answer_cache.time.monotonic", return_value=54.9):
             self.assertIsNone(await self.store.load(FINGERPRINT))
             self.assertEqual(self.redis.calls, 1)
-        with patch("apps.backend.services.answer_cache.time.monotonic", return_value=55.0):
+        with patch("apps.backend.integrations.answer_cache.time.monotonic", return_value=55.0):
             self.assertTrue(await self.store.save(FINGERPRINT, answer()))
             self.assertEqual(await self.store.load(FINGERPRINT), answer())
 
@@ -177,7 +177,7 @@ class AnswerStoreTests(unittest.IsolatedAsyncioTestCase):
         await self.store.aclose()
         self.assertTrue(self.redis.closed)
         self.redis.aclose = AsyncMock(side_effect=RedisConnectionError("private credentials"))
-        with self.assertLogs("apps.backend.services.answer_cache", level="WARNING") as logged:
+        with self.assertLogs("apps.backend.integrations.answer_cache", level="WARNING") as logged:
             await self.store.aclose()
         self.assertNotIn("private credentials", " ".join(logged.output))
 
@@ -212,7 +212,7 @@ class AnswerStoreTests(unittest.IsolatedAsyncioTestCase):
         enabled = {"ANSWER_CACHE_ENABLED": "true", "ANSWER_CACHE_REVISION": "test:c1:p1:m1"}
         self.assertIsNone(configured_store(enabled))
         self.assertIsNone(configured_store({**enabled, "REDIS_HOST": "local", "REDIS_PORT": "oops"}))
-        with patch("apps.backend.services.answer_cache.Redis", return_value=self.redis):
+        with patch("apps.backend.integrations.answer_cache.Redis", return_value=self.redis):
             store = configured_store({**enabled, "REDIS_HOST": "local", "REDIS_PORT": "6381"})
             self.assertIsNotNone(store)
             self.assertEqual(self.redis.calls, 0)

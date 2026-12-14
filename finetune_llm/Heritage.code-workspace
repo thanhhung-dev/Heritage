@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		}
+	],
+	"settings": {
+		"github.copilot.enable": {
+			"*": false
+		},
+		"python-envs.defaultEnvManager": "ms-python.python:system"
+	}
+}

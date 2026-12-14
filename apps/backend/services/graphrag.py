@@ -7,7 +7,7 @@ import math
 import os
 from pathlib import Path
 
-from apps.backend.core.observability import rag_observation
+from apps.backend.shared.observability import rag_observation
 
 from apps.backend.services.tour_scope import resolve_area
 from apps.backend.services.stage_time import stage_timer

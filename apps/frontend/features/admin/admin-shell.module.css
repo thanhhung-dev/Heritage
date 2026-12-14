@@ -1,25 +1,49 @@
-﻿.shell {
-  --admin-bg: #f6f7f9;
-  --admin-surface: #fff;
-  --admin-text: #182230;
-  --admin-muted: #667085;
-  --admin-border: #e7e9ee;
-  --admin-accent: #c84311;
+﻿.admin-root {
+  --admin-bg: #fafafa;
+  --admin-sidebar-bg: #ffffff;
+  --admin-surface: #ffffff;
+  --admin-text: #18181b;
+  --admin-subtle: #3f3f46;
+  --admin-muted: #71717a;
+  --admin-hint: #a1a1aa;
+  --admin-border: #e4e4e7;
+  --admin-border-subtle: rgba(24, 24, 27, 0.08);
+  --admin-soft: #f4f4f5;
+  --admin-soft-hover: #ececef;
+  --admin-primary: #18181b;
+  --admin-primary-hover: #27272a;
+  --admin-accent: #fa500f;
   --admin-accent-soft: #fff1e9;
   --admin-icon-stroke: 1.75;
-  --admin-sidebar-width: 252px;
+  --admin-sidebar-width: 260px;
   min-height: 100dvh;
-  display: flex;
-  color: var(--admin-text);
-  background: var(--admin-bg);
-  padding-left: var(--admin-sidebar-width);
+  background: var(--admin-bg, #fafafa);
+  color: var(--admin-text, #18181b);
   color-scheme: light;
-  font: 400 14px/1.5 Inter, Arial, sans-serif;
+  font: 400 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+.admin-root :global(.ant-btn-primary:not(:disabled)),
+.admin-root :global(.ant-btn-primary:not(:disabled):hover),
+.admin-root :global(.ant-btn-primary:not(:disabled):active) {
+  color: #ffffff !important;
+}
+
+.shell {
+  min-height: 100dvh;
+  display: flex;
+  color: var(--admin-text, #18181b);
+  background: var(--admin-bg, #fafafa);
+  padding-left: var(--admin-sidebar-width, 260px);
+  color-scheme: light;
+  font: 400 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: padding-left 200ms ease-in-out;
+}
+
 .shell[data-sidebar-collapsed='true'] {
-  --admin-sidebar-width: 80px;
+  --admin-sidebar-width: 64px;
 }
 
 .shell *,
@@ -33,8 +57,8 @@
 }
 
 .shell :where(a, button, input, select, textarea):focus-visible {
-  outline: 3px solid #f5b995;
-  outline-offset: 3px;
+  outline: 2px solid rgba(24, 24, 27, 0.25);
+  outline-offset: 2px;
 }
 
 .topbar-help {
@@ -42,54 +66,80 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  width: 30px;
-  height: 34px;
-  background: transparent;
-  color: #667085;
-  border: 0;
-  border-radius: 7px;
+  width: 28px;
+  height: 28px;
+  background: var(--admin-surface);
+  color: var(--admin-subtle);
+  border: 1px solid var(--admin-border);
+  border-radius: 9999px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .topbar-help:hover {
-  background: #f2f4f7;
+  background: var(--admin-soft);
   color: var(--admin-text);
+}
+
+.floating-help {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 40;
+  display: flex;
 }
 
 .main-column {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--admin-bg);
 }
 
 .topbar {
-  min-height: 68px;
-  padding: 14px 32px;
+  height: 52px;
+  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid var(--admin-border);
-  background: #ffffffed;
+  flex-shrink: 0;
+  background: transparent;
 }
 
 .breadcrumbs {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 12px;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
   min-width: 0;
-  color: #98a2b3;
+  color: var(--admin-muted);
 }
 
 .breadcrumbs a {
   color: var(--admin-muted);
   text-decoration: none;
+  transition: color 0.15s;
 }
 
-.breadcrumbs span {
-  color: #344054;
-  font-weight: 600;
+.breadcrumbs a:hover {
+  color: var(--admin-text);
+}
+
+.breadcrumb-sep {
+  color: var(--admin-hint);
+  font-weight: 400;
+  user-select: none;
+}
+
+.breadcrumbs span[aria-current='page'] {
+  color: var(--admin-text);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -97,7 +147,7 @@
 
 .topbar-actions {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   align-items: center;
   flex-shrink: 0;
 }
@@ -105,34 +155,35 @@
 .site-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
   font-weight: 500;
-  color: #667085;
+  color: var(--admin-subtle);
   text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .site-link:hover {
-  color: var(--admin-accent);
+  background: var(--admin-soft);
+  color: var(--admin-text);
 }
 
 .workspace {
+  flex: 1;
   min-width: 0;
-  margin: 28px;
-  min-height: calc(100dvh - 124px);
-  background: var(--admin-surface);
-  border: 1px solid var(--admin-border);
-  border-radius: 16px;
-  box-shadow: 0 3px 12px #18223003;
-  overflow: hidden;
+  width: 100%;
+  background: transparent;
 }
 
 .full {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  background: #f6f7f9;
-  color: #182230;
+  background: var(--admin-bg, #fafafa);
+  color: var(--admin-text, #18181b);
 }
 
 .skip-link {
@@ -141,7 +192,7 @@
   left: 16px;
   z-index: 100;
   background: #fff;
-  color: #182230;
+  color: var(--admin-text);
   padding: 12px 20px;
   border-radius: 8px;
 }
@@ -151,25 +202,27 @@
 }
 
 @media (max-width: 1100px) {
-  .workspace {
-    margin: 20px;
-  }
-
   .topbar {
-    padding: 14px 24px;
+    padding: 0 20px;
   }
 }
 
 @media (max-width: 640px) {
-  .shell {
+  .admin-root :global(.ant-btn-primary:not(:disabled)),
+.admin-root :global(.ant-btn-primary:not(:disabled):hover),
+.admin-root :global(.ant-btn-primary:not(:disabled):active) {
+  color: #ffffff !important;
+}
+
+.shell {
     display: block;
     padding-left: 0;
-    padding-top: 68px;
+    padding-top: 56px;
   }
 
   .topbar {
-    min-height: 54px;
-    padding: 8px 16px;
+    height: 48px;
+    padding: 0 16px;
   }
 
   .topbar-actions {
@@ -179,15 +232,14 @@
   .site-link {
     font-size: 0;
     gap: 0;
+    padding: 0 8px;
   }
 
   .site-link svg:last-child {
     display: none;
   }
 
-  .workspace {
-    margin: 12px 8px;
-    min-height: calc(100dvh - 144px);
-    border-radius: 12px;
+  .floating-help {
+    display: none;
   }
 }

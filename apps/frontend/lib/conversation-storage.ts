@@ -44,6 +44,20 @@ export function readGuestConversation(
           && (message.followUpQuestions === undefined || (Array.isArray(message.followUpQuestions) && message.followUpQuestions.every((item) => typeof item === "string")))
           && (message.createdAt === undefined || (typeof message.createdAt === "string" && Number.isFinite(Date.parse(message.createdAt))))
           && (message.replyContext === undefined || (message.replyContext && typeof message.replyContext === "object"))
+          && (message.sceneNavigation === undefined || (
+            message.sceneNavigation && typeof message.sceneNavigation === "object"
+            && typeof message.sceneNavigation.question === "string"
+            && Array.isArray(message.sceneNavigation.destinations)
+            && message.sceneNavigation.destinations.length >= 1
+            && message.sceneNavigation.destinations.length <= 3
+            && message.sceneNavigation.destinations.every((dest) =>
+              dest && typeof dest === "object"
+              && Number.isSafeInteger(dest.scene_id) && dest.scene_id > 0
+              && typeof dest.scene_key === "string" && /^s(0|[1-9][0-9]*)$/.test(dest.scene_key)
+              && typeof dest.scene_title === "string" && dest.scene_title.length > 0
+              && typeof dest.reason === "string" && dest.reason.length > 0
+            )
+          ))
         )) value = data;
   } catch {
     // Invalid JSON is not a usable conversation; do not send it to the model.

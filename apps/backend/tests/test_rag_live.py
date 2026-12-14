@@ -19,11 +19,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from apps.backend.api.admin import auth, rag
-from apps.backend.core.r2 import R2Storage, knowledge_prefix, safe_name
-from apps.backend.core.search import PassageStore
-from apps.backend.core.security import get_auth_db, hash_password
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.integrations.r2 import R2Storage, knowledge_prefix, safe_name
+from apps.backend.integrations.search import PassageStore
+from apps.backend.shared.security import get_auth_db, hash_password
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.revoked_token import RevokedToken
 from apps.backend.services.reindex_worker import run_next
 from apps.backend.tests import test_sprint4_postgres as fixtures
 

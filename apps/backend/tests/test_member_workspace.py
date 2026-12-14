@@ -11,10 +11,10 @@ from uuid import uuid4
 
 from apps.backend.api import member_library
 from apps.backend.api.admin import members
-from apps.backend.core import email as email_core
-from apps.backend.core.r2 import R2Storage
-from apps.backend.models.knowledge import KnowledgeDocument
-from apps.backend.models.member_workspace import MemberLibraryGrant, MemberSetupToken, MemberWorkspace
+from apps.backend.integrations import email as email_core
+from apps.backend.integrations.r2 import R2Storage
+from apps.backend.data.models.knowledge import KnowledgeDocument
+from apps.backend.data.models.member_workspace import MemberLibraryGrant, MemberSetupToken, MemberWorkspace
 from apps.backend.services.member_setup import hash_setup_token, issue_setup_token
 from apps.backend.tests import test_admin_auth as fixtures
 

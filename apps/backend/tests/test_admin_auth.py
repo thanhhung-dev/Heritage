@@ -22,8 +22,8 @@ from sqlalchemy.pool import NullPool
 from apps.backend.api import admin_knowledge, auth
 from apps.backend.api.admin import router as split_admin
 from apps.backend.api.admin import auth as admin_auth
-from apps.backend.core import security
-from apps.backend.models.revoked_token import RevokedToken
+from apps.backend.shared import security
+from apps.backend.data.models.revoked_token import RevokedToken
 from apps.backend.services.token_revocation import token_digest
 
 

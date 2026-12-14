@@ -11,14 +11,21 @@ import styles from './studio/studio.module.css';
 import { uploadHeritageAsset } from './heritages/asset-client';
 import { adminApi, jsonBody } from './api';
 import type { VoiceChoice } from './heritages/audio-client';
+import type { HeritageAdminItem } from './content-adapter';
+import { heritageAudioFolder } from './heritages/audio-library';
+import HeritageAudioLibrary from './HeritageAudioLibrary';
 
 interface AudioPanelProps {
   sceneId: number;
-  heritageId: number;
+  heritageId?: number;
+  heritage: HeritageAdminItem;
   tracks: AudioTrackItem[];
   voices?: VoiceChoice[];
   onBusyChange?: (busy: boolean) => void;
   onChange: (next: AudioTrackItem[]) => void;
+  onSaveAudio?: () => void;
+  onPersistCaptions?: (tracks: AudioTrackItem[]) => Promise<void> | void;
+  savingAudio?: boolean;
 }
 
 export function detectCueConflicts(cues: TranscriptCueItem[]): string[] {
@@ -51,9 +58,11 @@ export function serializeCuesToVtt(cues: TranscriptCueItem[]): string {
   return lines.join('\n');
 }
 
-export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange, onChange }: AudioPanelProps) {
+export default function AudioPanel({ sceneId, heritage, tracks, voices = [], onBusyChange, onChange, onSaveAudio, onPersistCaptions, savingAudio = false }: AudioPanelProps) {
   const [narratorName, setNarratorName] = useState('');
   const [narratorBusy, setNarratorBusy] = useState(false);
+  const [addingNarrator, setAddingNarrator] = useState(false);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<number | ''>('');
   const [createdVoices, setCreatedVoices] = useState<VoiceChoice[]>([]);
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
@@ -63,8 +72,13 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
   const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => () => uploadAbort.current?.abort(), []);
   const [selectedId, setSelectedId] = useState<number>(tracks[0]?.id ?? 0);
-  useEffect(() => { uploadAbort.current?.abort(); setUploadBusy(false); setCreatedVoices([]); setNarratorName(''); setUploadError(''); }, [sceneId]);
-  const [playhead, setPlayhead] = useState(6);
+  useEffect(() => { uploadAbort.current?.abort(); setUploadBusy(false); setCreatedVoices([]); setNarratorName(''); setAddingNarrator(false); setSelectedVoiceId(''); setUploadError(''); }, [sceneId]);
+  const availableVoices = [...new Map([...voices, ...createdVoices].map(v => [v.id, v])).values()]
+    .filter(voice => !tracks.some(track => track.voice_id === voice.id));
+  const chosenVoiceId = typeof selectedVoiceId === 'number' && availableVoices.some(v => v.id === selectedVoiceId)
+    ? selectedVoiceId
+    : (availableVoices[0]?.id ?? '');
+  const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 1.5>(1);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -81,6 +95,11 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
   );
 
   useEffect(() => {
+    setPlaying(false);
+    setPlayhead(0);
+  }, [sceneId, active?.id, active?.audio_url]);
+
+  useEffect(() => {
     const el = audioRef.current;
     if (!el || !playableUrl) return;
     el.playbackRate = speed;
@@ -90,7 +109,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
     } else {
       el.pause();
     }
-  }, [playing, speed, active?.volume, playableUrl]);
+  }, [playing, speed, active?.volume, active?.audio_url, playableUrl]);
 
   useEffect(() => {
     return () => {
@@ -143,10 +162,12 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
     URL.revokeObjectURL(url);
   }
 
-  async function addNarratorTrack() {
-    let choice = [...voices, ...createdVoices].find(voice => !tracks.some(track => track.voice_id === voice.id));
+  async function addNarratorTrack(useExistingVoiceId?: number) {
+    let choice = narratorName.trim()
+      ? undefined
+      : availableVoices.find(voice => voice.id === (useExistingVoiceId ?? chosenVoiceId));
     if (!choice) {
-      if (!narratorName.trim()) { setUploadError('Enter a narrator name to create a voice.'); return; }
+      if (!narratorName.trim()) { setUploadError('Chọn người thuyết minh có sẵn hoặc nhập tên người thuyết minh mới.'); return; }
       setNarratorBusy(true);
       try {
         choice = await adminApi<VoiceChoice>(`/scenes/${sceneId}/narrators`, { method: 'POST', ...jsonBody({ name: narratorName.trim() }) });
@@ -174,44 +195,169 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
     };
     onChange([...tracks, created]);
     setSelectedId(created.id);
+    setAddingNarrator(false);
   }
+
+  const audioLibrary = <HeritageAudioLibrary key={heritage.id} folder={heritageAudioFolder(heritage)}
+    title={heritage.title} value={active?.audio_url} disabled={!active || uploadBusy || narratorBusy}
+    onSelect={url => updateTrack({ audio_url: url })} />;
 
   if (!active) {
     return (
       <div className={styles['panel-workspace']}>
-      {uploadError && <p role="alert">{uploadError}</p>}
-      <label>New narrator name <input aria-label="New narrator name" value={narratorName} onChange={event => setNarratorName(event.target.value)} disabled={narratorBusy} /></label>
         <section className={styles['card']}>
-          <p>Chưa có bản thuyết minh nào cho phân cảnh này.</p>
-          <button type="button" className={`${styles['btn']} ${styles['btn-primary']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
-            + Thêm giọng đọc
-          </button>
+          <div className={styles['inspector-head']}>
+            <div>
+              <h2 className={styles['inspector-title']}>Bản thuyết minh phân cảnh</h2>
+              <small style={{ color: '#928f86' }}>Chọn người thuyết minh có sẵn của địa điểm hoặc tạo mới để gắn tệp audio.</small>
+            </div>
+          </div>
+          {availableVoices.length > 0 && (
+            <div className={styles['field']} style={{ marginBottom: 12 }}>
+              <label htmlFor="narrator-existing-empty">Người thuyết minh có sẵn ({heritage.title})</label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <select
+                  id="narrator-existing-empty"
+                  className={styles['select']}
+                  value={chosenVoiceId}
+                  onChange={event => { setSelectedVoiceId(Number(event.target.value)); setUploadError(''); }}
+                  disabled={narratorBusy}
+                  style={{ flex: 1, minWidth: 220 }}
+                >
+                  {availableVoices.map(voice => (
+                    <option key={voice.id} value={voice.id}>
+                      {voice.name}{voice.title ? ` · ${voice.title}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`${styles['btn']} ${styles['btn-primary']}`}
+                  disabled={narratorBusy || !chosenVoiceId}
+                  onClick={() => { if (typeof chosenVoiceId === 'number') void addNarratorTrack(chosenVoiceId); }}
+                >
+                  + Dùng người thuyết minh này
+                </button>
+              </div>
+            </div>
+          )}
+          <div className={styles['field']}>
+            <label htmlFor="narrator-name-empty">{availableVoices.length > 0 ? 'Hoặc tạo người thuyết minh mới' : 'Tên người thuyết minh'}</label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                id="narrator-name-empty"
+                className={styles['input']}
+                aria-label="Tên người thuyết minh"
+                placeholder="VD: Đào Anh, Hướng dẫn viên..."
+                value={narratorName}
+                onChange={event => { setNarratorName(event.target.value); setUploadError(''); }}
+                disabled={narratorBusy}
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button type="button" className={`${styles['btn']} ${availableVoices.length > 0 ? '' : styles['btn-primary']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
+                + Thêm bản thuyết minh
+              </button>
+            </div>
+          </div>
+          {uploadError && <p role="alert" style={{ color: '#c43b3b', marginTop: 8 }}>{uploadError}</p>}
         </section>
+        {audioLibrary}
       </div>
     );
   }
 
   return (
     <div className={styles['panel-workspace']}>
-      {uploadError && <p role="alert">{uploadError}</p>}
-      <label>New narrator name <input aria-label="New narrator name" value={narratorName} onChange={event => setNarratorName(event.target.value)} disabled={narratorBusy} /></label>
       <div className={styles['split-2']}>
         {/* Left: Narration audio + BubbleText */}
-        <section className={styles['card']}>
-          <div className={styles['inspector-head']}>
-            <div>
-              <h2 className={styles['inspector-title']}>Narration audio</h2>
-              <small style={{ color: '#928f86' }}>Chọn giọng đọc hoặc thay thế tệp âm thanh phân cảnh.</small>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {audioLibrary}
+          <section className={styles['card']}>
+            <div className={styles['inspector-head']}>
+              <div>
+                <h2 className={styles['inspector-title']}>Tệp thuyết minh</h2>
+                <small style={{ color: '#928f86' }}>Chọn giọng đọc hoặc thay thế tệp âm thanh phân cảnh.</small>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`${styles['btn']} ${styles['btn-xs']}`}
+                  disabled={narratorBusy}
+                  onClick={() => { setAddingNarrator(v => !v); setUploadError(''); }}
+                >
+                  {addingNarrator ? 'Đóng' : '+ Thêm người thuyết minh'}
+                </button>
+                {onSaveAudio && (
+                  <button
+                    type="button"
+                    className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
+                    disabled={savingAudio || uploadBusy || narratorBusy}
+                    onClick={onSaveAudio}
+                  >
+                    {savingAudio ? 'Đang lưu…' : 'Lưu Audio'}
+                  </button>
+                )}
+              </div>
             </div>
-            <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
-              + Giọng đọc
-            </button>
-          </div>
 
-          <div className={styles['field']}>
-            <label>Voice selector</label>
-            <select
-              className={styles['select']}
+            {addingNarrator && (
+              <div className={styles['section-box']} style={{ marginBottom: 12 }}>
+                {availableVoices.length > 0 && (
+                  <div className={styles['field']} style={{ marginBottom: 10 }}>
+                    <label htmlFor="narrator-existing-new">Người thuyết minh có sẵn ({heritage.title})</label>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <select
+                        id="narrator-existing-new"
+                        className={styles['select']}
+                        value={chosenVoiceId}
+                        onChange={event => { setSelectedVoiceId(Number(event.target.value)); setUploadError(''); }}
+                        disabled={narratorBusy}
+                        style={{ flex: 1, minWidth: 180 }}
+                      >
+                        {availableVoices.map(voice => (
+                          <option key={voice.id} value={voice.id}>
+                            {voice.name}{voice.title ? ` · ${voice.title}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className={`${styles['btn']} ${styles['btn-primary']}`}
+                        disabled={narratorBusy || !chosenVoiceId}
+                        onClick={() => { if (typeof chosenVoiceId === 'number') void addNarratorTrack(chosenVoiceId); }}
+                      >
+                        + Gắn vào cảnh
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className={styles['field']}>
+                  <label htmlFor="narrator-name-new">{availableVoices.length > 0 ? 'Hoặc tạo người thuyết minh mới' : 'Tên người thuyết minh mới'}</label>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      id="narrator-name-new"
+                      className={styles['input']}
+                      aria-label="Tên người thuyết minh mới"
+                      placeholder="Nhập tên người thuyết minh..."
+                      value={narratorName}
+                      onChange={event => { setNarratorName(event.target.value); setUploadError(''); }}
+                      disabled={narratorBusy}
+                      style={{ flex: 1, minWidth: 180 }}
+                    />
+                    <button type="button" className={`${styles['btn']} ${availableVoices.length > 0 ? '' : styles['btn-primary']}`} disabled={narratorBusy} onClick={() => void addNarratorTrack()}>
+                      + Thêm bản thuyết minh
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {uploadError && <p role="alert" style={{ color: '#c43b3b', marginBottom: 8 }}>{uploadError}</p>}
+
+            <div className={styles['field']}>
+              <label>Người thuyết minh</label>
+              <select
+                className={styles['select']}
               value={active.id}
               onChange={e => setSelectedId(Number(e.target.value))}
             >
@@ -228,7 +374,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
               <div>
                 <div className={styles['section-label']}>{active.audio_url || 'Chưa có tệp âm thanh'}</div>
                 <small style={{ color: '#928f86' }}>
-                  {formatVttTime(active.duration_sec)} · MP3, WAV, OGG or M4A · Max 256 MiB
+                  {playableUrl ? `${formatVttTime(active.duration_sec)} · ` : ''}MP3, WAV, OGG hoặc M4A · Tối đa 256 MiB
                 </small>
               </div>
               <input
@@ -257,9 +403,10 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-xs']}`}
+                disabled={uploadBusy || narratorBusy}
                 onClick={() => fileRef.current?.click()}
               >
-                Replace audio
+                {uploadBusy ? 'Đang tải lên…' : active.audio_url ? 'Thay tệp audio' : 'Tải audio mới lên'}
               </button>
             </div>
 
@@ -284,24 +431,27 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
+                disabled={!playableUrl || uploadBusy}
                 onClick={() => setPlaying(p => !p)}
               >
-                {playing ? 'Pause' : 'Play'}
+                {playing ? 'Tạm dừng' : 'Nghe thử'}
               </button>
               <span style={{ fontSize: 12, fontWeight: 600 }}>
-                {formatVttTime(playhead)} / {formatVttTime(active.duration_sec)}
+                {playableUrl ? `${formatVttTime(playhead)} / ${formatVttTime(active.duration_sec)}` : 'Chọn hoặc tải audio để nghe thử'}
               </span>
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-xs']}`}
+                disabled={!playableUrl}
                 onClick={() => setSpeed(s => (s === 1 ? 1.5 : 1))}
               >
                 {speed}x
               </button>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#615f57' }}>
-                <span>Volume {active.volume}%</span>
+                <span>Âm lượng {active.volume}%</span>
                 <input
                   type="range"
+                  disabled={!playableUrl}
                   min={0}
                   max={100}
                   value={active.volume}
@@ -313,6 +463,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
 
             <input
               type="range"
+              disabled={!playableUrl}
               min={0}
               max={active.duration_sec}
               step={0.5}
@@ -327,7 +478,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
           </div>
 
           <div className={styles['field']}>
-            <label>BubbleText · Giới thiệu hiển thị trước khi phát</label>
+            <label>Lời giới thiệu hiển thị trước khi phát</label>
             <textarea
               className={styles['textarea']}
               maxLength={240}
@@ -335,20 +486,21 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
               onChange={e => updateTrack({ bubble_text: e.target.value })}
             />
             <small style={{ color: '#928f86' }}>
-              {active.bubble_text.length} / 240 characters · {active.language === 'vi' ? 'Vietnamese' : 'English'}
+              {active.bubble_text.length} / 240 ký tự · {active.language === 'vi' ? 'Tiếng Việt' : 'Tiếng Anh'}
             </small>
           </div>
         </section>
+        </div>
 
         {/* Right: Caption Cues Editor */}
         <section className={styles['card']}>
           <div className={styles['inspector-head']}>
             <div>
               <h2 className={styles['inspector-title']}>
-                Caption cues ({active.cues.length})
+                Phụ đề · tùy chọn ({active.cues.length})
               </h2>
               <small style={{ color: '#928f86' }}>
-                Nhấn trực tiếp vào timestamp hoặc nội dung phụ đề để chỉnh sửa.
+                Nhập tệp VTT hoặc thêm từng đoạn phụ đề và đặt thời gian hiển thị.
               </small>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -359,10 +511,28 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
                 style={{ display: 'none' }}
                 onChange={e => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (!file) return;
-                  void file.text().then(text => {
+                  if (!active) {
+                    setUploadError('Thêm người thuyết minh trước khi nhập phụ đề.');
+                    return;
+                  }
+                  const trackId = active.id;
+                  void file.text().then(async text => {
                     const parsed = parseVttToCues(text);
-                    if (parsed.length > 0) updateTrack({ cues: parsed });
+                    if (!parsed.length) {
+                      setUploadError('File VTT không có cue hợp lệ.');
+                      return;
+                    }
+                    const next = tracks.map(track => track.id === trackId ? { ...track, cues: parsed } : track);
+                    onChange(next);
+                    if (!onPersistCaptions) return;
+                    setUploadError('');
+                    try {
+                      await onPersistCaptions(next);
+                    } catch (error) {
+                      setUploadError(error instanceof Error ? error.message : 'Không lưu được phụ đề.');
+                    }
                   });
                 }}
               />
@@ -371,17 +541,17 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
                 className={`${styles['btn']} ${styles['btn-xs']}`}
                 onClick={() => vttFileRef.current?.click()}
               >
-                Import VTT
+                Nhập phụ đề VTT
               </button>
               <button type="button" className={`${styles['btn']} ${styles['btn-xs']}`} onClick={exportVtt}>
-                Export VTT
+                Tải phụ đề VTT
               </button>
               <button
                 type="button"
                 className={`${styles['btn']} ${styles['btn-primary']} ${styles['btn-xs']}`}
                 onClick={addCueAtPlayhead}
               >
-                + Add cue at playhead
+                + Thêm phụ đề tại thời điểm đang chọn
               </button>
             </div>
           </div>
@@ -412,7 +582,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
                   <div className={styles['keyframe-top']}>
                     <span>
                       #{String(idx + 1).padStart(2, '0')}
-                      {isPlayingNow ? ' · NOW PLAYING' : ''}
+                      {isPlayingNow ? ' · Đang chọn' : ''}
                     </span>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       {isOverlapping && (
@@ -439,7 +609,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
 
                   <div className={styles['vec3-grid']} style={{ gridTemplateColumns: '110px 110px minmax(0,1fr)' }}>
                     <div className={styles['field']}>
-                      <label>Start (s)</label>
+                      <label>Bắt đầu (giây)</label>
                       <input
                         type="number"
                         step="0.1"
@@ -449,7 +619,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
                       />
                     </div>
                     <div className={styles['field']}>
-                      <label>End (s)</label>
+                      <label>Kết thúc (giây)</label>
                       <input
                         type="number"
                         step="0.1"
@@ -459,7 +629,7 @@ export default function AudioPanel({ sceneId, tracks, voices = [], onBusyChange,
                       />
                     </div>
                     <div className={styles['field']}>
-                      <label>Caption text (VI)</label>
+                      <label>Nội dung phụ đề (tiếng Việt)</label>
                       <input
                         className={styles['input']}
                         value={cue.text_vi}

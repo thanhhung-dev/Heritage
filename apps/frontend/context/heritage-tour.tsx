@@ -35,6 +35,9 @@ export interface HeritageTourContextValue {
   setChatOpen: (open: boolean) => void;
   narrationStatus: NarrationStatus;
   reportNarration: (sceneKey: string, status: NarrationStatus) => void;
+  isSceneReady: boolean;
+  sceneError: string | null;
+  reportSceneReadiness: (sceneKey: string, ready: boolean, error: string | null) => void;
 }
 
 export const HeritageTourContext = createContext<HeritageTourContextValue | null>(
@@ -91,6 +94,20 @@ export function HeritageTourProvider({
   const narrationStatus = narration[currentSceneKey]
     ?? (playback?.[currentSceneKey]?.narrationUrl ? "not_started" : "unavailable");
 
+  const [readiness, setReadiness] = useState<{
+    key: string; ready: boolean; error: string | null;
+    engine: TourEngine | null; playback: ScenePlayback | undefined;
+  } | null>(null);
+  const reportSceneReadiness = useCallback((key: string, ready: boolean, sceneError: string | null) => {
+    setReadiness((old) => old?.key === key && old.ready === ready && old.error === sceneError
+      && old.engine === engine && old.playback === playback?.[key] ? old
+      : { key, ready, error: sceneError, engine, playback: playback?.[key] });
+  }, [engine, playback]);
+  const isSceneReady = readiness?.key === currentSceneKey && readiness.ready && !readiness.error
+    && readiness.engine === engine && readiness.playback === playback?.[currentSceneKey]
+    && (!hasModel || engine !== null) && !modelError;
+  const sceneError = modelError ?? (readiness?.key === currentSceneKey ? readiness.error : null);
+
   const value = useMemo<HeritageTourContextValue>(
     () => ({
       payload,
@@ -105,6 +122,7 @@ export function HeritageTourProvider({
       engine,
       scenePlayback: playback?.[currentSceneKey] ?? null,
       selectedHighlight, setSelectedHighlight, chatMode, chatOpen, setChatOpen, narrationStatus, reportNarration,
+      isSceneReady, sceneError, reportSceneReadiness,
     }),
     [
       payload,
@@ -118,6 +136,7 @@ export function HeritageTourProvider({
       hasModel,
       playback,
       selectedHighlight, setSelectedHighlight, chatMode, chatOpen, narrationStatus, reportNarration,
+      isSceneReady, sceneError, reportSceneReadiness,
     ]
   );
 

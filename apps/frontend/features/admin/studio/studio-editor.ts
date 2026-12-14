@@ -35,23 +35,23 @@ export function captureStudioPose(camera: StudioCameraConfig, endpoint: CameraEn
 export function studioCameraIssues(camera: StudioCameraConfig, pathUrl?: string | null): string[] {
   const issues: string[] = [];
   if (!Number.isFinite(camera.duration_sec) || camera.duration_sec <= 0 || camera.duration_sec > 86400) {
-    issues.push('Thời lượng phải lớn hơn 0 và không vượt quá 86400 giây.');
+    issues.push('Duration must be greater than 0 and at most 86,400 seconds.');
   }
   if (camera.mode === 'path') {
-    if (!pathUrl) issues.push('Chọn GLB camera path đã đăng ký cho phân cảnh.');
+    if (!pathUrl) issues.push('Select a registered GLB camera path for this scene.');
     return issues;
   }
   if (camera.mode === 'keyframes') {
-    if (camera.keyframes.length < 2 || camera.keyframes.length > 1000) issues.push('Cần từ 2 đến 1000 keyframe.');
+    if (camera.keyframes.length < 2 || camera.keyframes.length > 1000) issues.push('Between 2 and 1,000 keyframes are required.');
     const ids = new Set<string>();
     camera.keyframes.forEach((frame, index) => {
-      if (!frame.id.trim() || ids.has(frame.id)) issues.push('Mã keyframe phải khác nhau.');
+      if (!frame.id.trim() || ids.has(frame.id)) issues.push('Keyframe IDs must be unique.');
       ids.add(frame.id);
       if (!Number.isFinite(frame.time_sec) || frame.time_sec < 0 || frame.time_sec > camera.duration_sec
-          || (index > 0 && frame.time_sec <= camera.keyframes[index - 1].time_sec)) issues.push('Thời điểm keyframe phải tăng dần và nằm trong thời lượng.');
+          || (index > 0 && frame.time_sec <= camera.keyframes[index - 1].time_sec)) issues.push('Keyframe timestamps must be strictly increasing within duration.');
       if (![...xyz(frame.position), ...xyz(frame.target)].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000)
-          || xyz(frame.position).every((n, axis) => n === xyz(frame.target)[axis])) issues.push(`Keyframe ${index + 1}: vị trí và điểm nhìn phải hợp lệ, khác nhau.`);
-      if (!Number.isFinite(frame.fov) || frame.fov < 1 || frame.fov > 179) issues.push(`Keyframe ${index + 1}: FOV phải từ 1 đến 179 độ.`);
+          || xyz(frame.position).every((n, axis) => n === xyz(frame.target)[axis])) issues.push(`Keyframe ${index + 1}: position and target must be valid and distinct.`);
+      if (!Number.isFinite(frame.fov) || frame.fov < 1 || frame.fov > 179) issues.push(`Keyframe ${index + 1}: FOV must be between 1 and 179 degrees.`);
     });
     return [...new Set(issues)];
   }
@@ -60,9 +60,9 @@ export function studioCameraIssues(camera: StudioCameraConfig, pathUrl?: string 
     const label = endpoint === 'start' ? 'A' : 'B';
     if (![...pose.position, ...pose.target, ...pose.up].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000) ||
         pose.position.every((n, i) => n === pose.target[i]) || !pose.up.some(n => n !== 0)) {
-      issues.push(`Góc ${label}: lấy lại camera hoặc sửa vị trí, điểm nhìn và hướng lên hợp lệ.`);
+      issues.push(`Pose ${label}: recapture camera or enter valid position, target, and up vectors.`);
     }
-    if (!Number.isFinite(pose.fov) || pose.fov < 1 || pose.fov > 179) issues.push(`FOV góc ${label} phải từ 1 đến 179 độ.`);
+    if (!Number.isFinite(pose.fov) || pose.fov < 1 || pose.fov > 179) issues.push(`Pose ${label} FOV must be between 1 and 179 degrees.`);
   }
   return issues;
 }
